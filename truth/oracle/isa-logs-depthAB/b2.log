@@ -1,0 +1,11 @@
+cc -std=c11 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -o test_compiler test_compiler.c \
+	../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_encoder.c
+test_compiler.c:20:76: warning: "/*" within comment [-Wcomment]
+   20 | /* A4 已删除 lg1xx_shader.h 的静态字节数组；oracle 字节 = tools/isa/shaders/*.bin
+./test_compiler
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   vs_passthrough config (40 B) == lg1xx_shader_config
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fs_constcolor config (40 B) == lg1xx_shader_config
+
+=== B2 compiler skeleton self-test PASSED ===

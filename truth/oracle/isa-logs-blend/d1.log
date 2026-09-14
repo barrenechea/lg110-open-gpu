@@ -1,0 +1,33 @@
+./test_fence
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[d1] base live_allocs = 0
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   winsys_create succeeds against the mock
+  ok   ctx_create succeeds against the mock
+  ok   cs_create succeeds against the mock
+  ok   flush returns incrementing seq 1,2,3
+  ok   submission seq strictly increases
+  ok   fence_create returns a fence
+  ok   fence_get_seq reports the wrapped submission seq
+  ok   fence_finish(seq=1) true once seq1 completed
+  ok   fence_finish(seq=2) false while seq2 still busy
+  ok   fence_finish(seq=2) true once seq2 completed
+  ok   relative timeout converted to absolute deadline
+  ok   infinite timeout passed through as UINT64_MAX
+  ok   fence_create(ctx, 0) returns a fence
+  ok   seq==0 fence reports seq 0
+  ok   seq==0 fence is already signalled
+  ok   seq==0 fence issues no WAIT_CS ioctl
+  ok   fence_wait(timeout=0) uses default deadline and succeeds
+  ok   default deadline is now+3s
+  ok   fence_create allocates exactly one fence
+  ok   reference(NULL dst) takes a new reference
+  ok   fence still readable via src
+  ok   reference(dst, NULL) clears dst
+  ok   fence still alive via second ref
+  ok   fence_reference/destroy do not leak
+  ok   self-reference does not over-ref/double-free
+  ok   full create/submit/fence/teardown cycle is leak-free
+[d1] final live_allocs = 0 (base 0)
+D1 fence self-test PASSED

@@ -1,0 +1,43 @@
+python3 gen_min_cases.py > /dev/null
+python3 gen_cases.py > /dev/null 2>&1 || echo "（glmark2 shader 目录缺失，跳过 gm_* 用例）"
+./run_cases.sh
+CASE                               STAGE  VERDICT  DWORDS FIRST-UNSUPPORTED/REASON
+gm_conditionals_if.vert            vert            0      
+gm_conditionals_simple.vert        vert            0      
+gm_function_call.vert              vert            0      
+gm_function_default.vert           vert            0      
+gm_function_simple.vert            vert            0      
+gm_loop_for_const.vert             vert            0      
+gm_loop_for_uniform.vert           vert            0      
+gm_loop_simple.vert                vert            0      
+min_clamp.vert                     vert            0      
+min_do_while.vert                  vert            0      
+min_for_const.vert                 vert            0      
+min_for_uniform.vert               vert            0      
+min_func_early_return.vert         vert            0      
+min_func_ret.vert                  vert            0      
+min_gm_cond_body.vert              vert            0      
+min_if_assign_color.vert           vert            0      
+min_if_else.vert                   vert            0      
+min_if_nested.vert                 vert            0      
+min_int_addsub.vert                vert            0      
+min_int_bits.es3.vert              vert            0      
+min_int_cmp_if.vert                vert            0      
+min_int_div.es3.vert               vert            0      
+min_int_mul.vert                   vert            0      
+min_int_to_float.vert              vert            0      
+min_loop_break.vert                vert            0      
+min_loop_continue.vert             vert            0      
+min_ternary.vert                   vert            0      
+min_uint_cmp.es3.vert              vert            0      
+min_uint_uniform.es3.vert          vert            0      
+min_while.vert                     vert            0      
+gm_ideas_logo.frag                 frag            0      
+gm_ideas_logo_shadow.frag          frag            0      
+gm_loop_default.frag               frag            0      
+gm_shading_cel.frag                frag            0      
+min_discard.frag                   frag            0      
+min_discard_uniform.frag           frag            0      
+---
+ACCEPT=0 REJECT=36
+n1_glsl: harness OK（真实 GLSL 前端链路可用；逐用例结果见 out/summary.txt）

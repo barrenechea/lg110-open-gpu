@@ -1,0 +1,88 @@
+# 11 store_verify.py 真实运行（2026-09-09）
+
+## $ python3 tools/isa/oracle/store_verify.py --update-manifest
+[verify] manifest=/home/lionude/lg110-dev/build/tools/isa/oracle/store/store_manifest.json
+[verify] store=/home/lionude/lg110-dev/build/tools/isa/oracle/store
+[verify] entries=78  OK=2 SUSPECT=73 UNUSABLE=3
+[verify] collapse-groups=2 capture-key-conflicts=0 oracle-key-conflicts=0
+  WARN content-collapse: sha=0e5cc953182a 被 37 个不同源码 FNV 的条目共用（VA 复用/读错 BO？）
+  WARN content-collapse: sha=75981a7c8f78 被 36 个不同源码 FNV 的条目共用（VA 复用/读错 BO？）
+[verify] -> /home/lionude/lg110-dev/build/tools/isa/oracle/store/store_verify_report.json
+rc=1
+
+## manifest.stats
+{
+ "n_entries": 78,
+ "by_confidence": {
+  "TRUSTED": 2,
+  "RECOVERED": 0,
+  "SUSPECT": 73,
+  "UNUSABLE": 3
+ },
+ "by_stage": {
+  "VS": 39,
+  "FS": 39
+ },
+ "n_written_files": 79,
+ "n_oracle_key_files": 2,
+ "n_wildcard_files": 2,
+ "n_unusable_files": 3,
+ "n_flagged": 76,
+ "unique_contents": 5
+}
+
+## verify 报告 stats
+{
+ "n_entries": 78,
+ "n_ok": 2,
+ "n_suspect": 73,
+ "n_unusable": 3,
+ "by_confidence_ingest": {
+  "TRUSTED": 2,
+  "RECOVERED": 0,
+  "SUSPECT": 73,
+  "UNUSABLE": 3
+ },
+ "n_content_collapse_groups": 2,
+ "n_capture_key_conflicts": 0,
+ "n_oracle_key_conflicts": 0,
+ "n_wildcards": 4
+}
+collapse:
+[
+ {
+  "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+  "n": 37,
+  "distinct_src_fnv": 21,
+  "names": [
+   "glmark2__buffer-wireframe.frag",
+   "glmark2__buffer-wireframe.vert",
+   "glmark2__bump-height.frag",
+   "glmark2__bump-height.vert",
+   "glmark2__bump-normals-tangent.frag",
+   "glmark2__bump-normals-tangent.vert",
+   "glmark2__bump-normals.frag",
+   "glmark2__bump-normals.vert"
+  ]
+ },
+ {
+  "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+  "n": 36,
+  "distinct_src_fnv": 26,
+  "names": [
+   "glmark2__buffer-wireframe.frag",
+   "glmark2__buffer-wireframe.vert",
+   "glmark2__bump-height.frag",
+   "glmark2__bump-height.vert",
+   "glmark2__bump-normals-tangent.frag",
+   "glmark2__bump-normals-tangent.vert",
+   "glmark2__bump-normals.frag",
+   "glmark2__bump-normals.vert"
+  ]
+ }
+]
+
+## UNUSABLE 明细
+  oracle_batch_0909_1752/VS/prog__vs_1attr_vec2.vert flags= ['no-s_endpgm'] reasons= ['ingest-UNUSABLE:no-s_endpgm']
+  oracle_batch_0909_1752/FS/glmark2__conditionals.frag flags= ['empty', 'bin-missing:?'] reasons= ['ingest-UNUSABLE:empty,bin-missing:?']
+  oracle_batch_0909_1752/FS/glmark2__conditionals.vert flags= ['empty', 'bin-missing:?'] reasons= ['ingest-UNUSABLE:empty,bin-missing:?']

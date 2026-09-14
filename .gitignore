@@ -1,0 +1,12 @@
+# 构建产物（注意：本仓 build/recipes 需要跟踪，故不忽略目录）
+*.o
+*.lo
+*.la
+*.pyc
+meson-build/
+__pycache__/
+# 编辑器/系统
+*~
+.DS_Store
+.vscode/
+.idea/

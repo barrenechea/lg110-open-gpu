@@ -1,0 +1,12 @@
+mkdir -p out/aco
+./test_m2i out/aco
+OK     fs_multitemp   23 dwords (sgpr=10 vgpr=7)
+OK     fs_swizzle     22 dwords (sgpr=10 vgpr=8)
+OK     fs_mat4        58 dwords (sgpr=10 vgpr=9)
+OK     fs_constarray  12 dwords (sgpr=6 vgpr=3)
+OK     fs_nested      19 dwords (sgpr=10 vgpr=4)
+OK     fs_math        15 dwords (sgpr=10 vgpr=5)
+OK     fs_ifelse      17 dwords (sgpr=10 vgpr=6)
+OK     vs_vertexid    15 dwords (sgpr=2 vgpr=5)
+
+=== m2i ACO side: 8 compiled, 0 rejected (expected), 0 unexpected ===

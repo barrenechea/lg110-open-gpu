@@ -1,0 +1,9 @@
+test_p4
+test_p4_variants
+p4_harness
+p4_c_shaders.bin
+p4_py_shaders.bin
+p4_variants_c.bin
+p4_variants_py.bin
+variants_order.txt
+__pycache__/

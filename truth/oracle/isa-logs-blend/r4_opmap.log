@@ -1,0 +1,117 @@
+./test_r4
+[r4_opmap] C-side authoritative machine-word checks
+  OK   v_interp_mov attr0.x p10
+  OK   v_interp_mov attr3.x p10
+  OK   v_interp_mov attr3.x p20
+  OK   v_interp_mov attr3.x p0
+  OK   v_interp_mov attr3.y p10
+  OK   v_interp_p1 (推断 0xDC)
+  OK   v_interp_p2 (推断 0xDD)
+  OK   mubuf_fmt op=0x00
+  OK   mubuf_fmt op=0x01
+  OK   mubuf_fmt op=0x03
+  OK   mubuf_fmt op=0x04
+  OK   mubuf_fmt op=0x05
+  OK   mubuf_fmt op=0x07
+  OK   ds op=0x36
+  OK   ds op=0x76
+  OK   ds op=0x3a
+  OK   ds op=0x39
+  OK   ds op=0x3c
+  OK   ds op=0x3b
+  OK   ds op=0x0d
+  OK   ds op=0x4d
+  OK   ds op=0x20
+  OK   ds op=0x00
+  OK   ds op=0x27
+  OK   ds op=0x26
+  OK   ds op=0x2b
+  OK   v_addc_u32
+  OK   v_subb_u32
+  OK   v_ldexp_f32
+  OK   v_bcnt_u32_b32
+  OK   v_alignbit_b32
+  OK   s_cbranch_scc1
+  OK   s_cbranch_vccnz
+  OK   s_cbranch_scc0
+  OK   v_cmp_lt_f32
+  OK   v_cmp_le_f32
+  OK   v_cmp_gt_f32
+  OK   v_cmp_ge_f32
+  OK   v_cmp_eq_f32
+  OK   v_cmp_lg_f32
+  OK   v_cmp_lt_i32
+  OK   v_cmp_le_i32
+  OK   v_cmp_gt_i32
+  OK   v_cmp_ge_i32
+  OK   v_cmp_eq_u32
+  OK   v_cmp_ne_u32
+  OK   v_cmp_lt_u32
+  OK   v_cmp_le_u32
+  OK   v_cmp_gt_u32
+  OK   v_cmp_ge_u32
+
+=== r4_opmap C self-test PASSED (50 checks) ===
+python3 test_r4.py
+[r4_opmap] py-side authoritative machine-word checks
+  OK   v_interp_mov attr0.x p10 v1
+  OK   v_interp_mov attr3.x p10 v1
+  OK   v_interp_mov attr3.x p20 v1
+  OK   v_interp_mov attr3.x p0  v1
+  OK   v_interp_mov attr3.y p10 v1
+  OK   v_interp_p1  attr3.x (推断 0xDC)
+  OK   v_interp_p2  attr3.x (推断 0xDD)
+  OK   buffer_load_format_x
+  OK   buffer_load_format_xy
+  OK   buffer_load_format_xyzw
+  OK   buffer_store_format_x
+  OK   buffer_store_format_xy
+  OK   buffer_store_format_xyzw
+  OK   buffer_load/store_format_xyz (VI 推断 0x02/0x06)
+  OK   ds_read_b32
+  OK   ds_read_b64
+  OK   ds_read_u8
+  OK   ds_read_i8
+  OK   ds_read_u16
+  OK   ds_read_i16
+  OK   ds_write_b32
+  OK   ds_write_b64
+  OK   ds_add_rtn_u32
+  OK   ds_add_u32
+  OK   ds_min_rtn_u32
+  OK   ds_max_rtn_i32
+  OK   ds_xor_rtn_b32
+  OK   v_addc_u32 v3,v3,v5
+  OK   v_subb_u32 v3,v3,v5
+  OK   v_ldexp_f32 v2,s2,v2
+  OK   v_bcnt_u32_b32 v2,v2,0
+  OK   v_alignbit_b32 v2,v2,v3,8
+  OK   s_cbranch_scc1  +2
+  OK   s_cbranch_vccnz +2
+  OK   s_cbranch_scc0  +2
+  OK   v_cmp_lt_f32
+  OK   v_cmp_le_f32
+  OK   v_cmp_gt_f32
+  OK   v_cmp_ge_f32
+  OK   v_cmp_eq_f32
+  OK   v_cmp_ne_f32
+  OK   v_cmp_lt_i32
+  OK   v_cmp_le_i32
+  OK   v_cmp_gt_i32
+  OK   v_cmp_ge_i32
+  OK   v_cmp_eq_i32
+  OK   v_cmp_ne_i32
+  OK   v_cmp_lt_u32
+  OK   v_cmp_le_u32
+  OK   v_cmp_gt_u32
+  OK   v_cmp_ge_u32
+  OK   v_cmp_eq_u32
+  OK   v_cmp_ne_u32
+  OK   xck ds_read_b32 (lg1xx_asm)
+  OK   xck mubuf_load_format_xyzw (lg1xx_asm)
+  OK   xck vopc_lt_i32 (lg1xx_asm)
+  OK   xck vopc_lt_u32 (lg1xx_asm)
+  OK   xck interp_mov (lg1xx_asm)
+  INFO lg1xx_opmap.v_ldexp_f32 = 0x2880 (已合并) -> R4 实证 0x2880
+
+=== r4_opmap py self-test PASSED (57 checks) ===

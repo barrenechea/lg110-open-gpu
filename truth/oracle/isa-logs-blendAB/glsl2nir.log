@@ -1,0 +1,20 @@
+./glsl2nir vs glsl2nir_uniform_vs.nir shaders/a3_uniform.vert shaders/a3_uniform.frag 100
+glsl2nir: vs -> glsl2nir_uniform_vs.nir (832 bytes)
+./glsl2nir fs glsl2nir_uniform_fs.nir shaders/a3_uniform.vert shaders/a3_uniform.frag 100
+glsl2nir: fs -> glsl2nir_uniform_fs.nir (760 bytes)
+./glsl2nir vs glsl2nir_nouniform_vs.nir shaders/a3_nouniform.vert shaders/a3_keepalive.frag 100
+glsl2nir: vs -> glsl2nir_nouniform_vs.nir (728 bytes)
+./glsl2nir fs glsl2nir_keepalive_fs.nir shaders/a3_nouniform.vert shaders/a3_keepalive.frag 100
+glsl2nir: fs -> glsl2nir_keepalive_fs.nir (788 bytes)
+./glsl2nir fs glsl2nir_diffuse_fs.nir shaders/a3_nouniform.vert shaders/a3_diffuse.frag 100
+glsl2nir: fs -> glsl2nir_diffuse_fs.nir (664 bytes)
+# G1/G2/G4 闸门用例 (fract/int()/clamp/div/rsq/exp2/log2/pow/mix)
+./glsl2nir fs g1_gates_fs.nir shaders/g1_gates.vert shaders/g1_gates.frag 100
+glsl2nir: fs -> g1_gates_fs.nir (900 bytes)
+  OK   glsl2nir_diffuse_fs.nir (664 bytes)
+  OK   glsl2nir_keepalive_fs.nir (788 bytes)
+  OK   glsl2nir_nouniform_vs.nir (728 bytes)
+  OK   glsl2nir_uniform_fs.nir (760 bytes)
+  OK   glsl2nir_uniform_vs.nir (832 bytes)
+  OK   g1_gates_fs.nir (900 bytes)
+=== glsl2nir self-test PASSED (真实 GLSL -> NIR 落盘) ===

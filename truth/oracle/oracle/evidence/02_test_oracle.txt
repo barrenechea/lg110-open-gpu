@@ -1,0 +1,59 @@
+# 02 driver-side unit test, 2026-09-09T17:40:04+08:00
+$ make -C tools/isa/oracle && ./test_oracle /home/lionude/tmp/7a2000
+make: 对“all”无需做任何事。
+make: 离开目录“/home/lionude/tmp/7a2000/tools/isa/oracle”
+  [ok]   enabled() == false
+  [ok]   fetch() == false
+  [ok]   helper spawn count == 0 (no fork)
+  [ok]   shader CSO untouched (code=0x7ffffb900b88 dw=2 size=8)
+  [ok]   result struct zeroed
+  [ok]   read closed_golden vs.bin (34 dw) / fs.bin (46 dw)
+  [ok]   sha8(vs.bin) == edb098f1 (golden path value)
+  [ok]   sha8(fs.bin) == a401b4e3 (golden path value)
+[oracle] VS fetched key=118051ed0f1f81a9 bytes=136 sha8=edb098f1 source=store:vs.bin
+  [ok]   fetch(VS) via store backend
+  [ok]   oracle VS dwords byte-identical to vs.bin (34 dw)
+  [ok]   oracle VS sha8 == edb098f1
+  [ok]   source reported: store:vs.bin
+  [ok]   one helper spawn for the first fetch
+[oracle] FS fetched key=1d0e13a584719c49 bytes=184 sha8=a401b4e3 source=store:fs.bin
+  [ok]   fetch(FS) via store backend
+  [ok]   oracle FS dwords byte-identical to fs.bin (46 dw)
+  [ok]   oracle FS sha8 == a401b4e3
+  [ok]   install VS -> 34 dw / 136 B (owned copy)
+  [ok]   install copies (does not alias the oracle buffer)
+  [ok]   slot69 derivation == 0x009c0401 (closed capture value)
+  [ok]   slot93 derivation == 0x00cc0202 (closed capture value)
+  [ok]   two distinct keys (VS+FS) -> two spawns (2)
+[oracle] VS cache-hit key=118051ed0f1f81a9 bytes=136 sha8=edb098f1 source=store:vs.bin
+  [ok]   second fetch(VS) same key
+  [ok]   cache hit: spawn count still 2 (no per-frame fork)
+  [ok]   cache hit returns identical bytes
+[oracle] VS fetched key=01e0c5ee00b62760 bytes=136 sha8=edb098f1 source=store:vs.bin
+  [ok]   fetch(VS) with a different NIR blob
+  [ok]   different NIR blob -> different key -> new spawn (3)
+[oracle] ERROR stage=FS key=c7eae9cf97c476b5 reason=err:RuntimeError:no-oracle-entry -> falling back to ACO
+  [ok]   fetch() == false for an unmapped shader
+  [ok]   one spawn attempt
+  [ok]   caller keeps its ACO code (fallback path)
+  [ok]   second fetch() for the same key
+  [ok]   negative cache: no second spawn (still 1)
+[oracle] ERROR stage=VS key=5cab6e42bcf5f3e2 reason=err:RuntimeError:no-oracle-entry -> aborting (STRICT)
+  [ok]   child died by SIGABRT (strict mode), status=6
+[oracle] ERROR stage=FS key=86de796b5cd3355b reason=read-timeout-or-eof -> falling back to ACO
+  [ok]   fetch() == false on a hung helper
+  [ok]   returned after 1201 ms (timeout ~1200 ms)
+[oracle] VS fetched key=1b128bdbd8089602 bytes=60 sha8=7cffdcca source=map:*
+  [ok]   fetch(VS) via .ll backend
+  [ok]   vs_vertexid.ll -> 15 dw (15)
+  [ok]   source reported: map:*
+== lg1xx shader-oracle unit test (standalone, zero GPU) ==
+   root=/home/lionude/tmp/7a2000
+-- ① LG1XX_SHADER_ORACLE unset: zero behaviour
+-- ② store backend vs LG1XX_VS_BIN/LG1XX_FS_BIN golden path
+-- ③a missing oracle entry: [oracle] ERROR + ACO fallback
+-- ③b LG1XX_SHADER_ORACLE_STRICT=1: abort on oracle failure
+-- ③c helper hang: bounded timeout + kill
+-- ④ map backend with an .ll entry (live closed compilation)
+== PASS (0 failures) ==
+rc=0

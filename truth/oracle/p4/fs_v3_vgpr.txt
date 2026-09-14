@@ -1,0 +1,29 @@
+# LG110 shader binary: fs_v3_vgpr  (P4 variant)
+# p1/p2 源 VGPR 对调（I=v1, J=v0）
+# .text = 44 bytes (11 words)
+#
+# 期望像素值（判读）：若 I/J 实为 v1/v0 对调 → 标准重心混合（中心 0xFF404080）；否则垃圾
+#
+## Assembly (LG1xx 助记符)
+    s_mov_b32 m0, s9
+    v_interp_p1_f32 v2, v1, attr0.x   ; I=v1
+    v_interp_p2_f32 v2, v0, attr0.x   ; J=v0
+    v_interp_p1_f32 v3, v1, attr0.y
+    v_interp_p2_f32 v3, v0, attr0.y
+    v_interp_p1_f32 v4, v1, attr0.z
+    v_interp_p2_f32 v4, v0, attr0.z
+    v_mov_b32_e32 v5, 1.0
+    exp mrt0 v2, v3, v4, v5
+    s_endpgm
+
+  [ 0] d400097c
+  [ 1] dc000102
+  [ 2] dd000002
+  [ 3] dc010103
+  [ 4] dd010003
+  [ 5] dc020104
+  [ 6] dd020004
+  [ 7] d801f205
+  [ 8] f000180f
+  [ 9] 05040302
+  [10] e0000001

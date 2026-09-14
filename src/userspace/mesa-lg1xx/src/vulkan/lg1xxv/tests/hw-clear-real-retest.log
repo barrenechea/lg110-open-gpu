@@ -1,0 +1,14 @@
+[lg1xx] winsys ctx1 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[lg1xx] winsys ctx2 ring: gfx=0x100000000 dma=0x100030000 (fixed)
+[hw-clear] lib=./libvulkan_lg1xx.so mode=REAL-HW (LG1XXV_HW set)
+[hw-clear] device=LG110 (lg1xxv) vendorID=0x0014 deviceID=0x7a25 apiVersion=0x00400000 driverVersion=0x00001003
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0xfffff00000 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] VM RESERVE_VMID 成功（vmid 内部分配，值见 dmesg fault/debugfs）
+[hw-clear] timeline semaphore feature accepted
+[hw-clear] timeline 5->7 signal/wait OK
+[hw-clear] submit ok (clear + binary signal semaphore + fence)
+[cb-read] 全帧 非零=65536/65536 (t=0ms)
+[cb-read] px0=0xff336699 bytes=[153,102,51,255]
+[hw-clear] queue idle (real HW emits driver-side [cb-read] px0 line here)
+[hw-clear] px0=0xff336699 (expect 0xff336699)
+[hw-clear] VERDICT: PASS

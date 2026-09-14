@@ -1,0 +1,90 @@
+⚠ assembler 的 default 落点（语义 opcode 未映射时静默发射该 opcode）：
+   refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:180  default: op = LG1XX_SOP2_LSHL_B32
+   refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:269  default: op = LG1XX_VOP3_MUL_HI_I32
+   refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:331  default: op = LG1XX_MUBUF_STORE_DWORDX4
+   refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:352  default: op = LG1XX_DS_READ_I16
+   refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:371  default: op = LG1XX_DS_XOR_RTN_B32
+
+==============================================================================
+ 未实证 opcode 门禁（opcode_gate）· 白名单 tools/isa/opcode_whitelist.json
+==============================================================================
+ 已实证 opcode 使用点：T1(真机)=35  T2(编码实证)=55   合计 90
+
+❌ T0 真机证伪 opcode 使用点（4 处，禁用）：
+   VOP3 0x10a0 v_min_f32              refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:255  [map/dead-map]
+      → phaseU 真机证伪：min(0,0) 实测 0.198（语义非 min）
+      → 修法：min/max 走 0x10B0（我方 med3(a,b,±inf) 形态，真机 PASS）；0x10A0 重新定谳前禁用
+   VOP3 0x1130 v_and_b32              refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:258  [map/REACHABLE]
+      → phaseM 真机证伪（本项目形态）：fabs 用 v_and_b32(x, 0x7fffffff) → abs(1) 输出 0
+      → 修法：fabs 改 med3(x,-x,+inf)（已落地）；整数 and 若要复活，先按闭源形态做真机单指令复核
+   VOP3 0x1150 v_xor_b32              refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:260  [map/REACHABLE]
+      → phaseN 真机证伪（本项目形态）：fneg 用 v_xor_b32(x, INT32_MIN) → 输出恒 0/挂起
+      → 修法：fneg 改用 v_mul_f32 × -1.0（已在 isel 落地）；若要复活 0x1150，先按闭源形态做真机单指令复核
+   VOP3 0x1000 v_cndmask_b32          refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/lg1xx_aco_assembler.cpp:268  [map/REACHABLE]
+      → phaseV 真机 FAIL（本项目路线）：v_cmp+v_cndmask → diffuse uniq=256 满量程随机 + 挂起
+      → 修法：改用 med3 路线；若必须用 cndmask，先按 B2 报告 §G9 的 H-a/H-b 三变体做真机 A/B
+
+✅ 无 T3/未知 未实证使用点
+
+⚠ isel 实际发射的语义 opcode → 未实证/证伪 encoder 常量（3 条）：
+   Opcode::v_and_b32              → LG1XX_VOP3_AND_B32           VOP3 0x1130  [T0]
+   Opcode::v_cndmask_b32          → LG1XX_VOP3_CNDMASK_B32       VOP3 0x1000  [T0]
+   Opcode::v_xor_b32              → LG1XX_VOP3_XOR_B32           VOP3 0x1150  [T0]
+
+⚠ T2 可达但未上真机（编码实证；下一批风险，19 条 opcode）：
+   VOP3  0x1010 v_add_f32              ← isel/scheduler 发射 1 处
+   VOP3  0x1100 v_lshrrev_b32          ← isel/scheduler 发射 1 处
+   VOP3  0x1110 v_ashrrev_i32          ← isel/scheduler 发射 1 处
+   VOP3  0x1120 v_lshlrev_b32          ← isel/scheduler 发射 1 处
+   VOP3  0x1140 v_or_b32               ← isel/scheduler 发射 1 处
+   VOP3  0x1450 v_cvt_f32_i32          ← isel/scheduler 发射 1 处
+   VOP3  0x1460 v_cvt_f32_u32          ← isel/scheduler 发射 1 处
+   VOP3  0x1470 v_cvt_u32_f32          ← isel/scheduler 发射 1 处
+   VOP3  0x1480 v_cvt_i32_f32          ← isel/scheduler 发射 1 处
+   VOP3  0x15b0 v_fract_f32            ← isel/scheduler 发射 1 处
+   VOP3  0x15c0 v_trunc_f32            ← isel/scheduler 发射 1 处
+   VOP3  0x15d0 v_ceil_f32             ← isel/scheduler 发射 1 处
+   VOP3  0x15f0 v_floor_f32            ← isel/scheduler 发射 1 处
+   VOP3  0x1600 v_exp_f32              ← isel/scheduler 发射 2 处
+   VOP3  0x1610 v_log_f32              ← isel/scheduler 发射 2 处
+   VOP3  0x1620 v_rcp_f32              ← isel/scheduler 发射 2 处
+   VOP3  0x1640 v_rsq_f32              ← isel/scheduler 发射 1 处
+   VOP3  0x1670 v_sqrt_f32             ← isel/scheduler 发射 1 处
+   VOP3  0x1cb0 v_fma_f32              ← isel/scheduler 发射 2 处
+   （用 --sample-hint 看这些 opcode 的 gpucomp 采样命令）
+
+⚠ 闭源真值表有、我方 encoder 未定义的 opcode（潜在缺失指令，27 条）：
+   EXP    0x0021 exp                       probes=exp_param1
+   VOP1   0x0002 v_readfirstlane_b32       probes=tex_sample_2d,tex_sample_lz_2d
+   VOP2   0x002a v_xor_b32_e32             probes=op_fneg_vgpr,rc_fneg_intrinsic
+   VOP3   0x10b8 v_max_f32_e64             probes=rc_clamp01
+   VOP3   0x1d60 v_med3_f32                probes=rc_med3
+   VOPC_E64 0x0410 v_cmp_lt_f32_e64          probes=vopc_fcmp_all
+   VOPC_E64 0x0420 v_cmp_eq_f32_e64          probes=vopc_fcmp_all
+   VOPC_E64 0x0430 v_cmp_le_f32_e64          probes=vopc_fcmp_all
+   VOPC_E64 0x0440 v_cmp_gt_f32_e64          probes=op_select_f32,vopc_fcmp_all
+   VOPC_E64 0x0450 v_cmp_lg_f32_e64          probes=vopc_fcmp_all
+   VOPC_E64 0x0460 v_cmp_ge_f32_e64          probes=vopc_fcmp_all
+   VOPC_E64 0x0470 v_cmp_o_f32_e64           probes=vopc_fcmp_all
+   VOPC_E64 0x0480 v_cmp_u_f32_e64           probes=vopc_fcmp_all
+   VOPC_E64 0x0490 v_cmp_nge_f32_e64         probes=vopc_fcmp_all
+   VOPC_E64 0x04a0 v_cmp_nlg_f32_e64         probes=vopc_fcmp_all
+   VOPC_E64 0x04b0 v_cmp_ngt_f32_e64         probes=cf_if_else,vopc_fcmp_all
+   VOPC_E64 0x04c0 v_cmp_nle_f32_e64         probes=vopc_fcmp_all
+   VOPC_E64 0x04d0 v_cmp_neq_f32_e64         probes=vopc_fcmp_all
+   VOPC_E64 0x04e0 v_cmp_nlt_f32_e64         probes=vopc_fcmp_all
+   VOPC_E64 0x0c10 v_cmp_lt_i32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0c30 v_cmp_le_i32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0c40 v_cmp_gt_i32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0c60 v_cmp_ge_i32_e64          probes=op_select_i32,vopc_icmp_all
+   VOPC_E64 0x0c90 v_cmp_lt_u32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0ca0 v_cmp_eq_u32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0cc0 v_cmp_gt_u32_e64          probes=vopc_icmp_all
+   VOPC_E64 0x0cd0 v_cmp_ne_u32_e64          probes=vopc_icmp_all
+
+⚠ 命名陷阱（encoder 名字 ≠ 真实语义）：
+   VOP3 0x10b0  encoder 名 v_max_f32 实为 v_max_f32?/v_med3_f32? —— 冲突待裁决：phaseU 真机观测「0x10B0 带第三操作数时呈 clamp/med3 行为」（3attr-med3修复-真机验收报告.md），而闭源真值表 closed_ops.json 把 0x10B0 标为 v_max_f32、0x10B8 标为 v_max_f32(clamp01)、**0x1D60 标为 v_med3_f32**。我方当前用法 med3(a,b,±inf)（即 3 源 max）在真机 PASS，但 0x1D60 才是闭源的 med3 → 待 fuzz_diff 差分 + 真机复核裁决
+
+注：T2 使用点 55 处（编码实证但未上真机）—— `--strict-t1` 会一并判失败。
+门禁模式：默认报告（exit 0）；`--strict` 未实证/证伪即 exit 1；`--json` 供 CI。
+opcode_gate: T0 证伪=4 处(4 条) T3/未知未实证=0 处(0 条) T2 未上真机=55 处 —— --strict 会 exit 1

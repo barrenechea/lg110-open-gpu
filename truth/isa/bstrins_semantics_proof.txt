@@ -1,0 +1,9 @@
+decode_VOP3 v_sub_f32_e64 v0,v0,s2 (oracle 0xe8102001 0x00000200)
+  correct bstrins -> 0xe8102001 0x00000200
+  previous .sla  -> 0xe8102001 0x00000000
+decode_MUBUF buffer_load_format_xyzw ... offen (oracle 0xf8100003 0x08040100)
+  correct bstrins -> 0xf8100003 0x08040100
+  previous .sla  -> 0xf8100003 0x00000000
+issue #9434 example bstrins.d a0,a1,40,24 (expected 0x1122330011667788)
+  correct -> 0x1122330011667788
+  previous .sla -> 0x112232ddee667788

@@ -1,0 +1,38 @@
+# 12 键级命中端到端实测：store_ingest 产物 -> lg1xx_oracle_helper（LG1XX_SHADER_ORACLE_STORE）
+
+store=/home/lionude/lg110-dev/build/tools/isa/oracle/store/golden-closed_golden
+total 32
+drwxrwxr-x 2 lionude lionude 4096 Sep  9 18:24 .
+drwxrwxr-x 6 lionude lionude 4096 Sep  9 18:24 ..
+-rw-rw-r-- 1 lionude lionude  184 Sep  9 18:24 FS.bin
+-rw-rw-r-- 1 lionude lionude  184 Sep  9 18:24 FS_capf361f723c30ef1d6.bin
+-rw-rw-r-- 1 lionude lionude  184 Sep  9 18:24 FS_e9aebd2cec41bd8a.bin
+-rw-rw-r-- 1 lionude lionude  136 Sep  9 18:24 VS.bin
+-rw-rw-r-- 1 lionude lionude  136 Sep  9 18:24 VS_3e074e37ccc870f3.bin
+-rw-rw-r-- 1 lionude lionude  136 Sep  9 18:24 VS_cap59b26a1af350e35e.bin
+
+## manifest 里的 oracle 键
+  VS oracle_key=3e074e37ccc870f3 nir-map:glsl2nir_uniform_vs.nir -> golden-closed_golden/VS_3e074e37ccc870f3.bin sha256=21cba6e2dfad6c99
+  FS oracle_key=e9aebd2cec41bd8a nir-map:glsl2nir_uniform_fs.nir -> golden-closed_golden/FS_e9aebd2cec41bd8a.bin sha256=8a3f95f67f7fd3e5
+
+## VS 键命中（helper 协议，key=3e074e37ccc870f3）
+LG1XX-ORACLE-OK ndw=34 sha8=edb098f1 source=store:VS_3e074e37ccc870f3.bin
+payload bytes=136 sha256=21cba6e2dfad6c99
+bytes-equal-to-VS.bin=True
+
+## FS 键命中（key=e9aebd2cec41bd8a）
+LG1XX-ORACLE-OK ndw=46 sha8=a401b4e3 source=store:FS_e9aebd2cec41bd8a.bin
+payload bytes=184 sha256=8a3f95f67f7fd3e5
+bytes-equal-to-FS.bin=True
+
+## 通配回退（未知 key -> <STAGE>.bin）
+LG1XX-ORACLE-OK ndw=34 sha8=edb098f1 source=store:VS.bin
+
+## 多 program 捕获 store（无通配、无键）-> 明确 ERR（回退 ACO）
+LG1XX-ORACLE-ERR msg=RuntimeError:no-oracle-entry
+
+## helper 取证 index.tsv
+2026-09-09T18:24:21	VS	3e074e37ccc870f3	edb098f1	store:VS_3e074e37ccc870f3.bin	9c609f8d216b9f1e	ok
+2026-09-09T18:24:21	FS	e9aebd2cec41bd8a	a401b4e3	store:FS_e9aebd2cec41bd8a.bin	9c609f8d216b9f1e	ok
+2026-09-09T18:24:21	VS	deadbeefdeadbeef	edb098f1	store:VS.bin	9c609f8d216b9f1e	ok
+2026-09-09T18:24:21	VS	deadbeefdeadbeef	-	error	9c609f8d216b9f1e	RuntimeError:no-oracle-entry

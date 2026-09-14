@@ -1,0 +1,27 @@
+# 10 store_ingest.py 真实运行（2026-09-09）
+
+## $ python3 tools/isa/oracle/store_ingest.py --selftest
+== store_ingest oracle-key selftest ==
+  [ok] VS key=118051ed0f1f81a9 want=118051ed0f1f81a9
+  [ok] FS key=1d0e13a584719c49 want=1d0e13a584719c49
+== PASS ==
+rc=0
+
+## $ python3 tools/isa/oracle/store_ingest.py <attr3_closed_3attr> <oracle_batch_0909_1752> \
+##       --extract-json tools/isa/fuzz_diff/golden/captured/index.json \
+##       --golden VS:tools/isa/m2b/closed_golden/vs.bin:0x17,0x17,0x16 \
+##       --golden FS:tools/isa/m2b/closed_golden/fs.bin \
+##       --nir-map tools/isa/oracle/nir_map.example.txt --store tools/isa/oracle/store
+[ingest] store=/home/lionude/lg110-dev/build/tools/isa/oracle/store
+[ingest] manifest=/home/lionude/lg110-dev/build/tools/isa/oracle/store/store_manifest.json
+  source attr3_closed_3attr           kind=capture           status=EXTRACT_FAILED       candidates=0
+  source oracle_batch_0909_1752       kind=capture           status=REUSED_PREEXISTING   candidates=76
+  source golden-closed_golden         kind=manual-golden     status=OK                   candidates=1
+  source golden-closed_golden         kind=manual-golden     status=OK                   candidates=1
+[ingest] entries=78  {'TRUSTED': 2, 'RECOVERED': 0, 'SUSPECT': 73, 'UNUSABLE': 3}
+[ingest] written files=79 (oracle-key=2 wildcard=2 unusable=3)
+  wildcard golden-closed_golden/FS                  written from golden-closed_golden/FS/fs.bin
+  wildcard golden-closed_golden/VS                  written from golden-closed_golden/VS/vs.bin
+  wildcard oracle_batch_0909_1752/FS                SKIP (ambiguous(36 programs / 1 distinct contents))
+  wildcard oracle_batch_0909_1752/VS                SKIP (ambiguous(37 programs / 1 distinct contents))
+rc=0

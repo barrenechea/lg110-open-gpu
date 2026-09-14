@@ -1,0 +1,161 @@
+diff -ruN a/src/gallium/drivers/lg1xx/lg1xx_context.c b/src/gallium/drivers/lg1xx/lg1xx_context.c
+--- a/src/gallium/drivers/lg1xx/lg1xx_context.c	2026-09-14 04:15:45.487186521 +0800
++++ b/src/gallium/drivers/lg1xx/lg1xx_context.c	2026-09-14 04:16:16.861333405 +0800
+@@ -4654,12 +4654,27 @@
+ 
+    s = (const uint8_t *)src; /* T-PRESENT-DETILE-R2-CHAIN */
+    d = tmp; /* T-PRESENT-DETILE-R2-CHAIN */
++   /* T-TILE-PERM-CACHE (OPT-1): 逐像素循环里的 lg1xx_tile_addr() 每次 3 次 getenv
++    * ⇒ 1920x1080 时 6,220,800 getenv/帧。门开（默认）= 循环外解析一次；
++    * 门关 = 下方原式（与基线逐指令等价）。 */
++   if (lg1xx_tile_perm_cache_enabled()) { /* T-TILE-PERM-CACHE */
++      struct lg1xx_tile_perm_cache tpc; /* T-TILE-PERM-CACHE */
++
++      lg1xx_tile_perm_cache_init(&tpc, false); /* T-TILE-PERM-CACHE */
++      for (y = 0; y < h; y++) { /* T-TILE-PERM-CACHE */
++         for (x = 0; x < w; x++) { /* T-TILE-PERM-CACHE */
++            a = lg1xx_tile_addr_cached(x, y, P, &tpc); /* T-TILE-PERM-CACHE */
++            memcpy(d + (uint64_t)y * pitch_el * 4u + (uint64_t)x * 4u, s + a, 4); /* T-TILE-PERM-CACHE */
++         } /* T-TILE-PERM-CACHE */
++      } /* T-TILE-PERM-CACHE */
++   } else { /* T-TILE-PERM-CACHE */
+    for (y = 0; y < h; y++) { /* T-PRESENT-DETILE-R2-CHAIN */
+       for (x = 0; x < w; x++) { /* T-PRESENT-DETILE-R2-CHAIN */
+          a = lg1xx_tile_addr(x, y, P, false); /* T-TILE-PERM-SWAP: 置换序（默认=原式，与 lsx 同序） */
+          memcpy(d + (uint64_t)y * pitch_el * 4u + (uint64_t)x * 4u, s + a, 4); /* T-PRESENT-DETILE-R2-CHAIN: 消费者 stride */
+       } /* T-PRESENT-DETILE-R2-CHAIN */
+    } /* T-PRESENT-DETILE-R2-CHAIN */
++   } /* T-TILE-PERM-CACHE */
+    /* v3/P3-3: 只写可见列（w*4），不把未初始化的 [w,pitch_el) padding 落进 BO。 */ /* T-PRESENT-DETILE-R2-CHAIN */
+    for (y = 0; y < h; y++) /* T-PRESENT-DETILE-R2-CHAIN */
+       memcpy(src + (uint64_t)y * pitch_el * 4u, d + (uint64_t)y * pitch_el * 4u, /* T-PRESENT-DETILE-R2-CHAIN */
+@@ -5194,11 +5209,24 @@
+                                           0, 0, bw, bh, /* T-DEPTH-CLEAR-TILED */
+                                           (unsigned)rowbytes, 0); /* T-DEPTH-CLEAR-TILED */
+             /* (2) 按颜色去瓦片**同一函数**散射进 TILED4 布局 */
++            /* T-TILE-PERM-CACHE (OPT-1): 同款循环不变 env 外提（本路径由
++             * LG1XX_DEPTH_CLEAR_TILED 门控，默认关；一并处理以免留同类热点）。 */
++            if (lg1xx_tile_perm_cache_enabled()) {                /* T-TILE-PERM-CACHE */
++               struct lg1xx_tile_perm_cache tpc;                  /* T-TILE-PERM-CACHE */
++
++               lg1xx_tile_perm_cache_init(&tpc, false);           /* T-TILE-PERM-CACHE */
++               for (y = 0; y < bh; y++)                           /* T-TILE-PERM-CACHE */
++                  for (x = 0; x < bw; x++) {                      /* T-TILE-PERM-CACHE */
++                     uint64_t a = lg1xx_tile_addr_cached(x, y, (uint32_t)P, &tpc); /* T-TILE-PERM-CACHE */
++                     memcpy(map + base + a, tmp + (uint64_t)y * rowbytes + (uint64_t)x * 4u, 4); /* T-TILE-PERM-CACHE */
++                  }                                               /* T-TILE-PERM-CACHE */
++            } else {                                              /* T-TILE-PERM-CACHE */
+             for (y = 0; y < bh; y++)                              /* T-DEPTH-CLEAR-TILED */
+                for (x = 0; x < bw; x++) {                         /* T-DEPTH-CLEAR-TILED */
+                   uint64_t a = lg1xx_tile_addr(x, y, (uint32_t)P, false); /* T-DEPTH-CLEAR-TILED */
+                   memcpy(map + base + a, tmp + (uint64_t)y * rowbytes + (uint64_t)x * 4u, 4); /* T-DEPTH-CLEAR-TILED */
+                }                                                  /* T-DEPTH-CLEAR-TILED */
++            }                                                     /* T-TILE-PERM-CACHE */
+             __builtin_loongarch_dbar(0);                          /* T-DEPTH-CLEAR-TILED */
+             if (debug_get_bool_option("LG1XX_TRACE", false))      /* T-DEPTH-CLEAR-TILED */
+                fprintf(stderr, "[lg1xx-depth] TILED clear W=%u H=%u pitch_el=%u P=%llu\n", /* T-DEPTH-CLEAR-TILED */
+diff -ruN a/src/gallium/drivers/lg1xx/lg1xx_state_map.c b/src/gallium/drivers/lg1xx/lg1xx_state_map.c
+--- a/src/gallium/drivers/lg1xx/lg1xx_state_map.c	2026-09-14 04:15:45.487104188 +0800
++++ b/src/gallium/drivers/lg1xx/lg1xx_state_map.c	2026-09-14 04:16:06.367454118 +0800
+@@ -311,6 +311,41 @@
+    return (uint64_t)by * P + (uint64_t)bx * 64u + (uint64_t)p * 4u; /* T-TILE-PERM-SWAP */
+ } /* T-TILE-PERM-SWAP */
+ 
++/* T-TILE-PERM-CACHE (OPT-1): 门与解析器 —— 详见 lg1xx_state_map.h 的结构说明。
++ * 门语义与 T-PITCH-UNIFY 同款：未设/空 = **开**（循环不变式外提，行为不变）；
++ * 首字符 '0' 或 "off"/"no"/"false" = 关（走原逐像素 getenv 路径）。 */
++bool /* T-TILE-PERM-CACHE */
++lg1xx_tile_perm_cache_enabled(void) /* T-TILE-PERM-CACHE */
++{ /* T-TILE-PERM-CACHE */
++   const char *v = getenv("LG1XX_TILE_PERM_CACHE"); /* T-TILE-PERM-CACHE */
++
++   if (!v || !v[0]) /* T-TILE-PERM-CACHE */
++      return true; /* T-TILE-PERM-CACHE */
++   if (v[0] == '0') /* T-TILE-PERM-CACHE */
++      return false; /* T-TILE-PERM-CACHE */
++   if (!strcmp(v, "off") || !strcmp(v, "no") || !strcmp(v, "false")) /* T-TILE-PERM-CACHE */
++      return false; /* T-TILE-PERM-CACHE */
++   return true; /* T-TILE-PERM-CACHE */
++} /* T-TILE-PERM-CACHE */
++
++/* T-TILE-PERM-CACHE: 4x4 域上一次性解析。表项由**原函数**填充 ⇒ 与逐次调用
++ * lg1xx_tile_perm()/lg1xx_tile_perm_linear() 的结果**逐位相同**（这 3 个函数
++ * 都只读 (x&3, y&3)，见 lg1xx_tile_perm_present_idx/readback_idx 的定义）。 */
++void /* T-TILE-PERM-CACHE */
++lg1xx_tile_perm_cache_init(struct lg1xx_tile_perm_cache *c, bool linear_order) /* T-TILE-PERM-CACHE */
++{ /* T-TILE-PERM-CACHE */
++   unsigned iy, ix; /* T-TILE-PERM-CACHE */
++
++   for (iy = 0; iy < 4u; iy++) { /* T-TILE-PERM-CACHE */
++      for (ix = 0; ix < 4u; ix++) { /* T-TILE-PERM-CACHE */
++         c->idx[(iy << 2) | ix] = (uint8_t)(linear_order /* T-TILE-PERM-CACHE */
++                                               ? lg1xx_tile_perm_linear(ix, iy) /* T-TILE-PERM-CACHE */
++                                               : lg1xx_tile_perm(ix, iy)); /* T-TILE-PERM-CACHE */
++      } /* T-TILE-PERM-CACHE */
++   } /* T-TILE-PERM-CACHE */
++   c->macro_swap = lg1xx_tile_macro_swap(); /* T-TILE-PERM-CACHE */
++} /* T-TILE-PERM-CACHE */
++
+ /* T-TILE-PERM-SWAP: LG1XX_TRACE=1 时打印一次实际生效的一级/二级方向（与窗口时刻对账）。 */
+ void /* T-TILE-PERM-SWAP */
+ lg1xx_tile_perm_trace(const char *who) /* T-TILE-PERM-SWAP */
+@@ -347,6 +382,20 @@
+    lg1xx_tile_perm_trace("readback-detile"); /* T-TILE-PERM-SWAP */
+    if ((uint64_t)P * (uint64_t)((h + 3u) >> 2) > src_bytes) /* T-CB-HEIGHT4-R4: 末分带 ceil(H/4) */
+       return false; /* T-CB-HEIGHT4-R4 */
++   /* T-TILE-PERM-CACHE: 门开（默认）⇒ 3 个 env 开关在循环外解析一次，循环内只查表；
++    * 门关 ⇒ 下方原逐像素路径（与基线逐指令等价，供 A/B 与 objdump 对拍）。 */
++   if (lg1xx_tile_perm_cache_enabled()) { /* T-TILE-PERM-CACHE */
++      struct lg1xx_tile_perm_cache tpc; /* T-TILE-PERM-CACHE */
++
++      lg1xx_tile_perm_cache_init(&tpc, true); /* T-TILE-PERM-CACHE */
++      for (y = 0; y < h; y++) { /* T-TILE-PERM-CACHE */
++         for (x = 0; x < w; x++) { /* T-TILE-PERM-CACHE */
++            uint64_t a = lg1xx_tile_addr_cached(x, y, P, &tpc); /* T-TILE-PERM-CACHE */
++            memcpy(d + ((uint64_t)y * w + x) * 4u, s + a, 4); /* T-TILE-PERM-CACHE */
++         } /* T-TILE-PERM-CACHE */
++      } /* T-TILE-PERM-CACHE */
++      return true; /* T-TILE-PERM-CACHE */
++   } /* T-TILE-PERM-CACHE */
+    for (y = 0; y < h; y++) { /* T-TILED-read-pitchfix */
+       for (x = 0; x < w; x++) { /* T-TILED-read-pitchfix */
+          uint64_t a = lg1xx_tile_addr(x, y, P, true); /* T-TILE-PERM-SWAP: 线性瓦片内序（默认=原式） */
+diff -ruN a/src/gallium/drivers/lg1xx/lg1xx_state_map.h b/src/gallium/drivers/lg1xx/lg1xx_state_map.h
+--- a/src/gallium/drivers/lg1xx/lg1xx_state_map.h	2026-09-14 04:15:45.487027485 +0800
++++ b/src/gallium/drivers/lg1xx/lg1xx_state_map.h	2026-09-14 04:15:56.914562857 +0800
+@@ -656,6 +656,35 @@
+ uint32_t lg1xx_tile_perm(uint32_t x, uint32_t y); /* T-TILE-PERM-SWAP */
+ uint32_t lg1xx_tile_perm_linear(uint32_t x, uint32_t y); /* T-TILE-PERM-SWAP */
+ uint64_t lg1xx_tile_addr(uint32_t x, uint32_t y, uint32_t P, bool linear_order); /* T-TILE-PERM-SWAP */
++/* T-TILE-PERM-CACHE (OPT-1): 逐像素去瓦片路径的**循环不变 env 解析缓存**。
++ * 背景：lg1xx_tile_addr() 每次调用要 3 次 getenv（LG1XX_TILE_PERM_UNIFY /
++ * LG1XX_TILE_XY_SWAP / LG1XX_TILE_MACRO_SWAP）；present/readback 去瓦片是
++ * 1920x1080 = 2,073,600 像素/帧的逐像素循环 ⇒ 6,220,800 getenv/帧。
++ * 本结构把这些"只依赖 env"的开关在**进入循环前解析一次**：idx[16] 由原函数
++ * lg1xx_tile_perm()/lg1xx_tile_perm_linear() 在同一 4x4 域上填充（**逐位等价**，
++ * 不是重新推导公式），macro_swap 一次取定；循环内只做查表 + 位运算。
++ * 门 LG1XX_TILE_PERM_CACHE：未设 = 开（纯循环不变式外提，行为不变）；
++ * 显式 "0"/"off"/"no"/"false" = 关（逐像素路径原样，供 objdump/A-B 对拍）。 */
++struct lg1xx_tile_perm_cache { /* T-TILE-PERM-CACHE */
++   uint8_t idx[16];            /* T-TILE-PERM-CACHE: ((y&3)<<2)|(x&3) -> 瓦片内索引 0..15 */
++   bool    macro_swap;         /* T-TILE-PERM-CACHE: LG1XX_TILE_MACRO_SWAP 的一次解析 */
++};                             /* T-TILE-PERM-CACHE */
++bool lg1xx_tile_perm_cache_enabled(void); /* T-TILE-PERM-CACHE */
++/* T-TILE-PERM-CACHE: linear_order 语义与 lg1xx_tile_addr() 同名参数一致
++ * （false = present 置换序，true = readback 线性序）。表项只由原函数填充。 */
++void lg1xx_tile_perm_cache_init(struct lg1xx_tile_perm_cache *c, bool linear_order); /* T-TILE-PERM-CACHE */
++/* T-TILE-PERM-CACHE: 与 lg1xx_tile_addr(x,y,P,linear_order) **逐位等价**的缓存版
++ * （唯一差别：不再逐像素查 env）。 */
++static inline uint64_t /* T-TILE-PERM-CACHE */
++lg1xx_tile_addr_cached(uint32_t x, uint32_t y, uint32_t P,
++                       const struct lg1xx_tile_perm_cache *c)
++{
++   uint32_t bx = x >> 2, by = y >> 2, t;
++   uint32_t p = c->idx[((y & 3u) << 2) | (x & 3u)];
++
++   if (c->macro_swap) { t = bx; bx = by; by = t; }
++   return (uint64_t)by * P + (uint64_t)bx * 64u + (uint64_t)p * 4u;
++}
+ void lg1xx_tile_perm_trace(const char *who); /* T-TILE-PERM-SWAP */
+ bool lg1xx_detile_rgba8(const void *src, uint64_t src_bytes, /* T-TILED-read */
+                         unsigned w, unsigned h, void *dst); /* T-TILED-read */

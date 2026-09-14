@@ -1,0 +1,10 @@
+  OK   objdump: 屏障编译为 dbar 指令
+./test_barrier
+  OK   mmap(MAP_PRIVATE|ANON) 可用
+  OK   upload_barrier(map,size) 可调用
+  OK   context.c 接线: upload_barrier×3, dbar×2 (exp >=3 / >=1)
+  OK   transfer_unmap 有 WRITE 屏障
+  OK   barrier 头部: dbar 先于 msync
+
+=== 5/5 checks passed ===
+BARRIER SELF-TEST PASSED (dbar + msync(MS_SYNC) 上传屏障)

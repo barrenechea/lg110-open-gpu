@@ -1,0 +1,10 @@
+./test_compiler_nir
+  OK   fs_constcolor .bin (20 bytes) byte-for-byte match
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   vs_passthrough .bin (20 bytes) byte-for-byte match
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   fs_interp .bin (28 bytes) byte-for-byte match
+  OK   fs_interp (7 dwords, byte-for-byte match)
+  OK   fs_fadd (7 dwords, byte-for-byte match)
+
+=== B3 NIR walker self-test PASSED ===

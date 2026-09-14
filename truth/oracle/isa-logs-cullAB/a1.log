@@ -1,0 +1,42 @@
+./test_context_state
+[defaults]
+  OK   dirty == LG1XX_DIRTY_ALL
+  OK   clear color = opaque black
+  OK   num_viewports == 1
+  OK   256x256 viewport scale/translate
+  OK   256x256 scissor
+  OK   default blend: write RGBA, no blending
+  OK   default DSA: all tests disabled
+  OK   default rasterizer: fill/no-cull/CCW/GL-center/size 1
+  OK   sample_mask == ~0u
+  OK   min_samples == 1
+[bind states]
+  OK   bind_blend writes blend + BLEND bit
+  OK   bind_dsa writes dsa + DSA bit
+  OK   bind_rasterizer writes rasterizer + RASTERIZER bit
+  OK   bind_vertex_elements writes pointer + VERTEX_ELEMENTS bit
+  OK   bind_vs writes pointer + VS bit
+  OK   bind_fs writes pointer + FS bit
+[value states]
+  OK   set_blend_color writes blend_color + BLEND_COLOR bit
+  OK   set_clip writes clip + CLIP bit
+  OK   set_polygon_stipple writes stipple + POLY_STIPPLE bit
+  OK   set_sample_mask writes sample_mask + SAMPLE_MASK bit
+  OK   set_scissor_states writes scissor + SCISSOR bit
+  OK   set_stencil_ref writes stencil_ref + STENCIL_REF bit
+  OK   set_viewport_states writes viewport + VIEWPORT bit
+  OK   set_min_samples writes min_samples + MIN_SAMPLES bit
+  OK   set_patch_vertices writes patch_vertices + PATCH_VERTICES bit
+  OK   set_window_rectangles writes window_rectangles + WINDOW_RECTS bit
+[framebuffer]
+  OK   set_framebuffer_state records cbufs[0]->texture + FRAMEBUFFER bit
+  OK   framebuffer cbufs[0] refcounted (1 -> 2)
+  OK   set_framebuffer_state records zsbuf (depth surface)
+  OK   framebuffer zsbuf refcounted (1 -> 2)
+[vertex buffers + stride]
+  OK   set_vertex_buffers records buffer.resource + VERTEX_BUFFERS bit
+  OK   stride recorded in vertex_elements[].src_stride (== 12)
+[constant buffer]
+  OK   set_constant_buffer records buffer + CONSTBUF bit
+
+ALL A1 SELF-TESTS PASSED

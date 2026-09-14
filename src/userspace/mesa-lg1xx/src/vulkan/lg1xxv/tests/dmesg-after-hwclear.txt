@@ -1,0 +1,894 @@
+[    0.000000] [      T0] Linux version 6.6.52-loong64 (debian-kernel@lists.debian.org) (loongarch64-linux-gnu-gcc-14 (Loongnix 14.2.0-19.lnd.1+b1) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP Loongnix 6.6.52-1.11 (2026-07-23)
+[    0.000000] [      T0] 64-bit Loongson Processor probed (LA464 Core)
+[    0.000000] [      T0] CPU0 revision is: 0014c011 (Loongson-64bit)
+[    0.000000] [      T0] FPU0 revision is: 00000000
+[    0.000000] [      T0] efi: EFI v2.7 by EDK II
+[    0.000000] [      T0] efi: ACPI 2.0=0xf1920000 SMBIOS=0xfdbd0000 SMBIOS 3.0=0xfdbb0000 INITRD=0xf1912000 MEMMAP=0xf1911000 
+[    0.000000] [      T0] ACPI: Early table checksum verification disabled
+[    0.000000] [      T0] ACPI: RSDP 0x00000000F1920000 000024 (v02 LOONGS)
+[    0.000000] [      T0] ACPI: XSDT 0x00000000F191F000 000064 (v01 LOONGS LOONGSON 00000002      01000013)
+[    0.000000] [      T0] ACPI: FACP 0x00000000F191D000 0000F4 (v03 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] ACPI: DSDT 0x00000000F1914000 002091 (v02 LOONGS LOONGSON 00000002 INTL 20180629)
+[    0.000000] [      T0] ACPI: FACS 0x00000000F1900000 000040
+[    0.000000] [      T0] ACPI: APIC 0x00000000F191E000 0000BE (v06 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] ACPI: MCFG 0x00000000F191C000 00003C (v01 LOONGS LOONGSON 00000001 LIUX 01000013)
+[    0.000000] [      T0] ACPI: IVRS 0x00000000F191B000 00004C (v01 LARCH  LOONGSON 00000001 LIUX 00000001)
+[    0.000000] [      T0] ACPI: SRAT 0x00000000F191A000 0000C0 (v02 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] ACPI: SLIT 0x00000000F1919000 00002D (v01 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] ACPI: VIAT 0x00000000F1918000 00002C (v01 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] ACPI: PPTT 0x00000000F1917000 0000C4 (v03 LOONGS LOONGSON 00000002 LIUX 01000013)
+[    0.000000] [      T0] OF: fdt: No valid device tree found, continuing without
+[    0.000000] [      T0] SRAT: PXM 0 -> CPU 0x00 -> Node 0
+[    0.000000] [      T0] SRAT: PXM 0 -> CPU 0x01 -> Node 0
+[    0.000000] [      T0] SRAT: PXM 0 -> CPU 0x02 -> Node 0
+[    0.000000] [      T0] SRAT: PXM 0 -> CPU 0x03 -> Node 0
+[    0.000000] [      T0] ACPI: SRAT: Node 0 PXM 0 [mem 0x00000000-0x0fffffff]
+[    0.000000] [      T0] ACPI: SRAT: Node 0 PXM 0 [mem 0x90000000-0x27fffffff]
+[    0.000000] [      T0] Node0: mem_type:2, mem_start:0x200000, mem_size:0x2a37000 Bytes
+[    0.000000] [      T0]        start_pfn:0x80, end_pfn:0xb0d, num_physpages:0xa8d
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0x2c37000, mem_size:0xc1c9000 Bytes
+[    0.000000] [      T0]        start_pfn:0xb0d, end_pfn:0x3b80, num_physpages:0x3aff
+[    0.000000] [      T0] Resvd: mem_type:6, mem_start:0x10000000, mem_size:0x10000000 Bytes
+[    0.000000] [      T0] Node0: mem_type:2, mem_start:0x90400000, mem_size:0x3a6f000 Bytes
+[    0.000000] [      T0]        start_pfn:0x24100, end_pfn:0x24f9b, num_physpages:0x499a
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0x93e6f000, mem_size:0x2c251000 Bytes
+[    0.000000] [      T0]        start_pfn:0x24f9b, end_pfn:0x30030, num_physpages:0xfa2e
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xc00c0000, mem_size:0x560000 Bytes
+[    0.000000] [      T0]        start_pfn:0x30030, end_pfn:0x30188, num_physpages:0xfb86
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xc0620000, mem_size:0x312b6000 Bytes
+[    0.000000] [      T0]        start_pfn:0x30188, end_pfn:0x3c635, num_physpages:0x1c033
+[    0.000000] [      T0] Node0: mem_type:1, mem_start:0xf18d6000, mem_size:0x2a000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c635, end_pfn:0x3c640, num_physpages:0x1c03d
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xf1910000, mem_size:0x1000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c644, end_pfn:0x3c644, num_physpages:0x1c03d
+[    0.000000] [      T0] Node0: mem_type:2, mem_start:0xf1911000, mem_size:0x3000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c644, end_pfn:0x3c645, num_physpages:0x1c03d
+[    0.000000] [      T0] Node0: mem_type:9, mem_start:0xf1914000, mem_size:0xd000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c645, end_pfn:0x3c648, num_physpages:0x1c040
+[    0.000000] [      T0] Resvd: mem_type:9, mem_start:0xf1914000, mem_size:0xd000 Bytes
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xf1921000, mem_size:0xb23000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c648, end_pfn:0x3c911, num_physpages:0x1c308
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xf2444000, mem_size:0x664000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3c911, end_pfn:0x3caaa, num_physpages:0x1c4a1
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xf2aa8000, mem_size:0xaa000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3caaa, end_pfn:0x3cad4, num_physpages:0x1c4cb
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xf2b52000, mem_size:0x1dcf000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3cad4, end_pfn:0x3d248, num_physpages:0x1cc3e
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xf4921000, mem_size:0x1e22000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3d248, end_pfn:0x3d9d0, num_physpages:0x1d3c6
+[    0.000000] [      T0] Node0: mem_type:3, mem_start:0xf6743000, mem_size:0x6f4d000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3d9d0, end_pfn:0x3f5a4, num_physpages:0x1ef99
+[    0.000000] [      T0] Resvd: mem_type:5, mem_start:0xfd690000, mem_size:0x2e0000 Bytes
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xfd970000, mem_size:0x80000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3f65c, end_pfn:0x3f67c, num_physpages:0x1efb9
+[    0.000000] [      T0] Resvd: mem_type:6, mem_start:0xfd9f0000, mem_size:0x390000 Bytes
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xfdd80000, mem_size:0x27000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3f760, end_pfn:0x3f769, num_physpages:0x1efc2
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xfdda7000, mem_size:0x21000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3f769, end_pfn:0x3f772, num_physpages:0x1efca
+[    0.000000] [      T0] Node0: mem_type:3, mem_start:0xfddc8000, mem_size:0x2f000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3f772, end_pfn:0x3f77d, num_physpages:0x1efd5
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xfddf7000, mem_size:0xf9e000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3f77d, end_pfn:0x3fb65, num_physpages:0x1f3bc
+[    0.000000] [      T0] Node0: mem_type:3, mem_start:0xfed95000, mem_size:0x7000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fb65, end_pfn:0x3fb67, num_physpages:0x1f3bd
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xfed9c000, mem_size:0x1e3000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fb67, end_pfn:0x3fbdf, num_physpages:0x1f435
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xfef7f000, mem_size:0x1000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fbdf, end_pfn:0x3fbe0, num_physpages:0x1f435
+[    0.000000] [      T0] Resvd: mem_type:6, mem_start:0xfef80000, mem_size:0x10000 Bytes
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xfef90000, mem_size:0x9000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fbe4, end_pfn:0x3fbe6, num_physpages:0x1f437
+[    0.000000] [      T0] Node0: mem_type:3, mem_start:0xfef99000, mem_size:0x19000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fbe6, end_pfn:0x3fbec, num_physpages:0x1f43d
+[    0.000000] [      T0] Node0: mem_type:4, mem_start:0xfefb2000, mem_size:0x4e000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fbec, end_pfn:0x3fc00, num_physpages:0x1f450
+[    0.000000] [      T0] Node0: mem_type:7, mem_start:0xff000000, mem_size:0x171000000 Bytes
+[    0.000000] [      T0]        start_pfn:0x3fc00, end_pfn:0x9c000, num_physpages:0x7b850
+[    0.000000] [      T0] Node0: mem_type:1, mem_start:0x270000000, mem_size:0x10000000 Bytes
+[    0.000000] [      T0]        start_pfn:0x9c000, end_pfn:0xa0000, num_physpages:0x7f850
+[    0.000000] [      T0] Resvd: mem_type:0, mem_start:0xee00000, mem_size:0x1200000 Bytes
+[    0.000000] [      T0] Resvd: mem_type:0, mem_start:0x90000000, mem_size:0x400000 Bytes
+[    0.000000] [      T0] Node0's addrspace_offset is 0x0
+[    0.000000] [      T0] Node0: start_pfn=0x80, end_pfn=0xa0000
+[    0.000000] [      T0] SMBIOS 3.2.0 present.
+[    0.000000] [      T0] DMI: Loongson Loongson-3A5000-7A2000-1w-V0.1-EVB/Loongson-3A5000-7A2000-1w-EVB-V1.21, BIOS Loongson-UDK2018-V4.0.05823-stable202408 
+[    0.000000] [      T0] CpuClock = 2500000000
+[    0.000000] [      T0] The BIOS Version: Loongson-UDK2018-V4.0.05823-stable202408
+[    0.000000] [      T0] WriteCombine: off
+[    0.000000] [      T0] software IO TLB: area num 4.
+[    0.000000] [      T0] software IO TLB: mapped [mem 0x0000000002c40000-0x0000000006c40000] (64MB)
+[    0.000000] [      T0] PM: hibernation: Registered nosave memory: [mem 0x02344000-0x02347fff]
+[    0.000000] [      T0] Detected 4 available CPU(s)
+[    0.000000] [      T0] SMP: Allowing 4 CPUs, 0 hotplug CPUs
+[    0.000000] [      T0] Zone ranges:
+[    0.000000] [      T0]   DMA32    [mem 0x0000000000200000-0x00000000ffffffff]
+[    0.000000] [      T0]   Normal   [mem 0x0000000100000000-0x000000027fffffff]
+[    0.000000] [      T0] Movable zone start for each node
+[    0.000000] [      T0] Early memory node ranges
+[    0.000000] [      T0]   node   0: [mem 0x0000000000200000-0x000000000edfffff]
+[    0.000000] [      T0]   node   0: [mem 0x0000000090400000-0x00000000f18fffff]
+[    0.000000] [      T0]   node   0: [mem 0x00000000f1910000-0x00000000fd68ffff]
+[    0.000000] [      T0]   node   0: [mem 0x00000000fd970000-0x00000000fd9effff]
+[    0.000000] [      T0]   node   0: [mem 0x00000000fdd80000-0x00000000fef7ffff]
+[    0.000000] [      T0]   node   0: [mem 0x00000000fef90000-0x000000027fffffff]
+[    0.000000] [      T0] Initmem setup node 0 [mem 0x0000000000200000-0x000000027fffffff]
+[    0.000000] [      T0] On node 0, zone DMA32: 128 pages in unavailable ranges
+[    0.000000] [      T0] On node 0, zone DMA32: 1408 pages in unavailable ranges
+[    0.000000] [      T0] On node 0, zone DMA32: 4 pages in unavailable ranges
+[    0.000000] [      T0] On node 0, zone DMA32: 184 pages in unavailable ranges
+[    0.000000] [      T0] On node 0, zone DMA32: 228 pages in unavailable ranges
+[    0.000000] [      T0] On node 0, zone DMA32: 4 pages in unavailable ranges
+[    0.000000] [      T0] percpu: Embedded 14 pages/cpu s183544 r8192 d37640 u8388608
+[    0.000000] [      T0] pcpu-alloc: s183544 r8192 d37640 u8388608 alloc=1*33554432
+[    0.000000] [      T0] pcpu-alloc: [0] 0 1 2 3 
+[    0.000000] [      T0] Kernel command line: BOOT_IMAGE=/vmlinuz-6.6.52-loong64 root=UUID=df3cca1d-5d53-4e2d-b37f-846eaf88336d ro quiet splash vfio_iommu_type1.allow_unsafe_interrupts=1 nokaslr
+[    0.000000] [      T0] Unknown kernel command line parameters "splash nokaslr BOOT_IMAGE=/vmlinuz-6.6.52-loong64", will be passed to user space.
+[    0.000000] [      T0] Dentry cache hash table entries: 1048576 (order: 9, 8388608 bytes, linear)
+[    0.000000] [      T0] Inode-cache hash table entries: 524288 (order: 8, 4194304 bytes, linear)
+[    0.000000] [      T0] Fallback order for Node 0: 0 
+[    0.000000] [      T0] Built 1 zonelists, mobility grouping on.  Total pages: 520291
+[    0.000000] [      T0] Policy zone: Normal
+[    0.000000] [      T0] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] [      T0] Memory: 8108656K/8357312K available (20224K kernel code, 8153K rwdata, 12404K rodata, 1280K init, 1035K bss, 248656K reserved, 0K cma-reserved)
+[    0.000000] [      T0] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1
+[    0.000000] [      T0] ftrace: allocating 55512 entries in 55 pages
+[    0.000000] [      T0] ftrace: allocated 55 pages with 5 groups
+[    0.000000] [      T0] trace event string verifier disabled
+[    0.000000] [      T0] rcu: Hierarchical RCU implementation.
+[    0.000000] [      T0] rcu: 	RCU restricting CPUs from NR_CPUS=256 to nr_cpu_ids=4.
+[    0.000000] [      T0] 	Rude variant of Tasks RCU enabled.
+[    0.000000] [      T0] 	Tracing variant of Tasks RCU enabled.
+[    0.000000] [      T0] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] [      T0] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4
+[    0.000000] [      T0] NR_IRQS: 69696, nr_irqs: 9024, preallocated irqs: 16
+[    0.000000] [      T0] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] [      T0] Constant clock event device register
+[    0.000000] [      T0] clocksource: Constant: mask: 0xffffffffffffffff max_cycles: 0x171024e7e0, max_idle_ns: 440795205315 ns
+[    0.000000] [      T0] sched_clock: 64 bits at 100MHz, resolution 10ns, wraps every 4398046511100ns
+[    0.000003] [      T0] Constant clock source device register
+[    0.000158] [      T0] Console: colour dummy device 80x25
+[    0.000163] [      T0] printk: console [tty0] enabled
+[    0.001186] [      T0] ACPI: Core revision 20230628
+[    0.001811] [      T0] Calibrating delay loop (skipped), value calculated using timer frequency.. 200.00 BogoMIPS (lpj=400000)
+[    0.001821] [      T0] pid_max: default: 32768 minimum: 301
+[    0.003004] [      T0] LSM: initializing lsm=lockdown,capability,yama,integrity
+[    0.003014] [      T0] Yama: becoming mindful.
+[    0.003452] [      T0] Mount-cache hash table entries: 16384 (order: 3, 131072 bytes, linear)
+[    0.003476] [      T0] Mountpoint-cache hash table entries: 16384 (order: 3, 131072 bytes, linear)
+[    0.005486] [      T1] RCU Tasks Rude: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1.
+[    0.005509] [      T1] RCU Tasks Trace: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1.
+[    0.005560] [      T1] rcu: Hierarchical SRCU implementation.
+[    0.005562] [      T1] rcu: 	Max phase no-delay instances is 1000.
+[    0.005862] [      T1] smp: Bringing up secondary CPUs ...
+[    0.005976] [      T1] Booting CPU#1...
+[    0.006023] [      T0] 64-bit Loongson Processor probed (LA464 Core)
+[    0.006026] [      T0] CPU1 revision is: 0014c011 (Loongson-64bit)
+[    0.006029] [      T0] FPU1 revision is: 00000000
+[    0.006038] [      T0] CPU#1 finished
+[    0.006184] [      T1] Booting CPU#2...
+[    0.006199] [      T0] 64-bit Loongson Processor probed (LA464 Core)
+[    0.006202] [      T0] CPU2 revision is: 0014c011 (Loongson-64bit)
+[    0.006204] [      T0] FPU2 revision is: 00000000
+[    0.006211] [      T0] CPU#2 finished
+[    0.006339] [      T1] Booting CPU#3...
+[    0.006358] [      T0] 64-bit Loongson Processor probed (LA464 Core)
+[    0.006361] [      T0] CPU3 revision is: 0014c011 (Loongson-64bit)
+[    0.006363] [      T0] FPU3 revision is: 00000000
+[    0.006370] [      T0] CPU#3 finished
+[    0.006404] [      T1] smp: Brought up 1 node, 4 CPUs
+[    0.006819] [      T1] devtmpfs: initialized
+[    0.008379] [      T1] Performance counters: loongarch/loongson64 PMU enabled, 4 64-bit counters available to each CPU.
+[    0.008496] [      T1] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.008500] [      T1] futex hash table entries: 1024 (order: 2, 65536 bytes, linear)
+[    0.009618] [      T1] pinctrl core: initialized pinctrl subsystem
+[    0.010125] [      T1] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.011820] [      T1] audit: initializing netlink subsys (disabled)
+[    0.011872] [     T36] audit: type=2000 audit(0.012:1): state=initialized audit_enabled=0 res=1
+[    0.011995] [      T1] thermal_sys: Registered thermal governor 'fair_share'
+[    0.011998] [      T1] thermal_sys: Registered thermal governor 'step_wise'
+[    0.012079] [      T1] hw-breakpoint: Found 8 breakpoint and 8 watchpoint registers.
+[    0.012106] [      T1] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    0.012487] [      T1] loongarch_iommu_mem_init alloc iommu page table mem 8000000009838000 bitmap 900000010039c040 map_size 512
+[    0.013051] [      T1] HugeTLB: registered 32.0 MiB page size, pre-allocated 0 pages
+[    0.013055] [      T1] HugeTLB: 112 KiB vmemmap can be freed for a 32.0 MiB page
+[    0.079994] [      T1] raid6: lasx     gen() 13180 MB/s
+[    0.147991] [      T1] raid6: lsx      gen() 10138 MB/s
+[    0.215996] [      T1] raid6: int64x8  gen()  3462 MB/s
+[    0.284010] [      T1] raid6: int64x4  gen()  4154 MB/s
+[    0.352005] [      T1] raid6: int64x2  gen()  2490 MB/s
+[    0.420016] [      T1] raid6: int64x1  gen()  2005 MB/s
+[    0.420018] [      T1] raid6: using algorithm lasx gen() 13180 MB/s
+[    0.487993] [      T1] raid6: .... xor() 11269 MB/s, rmw enabled
+[    0.487995] [      T1] raid6: using lasx recovery algorithm
+[    0.488064] [      T1] ACPI: Added _OSI(Module Device)
+[    0.488067] [      T1] ACPI: Added _OSI(Processor Device)
+[    0.488069] [      T1] ACPI: Added _OSI(3.0 _SCP Extensions)
+[    0.488070] [      T1] ACPI: Added _OSI(Processor Aggregator Device)
+[    0.490925] [      T1] ACPI: 1 ACPI AML tables successfully acquired and loaded
+[    0.495869] [      T1] ACPI Error: Could not enable GlobalLock event (20230628/evxfevnt-182)
+[    0.495880] [      T1] ACPI Warning: Could not enable fixed event - GlobalLock (1) (20230628/evxface-618)
+[    0.495884] [      T1] ACPI Error: No response from Global Lock hardware, disabling lock (20230628/evglock-59)
+[    0.496216] [      T1] ACPI: Interpreter enabled
+[    0.496242] [      T1] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.496244] [      T1] ACPI: Using LPIC for interrupt routing
+[    0.496262] [      T1] ACPI: MCFG table detected, 1 entries
+[    0.496758] [      T1] ACPI: \_SB_.PCI0.PCIB.XHCI.PUBS: New power resource
+[    0.499097] [      T1] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+[    0.499107] [      T1] acpi PNP0A08:00: _OSC: OS supports [ExtendedConfig ASPM ClockPM Segments MSI HPX-Type3]
+[    0.499114] [      T1] acpi PNP0A08:00: _OSC: OS requested [PCIeHotplug SHPCHotplug PME AER PCIeCapability LTR]
+[    0.499117] [      T1] acpi PNP0A08:00: _OSC: platform willing to grant [PCIeHotplug SHPCHotplug PME AER PCIeCapability LTR]
+[    0.499120] [      T1] acpi PNP0A08:00: _OSC: platform retains control of PCIe features (AE_NOT_FOUND)
+[    0.499123] [      T1] acpi PNP0A08:00: MCFG quirk: ECAM at [mem 0xefe00000000-0xefe0fffffff] for [bus 00-ff] with loongson_pci_ecam_ops
+[    0.499134] [      T1] acpi PNP0A08:00: ECAM at [mem 0xefe00000000-0xefe1fffffff] for [bus 00-ff]
+[    0.499150] [      T1] Remapped I/O 0x0000000018004000 to [io  0x4000-0xffff window]
+[    0.499317] [      T1] PCI host bridge to bus 0000:00
+[    0.499320] [      T1] pci_bus 0000:00: root bus resource [io  0x4000-0xffff window]
+[    0.499324] [      T1] pci_bus 0000:00: root bus resource [mem 0xe0030000000-0xe007fffffff window] (bus address [0x30000000-0x7fffffff])
+[    0.499327] [      T1] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.499350] [      T1] pci 0000:00:00.0: [0014:7a00] type 00 class 0x060000
+[    0.499441] [      T1] pci 0000:00:00.1: [0014:7a10] type 00 class 0x060000
+[    0.499484] [      T1] pci 0000:00:00.2: [0014:7a20] type 00 class 0x060000
+[    0.499537] [      T1] pci 0000:00:00.3: [0014:7a30] type 00 class 0x060000
+[    0.499586] [      T1] pci 0000:00:03.0: [0014:7a13] type 00 class 0x020000
+[    0.499593] [      T1] pci 0000:00:03.0: reg 0x10: [mem 0xe0041140000-0xe0041147fff 64bit]
+[    0.499689] [      T1] pci 0000:00:04.0: [0014:7a24] type 00 class 0x0c0310
+[    0.499695] [      T1] pci 0000:00:04.0: reg 0x10: [mem 0xe0041148000-0xe004114ffff 64bit]
+[    0.499773] [      T1] pci 0000:00:04.1: [0014:7a14] type 00 class 0x0c0320
+[    0.499779] [      T1] pci 0000:00:04.1: reg 0x10: [mem 0xe0041150000-0xe0041157fff 64bit]
+[    0.499867] [      T1] pci 0000:00:05.0: [0014:7a24] type 00 class 0x0c0310
+[    0.499874] [      T1] pci 0000:00:05.0: reg 0x10: [mem 0xe0041158000-0xe004115ffff 64bit]
+[    0.499949] [      T1] pci 0000:00:05.1: [0014:7a14] type 00 class 0x0c0320
+[    0.499955] [      T1] pci 0000:00:05.1: reg 0x10: [mem 0xe0041160000-0xe0041167fff 64bit]
+[    0.501043] [      T1] pci 0000:00:06.0: dma hangs fixup at reg[0x1240] : 0x100004
+[    0.517049] [      T1] pci 0000:00:06.0: dma hangs fixup at reg[0x1250] : 0x100004
+[    0.517052] [      T1] pci 0000:00:06.0: loongson_dma_hangs_early_quirk+0x0/0x10 took 15625 usecs
+[    0.517059] [      T1] pci 0000:00:06.0: [0014:7a25] type 00 class 0x040000
+[    0.517065] [      T1] pci 0000:00:06.0: reg 0x10: [mem 0xe0041168000-0xe00411680ff 64bit]
+[    0.517069] [      T1] pci 0000:00:06.0: reg 0x18: [mem 0xe0030000000-0xe003fffffff 64bit]
+[    0.517074] [      T1] pci 0000:00:06.0: reg 0x20: [mem 0xe0041100000-0xe004110ffff 64bit]
+[    0.517114] [      T1] pci 0000:00:06.1: [0014:7a36] type 00 class 0x030000
+[    0.517120] [      T1] pci 0000:00:06.1: reg 0x10: [mem 0xe0041110000-0xe004111ffff 64bit]
+[    0.517174] [      T1] pci 0000:00:06.2: [0014:7a37] type 00 class 0x040300
+[    0.517180] [      T1] pci 0000:00:06.2: reg 0x10: [mem 0xe0041120000-0xe004112ffff 64bit]
+[    0.517228] [      T1] pci 0000:00:07.0: [0014:7a07] type 00 class 0x040300
+[    0.517234] [      T1] pci 0000:00:07.0: reg 0x10: [mem 0xe0041130000-0xe004113ffff 64bit]
+[    0.517280] [      T1] pci 0000:00:08.0: [0014:7a18] type 00 class 0x010601
+[    0.517293] [      T1] pci 0000:00:08.0: reg 0x24: [mem 0xe004116f000-0xe004116f3ff]
+[    0.517370] [      T1] pci 0000:00:09.0: [0014:7a49] type 01 class 0x060400
+[    0.517378] [      T1] pci 0000:00:09.0: reg 0x10: [mem 0xe0041169000-0xe0041169fff 64bit]
+[    0.517411] [      T1] pci 0000:00:09.0: supports D1 D2
+[    0.517413] [      T1] pci 0000:00:09.0: PME# supported from D0 D1 D3hot D3cold
+[    0.517480] [      T1] pci 0000:00:0d.0: [0014:7a49] type 01 class 0x060400
+[    0.517489] [      T1] pci 0000:00:0d.0: reg 0x10: [mem 0xe004116a000-0xe004116afff 64bit]
+[    0.517518] [      T1] pci 0000:00:0d.0: supports D1 D2
+[    0.517520] [      T1] pci 0000:00:0d.0: PME# supported from D0 D1 D3hot D3cold
+[    0.517591] [      T1] pci 0000:00:0f.0: [0014:7a69] type 01 class 0x060400
+[    0.517600] [      T1] pci 0000:00:0f.0: reg 0x10: [mem 0xe004116b000-0xe004116bfff 64bit]
+[    0.517628] [      T1] pci 0000:00:0f.0: supports D1 D2
+[    0.517630] [      T1] pci 0000:00:0f.0: PME# supported from D0 D1 D3hot D3cold
+[    0.517692] [      T1] pci 0000:00:10.0: [0014:7a59] type 01 class 0x060400
+[    0.517701] [      T1] pci 0000:00:10.0: reg 0x10: [mem 0xe004116c000-0xe004116cfff 64bit]
+[    0.517730] [      T1] pci 0000:00:10.0: supports D1 D2
+[    0.517732] [      T1] pci 0000:00:10.0: PME# supported from D0 D1 D3hot D3cold
+[    0.517800] [      T1] pci 0000:00:13.0: [0014:7a59] type 01 class 0x060400
+[    0.517809] [      T1] pci 0000:00:13.0: reg 0x10: [mem 0xe004116d000-0xe004116dfff 64bit]
+[    0.517838] [      T1] pci 0000:00:13.0: supports D1 D2
+[    0.517840] [      T1] pci 0000:00:13.0: PME# supported from D0 D1 D3hot D3cold
+[    0.517896] [      T1] pci 0000:00:16.0: [0014:7a1b] type 00 class 0x088000
+[    0.517902] [      T1] pci 0000:00:16.0: reg 0x10: [mem 0xe004116e000-0xe004116efff 64bit]
+[    0.517907] [      T1] pci 0000:00:16.0: reg 0x18: [mem 0xe0040000000-0xe0040ffffff 64bit]
+[    0.517957] [      T1] pci 0000:00:19.0: [0014:7a34] type 00 class 0x0c0330
+[    0.517964] [      T1] pci 0000:00:19.0: reg 0x10: [mem 0xe0041000000-0xe00410fffff 64bit]
+[    0.518150] [      T1] pci 0000:00:06.0: BAR 2: assigned [mem 0xe0030000000-0xe003fffffff 64bit]
+[    0.518156] [      T1] pci 0000:00:16.0: BAR 2: assigned [mem 0xe0040000000-0xe0040ffffff 64bit]
+[    0.518161] [      T1] pci 0000:00:19.0: BAR 0: assigned [mem 0xe0041000000-0xe00410fffff 64bit]
+[    0.518165] [      T1] pci 0000:00:06.0: BAR 4: assigned [mem 0xe0041100000-0xe004110ffff 64bit]
+[    0.518169] [      T1] pci 0000:00:06.1: BAR 0: assigned [mem 0xe0041110000-0xe004111ffff 64bit]
+[    0.518173] [      T1] pci 0000:00:06.2: BAR 0: assigned [mem 0xe0041120000-0xe004112ffff 64bit]
+[    0.518177] [      T1] pci 0000:00:07.0: BAR 0: assigned [mem 0xe0041130000-0xe004113ffff 64bit]
+[    0.518181] [      T1] pci 0000:00:03.0: BAR 0: assigned [mem 0xe0041140000-0xe0041147fff 64bit]
+[    0.518185] [      T1] pci 0000:00:04.0: BAR 0: assigned [mem 0xe0041148000-0xe004114ffff 64bit]
+[    0.518189] [      T1] pci 0000:00:04.1: BAR 0: assigned [mem 0xe0041150000-0xe0041157fff 64bit]
+[    0.518193] [      T1] pci 0000:00:05.0: BAR 0: assigned [mem 0xe0041158000-0xe004115ffff 64bit]
+[    0.518197] [      T1] pci 0000:00:05.1: BAR 0: assigned [mem 0xe0041160000-0xe0041167fff 64bit]
+[    0.518201] [      T1] pci 0000:00:09.0: BAR 0: assigned [mem 0xe0041168000-0xe0041168fff 64bit]
+[    0.518206] [      T1] pci 0000:00:0d.0: BAR 0: assigned [mem 0xe0041169000-0xe0041169fff 64bit]
+[    0.518215] [      T1] pci 0000:00:0f.0: BAR 0: assigned [mem 0xe004116a000-0xe004116afff 64bit]
+[    0.518220] [      T1] pci 0000:00:10.0: BAR 0: assigned [mem 0xe004116b000-0xe004116bfff 64bit]
+[    0.518225] [      T1] pci 0000:00:13.0: BAR 0: assigned [mem 0xe004116c000-0xe004116cfff 64bit]
+[    0.518230] [      T1] pci 0000:00:16.0: BAR 0: assigned [mem 0xe004116d000-0xe004116dfff 64bit]
+[    0.518234] [      T1] pci 0000:00:08.0: BAR 5: assigned [mem 0xe004116e000-0xe004116e3ff]
+[    0.518237] [      T1] pci 0000:00:06.0: BAR 0: assigned [mem 0xe004116e400-0xe004116e4ff 64bit]
+[    0.518243] [      T1] pci 0000:00:09.0: PCI bridge to [bus 01]
+[    0.518250] [      T1] pci 0000:00:0d.0: PCI bridge to [bus 02]
+[    0.518255] [      T1] pci 0000:00:0f.0: PCI bridge to [bus 03]
+[    0.518260] [      T1] pci 0000:00:10.0: PCI bridge to [bus 04]
+[    0.518265] [      T1] pci 0000:00:13.0: PCI bridge to [bus 05]
+[    0.518271] [      T1] pci_bus 0000:00: resource 4 [io  0x4000-0xffff window]
+[    0.518273] [      T1] pci_bus 0000:00: resource 5 [mem 0xe0030000000-0xe007fffffff window]
+[    0.518579] [      T1] gpio gpiochip0: Static allocation of GPIO base is deprecated, use dynamic allocation.
+[    0.519213] [      T1] iommu: Default domain type: Translated
+[    0.519216] [      T1] iommu: DMA domain TLB invalidation policy: strict mode
+[    0.519345] [      T1] SCSI subsystem initialized
+[    0.519385] [      T1] libata version 3.00 loaded.
+[    0.519417] [      T1] ACPI: bus type USB registered
+[    0.519436] [      T1] usbcore: registered new interface driver usbfs
+[    0.519444] [      T1] usbcore: registered new interface driver hub
+[    0.519454] [      T1] usbcore: registered new device driver usb
+[    0.519501] [      T1] pps_core: LinuxPPS API ver. 1 registered
+[    0.519502] [      T1] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.519507] [      T1] PTP clock support registered
+[    0.519572] [      T1] EDAC MC: Ver: 3.0.0
+[    0.519705] [      T1] efivars: Registered efivars operations
+[    0.519776] [      T1] Advanced Linux Sound Architecture Driver Initialized.
+[    0.520015] [      T1] NetLabel: Initializing
+[    0.520017] [      T1] NetLabel:  domain hash size = 128
+[    0.520018] [      T1] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    0.520037] [      T1] NetLabel:  unlabeled traffic allowed by default
+[    0.520076] [      T1] pci 0000:00:06.1: vgaarb: setting as boot VGA device
+[    0.520079] [      T1] pci 0000:00:06.1: vgaarb: bridge control possible
+[    0.520081] [      T1] pci 0000:00:06.1: vgaarb: VGA device added: decodes=io+mem,owns=io+mem,locks=none
+[    0.520087] [      T1] vgaarb: loaded
+[    0.520154] [      T1] clocksource: Switched to clocksource Constant
+[    0.522601] [      T1] VFS: Disk quotas dquot_6.6.0
+[    0.522695] [      T1] VFS: Dquot-cache hash table entries: 2048 (order 0, 16384 bytes)
+[    0.522785] [      T1] pnp: PnP ACPI init
+[    0.523070] [      T1] pnp: PnP ACPI: found 7 devices
+[    0.525117] [      T1] NET: Registered PF_INET protocol family
+[    0.525334] [      T1] IP idents hash table entries: 131072 (order: 6, 1048576 bytes, linear)
+[    0.527536] [      T1] tcp_listen_portaddr_hash hash table entries: 4096 (order: 2, 65536 bytes, linear)
+[    0.527582] [      T1] Table-perturb hash table entries: 65536 (order: 4, 262144 bytes, linear)
+[    0.527596] [      T1] TCP established hash table entries: 65536 (order: 5, 524288 bytes, linear)
+[    0.527684] [      T1] TCP bind hash table entries: 65536 (order: 7, 2097152 bytes, linear)
+[    0.528810] [      T1] TCP: Hash tables configured (established 65536 bind 65536)
+[    0.528952] [      T1] MPTCP token hash table entries: 8192 (order: 3, 196608 bytes, linear)
+[    0.529022] [      T1] UDP hash table entries: 4096 (order: 3, 131072 bytes, linear)
+[    0.529042] [      T1] UDP-Lite hash table entries: 4096 (order: 3, 131072 bytes, linear)
+[    0.529191] [      T1] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.529323] [      T1] RPC: Registered named UNIX socket transport module.
+[    0.529325] [      T1] RPC: Registered udp transport module.
+[    0.529326] [      T1] RPC: Registered tcp transport module.
+[    0.529327] [      T1] RPC: Registered tcp-with-tls transport module.
+[    0.529329] [      T1] RPC: Registered tcp NFSv4.1 backchannel transport module.
+[    0.529332] [      T1] NET: Registered PF_XDP protocol family
+[    0.534390] [      T1] pci 0000:00:06.0: dma hangs fixup at reg[0x1240] : 0x100104
+[    0.550395] [      T1] pci 0000:00:06.0: dma hangs fixup at reg[0x1250] : 0x100104
+[    0.550398] [      T1] pci 0000:00:06.0: loongson_dma_hangs_final_quirk+0x0/0x10 took 20517 usecs
+[    0.550432] [      T1] PCI: CLS 0 bytes, default 64
+[    0.550490] [     T11] Trying to unpack rootfs image as initramfs...
+[    0.551043] [      T1] Initialise system trusted keyrings
+[    0.551064] [      T1] Key type blacklist registered
+[    0.551098] [      T1] workingset: timestamp_bits=40 max_order=19 bucket_order=0
+[    0.551112] [      T1] zbud: loaded
+[    0.557383] [      T1] SGI XFS with ACLs, security attributes, quota, no debug enabled
+[    0.558403] [      T1] 9p: Installing v9fs 9p2000 file system support
+[    0.558515] [      T1] integrity: Platform Keyring initialized
+[    0.565978] [      T1] NET: Registered PF_ALG protocol family
+[    0.565984] [      T1] xor: measuring software checksum speed
+[    0.566762] [      T1]    8regs           : 12687 MB/sec
+[    0.567666] [      T1]    8regs_prefetch  : 10927 MB/sec
+[    0.568446] [      T1]    32regs          : 12687 MB/sec
+[    0.569348] [      T1]    32regs_prefetch : 10927 MB/sec
+[    0.569890] [      T1]    lsx             : 18250 MB/sec
+[    0.570248] [      T1]    lasx            : 27591 MB/sec
+[    0.570249] [      T1] xor: using function: lasx (27591 MB/sec)
+[    0.570253] [      T1] Key type asymmetric registered
+[    0.570255] [      T1] Asymmetric key parser 'x509' registered
+[    2.017147] [     T11] Freeing initrd memory: 59824K
+[    2.022502] [      T1] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 247)
+[    2.022549] [      T1] io scheduler mq-deadline registered
+[    2.022552] [      T1] io scheduler kyber registered
+[    2.022616] [      T1] io scheduler bfq registered
+[    2.025945] [      T1] shpchp: Standard Hot Plug PCI Controller Driver version: 0.4
+[    2.026127] [      T1] input: Power Button as /devices/LNXSYSTM:00/LNXPWRBN:00/input/input0
+[    2.027053] [      T1] ACPI: button: Power Button [PWRF]
+[    2.027411] [      T1] Serial: 8250/16550 driver, 16 ports, IRQ sharing enabled
+[    2.027511] [      T1] 00:02: ttyS0 at MMIO 0x1fe001e0 (irq = 34, base_baud = 6250000) is a ST16650
+[    2.047766] [      T1] 00:03: ttyS1 at MMIO 0x10080000 (irq = 35, base_baud = 3125000) is a 16550A
+[    2.068054] [      T1] 00:04: ttyS2 at MMIO 0x10080100 (irq = 35, base_baud = 3125000) is a 16550A
+[    2.088290] [      T1] 00:05: ttyS3 at MMIO 0x10080200 (irq = 35, base_baud = 3125000) is a 16550A
+[    2.108492] [      T1] 00:06: ttyS4 at MMIO 0x10080300 (irq = 35, base_baud = 3125000) is a 16550A
+[    2.109415] [      T1] ACPI: bus type drm_connector registered
+[    2.109746] [      T1] rdac: device handler registered
+[    2.109780] [      T1] hp_sw: device handler registered
+[    2.109782] [      T1] emc: device handler registered
+[    2.109806] [      T1] alua: device handler registered
+[    2.109821] [      T1] megaraid cmm: 2.20.2.7 (Release Date: Sun Jul 16 00:01:03 EST 2006)
+[    2.109851] [      T1] megaraid: 2.20.5.1 (Release Date: Thu Nov 16 15:32:35 EST 2006)
+[    2.109862] [      T1] mpt3sas version 43.100.00.00 loaded
+[    2.110237] [      T8] ahci 0000:00:08.0: version 3.0
+[    2.110298] [      T8] ahci 0000:00:08.0: SSS flag set, parallel bus scan disabled
+[    2.110321] [      T8] ahci 0000:00:08.0: AHCI 0001.0300 32 slots 4 ports 6 Gbps 0xf impl SATA mode
+[    2.110325] [      T8] ahci 0000:00:08.0: flags: 64bit ncq sntf stag pm led clo only pmp pio slum part ccc apst 
+[    2.110814] [      T8] scsi host0: ahci
+[    2.111120] [      T8] scsi host1: ahci
+[    2.111219] [      T8] scsi host2: ahci
+[    2.111323] [      T8] scsi host3: ahci
+[    2.111374] [      T8] ata1: SATA max UDMA/133 abar m1024@0xe004116e000 port 0xe004116e100 irq 46
+[    2.111377] [      T8] ata2: SATA max UDMA/133 abar m1024@0xe004116e000 port 0xe004116e180 irq 46
+[    2.111379] [      T8] ata3: SATA max UDMA/133 abar m1024@0xe004116e000 port 0xe004116e200 irq 46
+[    2.111380] [      T8] ata4: SATA max UDMA/133 abar m1024@0xe004116e000 port 0xe004116e280 irq 46
+[    2.111524] [      T1] loongson-spi-pci 0000:00:16.0: can't derive routing for PCI INT A
+[    2.111528] [      T1] loongson-spi-pci 0000:00:16.0: PCI INT A: no GSI
+[    2.112107] [      T8] ohci-pci 0000:00:04.0: OHCI PCI host controller
+[    2.112185] [      T8] ohci-pci 0000:00:04.0: new USB bus registered, assigned bus number 1
+[    2.112225] [      T8] ohci-pci 0000:00:04.0: irq 47, io mem 0xe0041149000
+[    2.176242] [      T8] usb usb1: New USB device found, idVendor=1d6b, idProduct=0001, bcdDevice= 6.06
+[    2.176247] [      T8] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.176249] [      T8] usb usb1: Product: OHCI PCI host controller
+[    2.176251] [      T8] usb usb1: Manufacturer: Linux 6.6.52-loong64 ohci_hcd
+[    2.176253] [      T8] usb usb1: SerialNumber: 0000:00:04.0
+[    2.176409] [      T8] hub 1-0:1.0: USB hub found
+[    2.176421] [      T8] hub 1-0:1.0: 4 ports detected
+[    2.176922] [     T10] ehci-pci 0000:00:04.1: EHCI Host Controller
+[    2.176968] [     T10] ehci-pci 0000:00:04.1: new USB bus registered, assigned bus number 2
+[    2.177015] [     T10] ehci-pci 0000:00:04.1: irq 48, io mem 0xe0041150000
+[    2.196158] [     T10] ehci-pci 0000:00:04.1: USB f.f started, EHCI 1.00
+[    2.196202] [     T10] usb usb2: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.06
+[    2.196205] [     T10] usb usb2: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.196208] [     T10] usb usb2: Product: EHCI Host Controller
+[    2.196209] [     T10] usb usb2: Manufacturer: Linux 6.6.52-loong64 ehci_hcd
+[    2.196211] [     T10] usb usb2: SerialNumber: 0000:00:04.1
+[    2.196334] [     T10] hub 2-0:1.0: USB hub found
+[    2.196342] [     T10] hub 2-0:1.0: 4 ports detected
+[    2.272196] [     T10] hub 1-0:1.0: USB hub found
+[    2.272205] [     T10] hub 1-0:1.0: 4 ports detected
+[    2.272477] [     T75] ehci-pci 0000:00:05.1: EHCI Host Controller
+[    2.272520] [     T75] ehci-pci 0000:00:05.1: new USB bus registered, assigned bus number 3
+[    2.272553] [     T75] ehci-pci 0000:00:05.1: irq 49, io mem 0xe0041160000
+[    2.288156] [     T75] ehci-pci 0000:00:05.1: USB f.f started, EHCI 1.00
+[    2.288197] [     T75] usb usb3: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.06
+[    2.288200] [     T75] usb usb3: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.288202] [     T75] usb usb3: Product: EHCI Host Controller
+[    2.288204] [     T75] usb usb3: Manufacturer: Linux 6.6.52-loong64 ehci_hcd
+[    2.288206] [     T75] usb usb3: SerialNumber: 0000:00:05.1
+[    2.288325] [     T75] hub 3-0:1.0: USB hub found
+[    2.288332] [     T75] hub 3-0:1.0: 4 ports detected
+[    2.288628] [      T8] ohci-pci 0000:00:05.0: OHCI PCI host controller
+[    2.288675] [      T8] ohci-pci 0000:00:05.0: new USB bus registered, assigned bus number 4
+[    2.288702] [      T8] ohci-pci 0000:00:05.0: irq 50, io mem 0xe0041159000
+[    2.352204] [      T8] usb usb4: New USB device found, idVendor=1d6b, idProduct=0001, bcdDevice= 6.06
+[    2.352207] [      T8] usb usb4: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.352209] [      T8] usb usb4: Product: OHCI PCI host controller
+[    2.352211] [      T8] usb usb4: Manufacturer: Linux 6.6.52-loong64 ohci_hcd
+[    2.352212] [      T8] usb usb4: SerialNumber: 0000:00:05.0
+[    2.352331] [      T8] hub 4-0:1.0: USB hub found
+[    2.352339] [      T8] hub 4-0:1.0: 4 ports detected
+[    2.352777] [      T8] xhci_hcd 0000:00:19.0: xHCI Host Controller
+[    2.352821] [      T8] xhci_hcd 0000:00:19.0: new USB bus registered, assigned bus number 5
+[    2.352952] [      T8] xhci_hcd 0000:00:19.0: hcc params 0x0238fe6d hci version 0x110 quirks 0x0000000000000010
+[    2.353053] [      T8] xhci_hcd 0000:00:19.0: xHCI Host Controller
+[    2.353096] [      T8] xhci_hcd 0000:00:19.0: new USB bus registered, assigned bus number 6
+[    2.353100] [      T8] xhci_hcd 0000:00:19.0: Host supports USB 3.0 SuperSpeed
+[    2.353133] [      T8] usb usb5: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.06
+[    2.353136] [      T8] usb usb5: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.353138] [      T8] usb usb5: Product: xHCI Host Controller
+[    2.353139] [      T8] usb usb5: Manufacturer: Linux 6.6.52-loong64 xhci-hcd
+[    2.353141] [      T8] usb usb5: SerialNumber: 0000:00:19.0
+[    2.353245] [      T8] hub 5-0:1.0: USB hub found
+[    2.353254] [      T8] hub 5-0:1.0: 4 ports detected
+[    2.353387] [      T8] usb usb6: We don't know the algorithms for LPM for this host, disabling LPM.
+[    2.353410] [      T8] usb usb6: New USB device found, idVendor=1d6b, idProduct=0003, bcdDevice= 6.06
+[    2.353413] [      T8] usb usb6: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.353415] [      T8] usb usb6: Product: xHCI Host Controller
+[    2.353417] [      T8] usb usb6: Manufacturer: Linux 6.6.52-loong64 xhci-hcd
+[    2.353419] [      T8] usb usb6: SerialNumber: 0000:00:19.0
+[    2.353522] [      T8] hub 6-0:1.0: USB hub found
+[    2.353530] [      T8] hub 6-0:1.0: 4 ports detected
+[    2.353712] [      T1] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+[    2.588161] [     T85] ata1: SATA link up 6.0 Gbps (SStatus 133 SControl 300)
+[    2.603304] [     T85] ata1.00: ATA-9: tigo SSD 240GB, S0330B0, max UDMA/133
+[    2.607435] [     T85] ata1.00: 468862128 sectors, multi 1: LBA48 NCQ (depth 32), AA
+[    2.632878] [     T85] ata1.00: configured for UDMA/133
+[    2.633058] [     T39] scsi 0:0:0:0: Direct-Access     ATA      tigo SSD 240GB   0B0  PQ: 0 ANSI: 5
+[    2.633575] [     T95] sd 0:0:0:0: [sda] 468862128 512-byte logical blocks: (240 GB/224 GiB)
+[    2.633595] [     T95] sd 0:0:0:0: [sda] Write Protect is off
+[    2.633599] [     T95] sd 0:0:0:0: [sda] Mode Sense: 00 3a 00 00
+[    2.633624] [     T95] sd 0:0:0:0: [sda] Write cache: enabled, read cache: enabled, doesn't support DPO or FUA
+[    2.633660] [     T95] sd 0:0:0:0: [sda] Preferred minimum I/O size 512 bytes
+[    2.638751] [     T95]  sda: sda1 sda2 sda3 sda4
+[    2.638954] [     T95] sd 0:0:0:0: [sda] Attached SCSI disk
+[    2.804158] [      T8] usb 4-1: new low-speed USB device number 2 using ohci-pci
+[    2.860956] [      T1] i8042: Can't read CTR while initializing i8042
+[    2.860966] [      T1] i8042: probe of i8042 failed with error -5
+[    2.861052] [      T1] mousedev: PS/2 mouse device common for all mice
+[    2.863822] [      T1] loongson-rtc LOON0001:00: registered as rtc0
+[    2.864452] [      T1] loongson-rtc LOON0001:00: setting system clock to 2026-09-07T09:36:27 UTC (1788773787)
+[    2.864470] [      T1] i2c_dev: i2c /dev entries driver
+[    2.864680] [      T1] efifb: probing for efifb
+[    2.864687] [      T1] efifb: framebuffer at 0xe0030000000, using 8112k, total 8100k
+[    2.864690] [      T1] efifb: mode is 1920x1080x32, linelength=7680, pages=1
+[    2.864692] [      T1] efifb: scrolling: redraw
+[    2.864693] [      T1] efifb: Truecolor: size=8:8:8:8, shift=24:16:8:0
+[    2.864827] [      T1] Console: switching to colour frame buffer device 240x67
+[    2.896307] [      T1] fb0: EFI VGA frame buffer device
+[    2.896327] [      T1] hid: raw HID events driver (C) Jiri Kosina
+[    2.896384] [      T1] usbcore: registered new interface driver usbhid
+[    2.896386] [      T1] usbhid: USB HID core driver
+[    2.896390] [      T1] Loongson Hwmon Enter...
+[    2.896413] [      T1] Initial CPU temperature is 54000 (highest).
+[    2.896501] [      T1] Initializing XFRM netlink socket
+[    2.896513] [      T1] NET: Registered PF_PACKET protocol family
+[    2.896727] [      T1] 9pnet: Installing 9P2000 support
+[    2.896752] [      T1] Key type dns_resolver registered
+[    2.896754] [      T1] mpls_gso: MPLS GSO support
+[    2.913852] [      T1] registered taskstats version 1
+[    2.913933] [      T1] Loading compiled-in X.509 certificates
+[    2.932569] [      T1] Loaded X.509 cert 'Build time autogenerated kernel key: 265fa652a3aebe8a266a0923390316207a773213'
+[    2.935454] [      T1] Key type .fscrypt registered
+[    2.935457] [      T1] Key type fscrypt-provisioning registered
+[    2.936885] [      T1] Btrfs loaded, zoned=yes, fsverity=yes
+[    2.941327] [      T1] Key type encrypted registered
+[    2.941418] [      T1] ima: No TPM chip found, activating TPM-bypass!
+[    2.941425] [      T1] ima: Allocated hash algorithm: sha256
+[    2.941444] [      T1] ima: No architecture policies found
+[    2.941465] [      T1] evm: Initialising EVM extended attributes:
+[    2.941466] [      T1] evm: security.selinux
+[    2.941468] [      T1] evm: security.SMACK64 (disabled)
+[    2.941470] [      T1] evm: security.SMACK64EXEC (disabled)
+[    2.941471] [      T1] evm: security.SMACK64TRANSMUTE (disabled)
+[    2.941472] [      T1] evm: security.SMACK64MMAP (disabled)
+[    2.941474] [      T1] evm: security.apparmor
+[    2.941475] [      T1] evm: security.ima
+[    2.941476] [      T1] evm: security.capability
+[    2.941478] [      T1] evm: HMAC attrs: 0x1
+[    2.946273] [     T87] ata2: SATA link down (SStatus 0 SControl 300)
+[    3.042173] [      T8] usb 4-1: New USB device found, idVendor=1c4f, idProduct=0063, bcdDevice= 1.00
+[    3.042179] [      T8] usb 4-1: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+[    3.042182] [      T8] usb 4-1: Product: USB Keyboard
+[    3.042184] [      T8] usb 4-1: Manufacturer: HS-HW156A-US-01-01-  
+[    3.049506] [      T8] input: HS-HW156A-US-01-01-   USB Keyboard as /devices/pci0000:00/0000:00:05.0/usb4/4-1/4-1:1.0/0003:1C4F:0063.0001/input/input1
+[    3.057972] [      T1] clk: Disabling unused clocks
+[    3.057978] [      T1] ALSA device list:
+[    3.057982] [      T1]   No soundcards found.
+[    3.058639] [      T1] integrity: Unable to open file: /etc/keys/x509_ima.der (-2)
+[    3.058644] [      T1] integrity: Unable to open file: /etc/keys/x509_evm.der (-2)
+[    3.108322] [      T8] hid-generic 0003:1C4F:0063.0001: input,hidraw0: USB HID v1.10 Keyboard [HS-HW156A-US-01-01-   USB Keyboard] on usb-0000:00:05.0-1/input0
+[    3.114718] [      T8] input: HS-HW156A-US-01-01-   USB Keyboard Consumer Control as /devices/pci0000:00/0000:00:05.0/usb4/4-1/4-1:1.1/0003:1C4F:0063.0002/input/input2
+[    3.172214] [      T8] input: HS-HW156A-US-01-01-   USB Keyboard System Control as /devices/pci0000:00/0000:00:05.0/usb4/4-1/4-1:1.1/0003:1C4F:0063.0002/input/input3
+[    3.172265] [      T8] input: HS-HW156A-US-01-01-   USB Keyboard Wireless Radio Control as /devices/pci0000:00/0000:00:05.0/usb4/4-1/4-1:1.1/0003:1C4F:0063.0002/input/input4
+[    3.172321] [      T8] input: HS-HW156A-US-01-01-   USB Keyboard Mouse as /devices/pci0000:00/0000:00:05.0/usb4/4-1/4-1:1.1/0003:1C4F:0063.0002/input/input5
+[    3.172403] [      T8] hid-generic 0003:1C4F:0063.0002: input,hidraw1: USB HID v1.10 Mouse [HS-HW156A-US-01-01-   USB Keyboard] on usb-0000:00:05.0-1/input1
+[    3.258276] [     T89] ata3: SATA link down (SStatus 0 SControl 300)
+[    3.508157] [      T8] usb 4-3: new low-speed USB device number 3 using ohci-pci
+[    3.570268] [     T91] ata4: SATA link down (SStatus 0 SControl 300)
+[    3.571556] [      T1] Freeing unused kernel image (initmem) memory: 1280K
+[    3.571560] [      T1] This architecture does not have kernel memory protection.
+[    3.571567] [      T1] Run /init as init process
+[    3.571570] [      T1]   with arguments:
+[    3.571572] [      T1]     /init
+[    3.571573] [      T1]     splash
+[    3.571575] [      T1]     nokaslr
+[    3.571576] [      T1]   with environment:
+[    3.571578] [      T1]     HOME=/
+[    3.571579] [      T1]     TERM=linux
+[    3.571580] [      T1]     BOOT_IMAGE=/vmlinuz-6.6.52-loong64
+[    3.700509] [     T98] dwmac-loongson-pci 0000:00:03.0: User ID: 0xd1, Synopsys ID: 0x37
+[    3.700527] [     T98] dwmac-loongson-pci 0000:00:03.0: DMA HW capability register supported
+[    3.700529] [     T98] dwmac-loongson-pci 0000:00:03.0: RX Checksum Offload Engine supported
+[    3.700531] [     T98] dwmac-loongson-pci 0000:00:03.0: COE Type 2
+[    3.700533] [     T98] dwmac-loongson-pci 0000:00:03.0: TX Checksum insertion supported
+[    3.700535] [     T98] dwmac-loongson-pci 0000:00:03.0: Wake-Up On Lan supported
+[    3.700537] [     T98] dwmac-loongson-pci 0000:00:03.0: Enhanced/Alternate descriptors
+[    3.700539] [     T98] dwmac-loongson-pci 0000:00:03.0: Enabled extended descriptors
+[    3.700541] [     T98] dwmac-loongson-pci 0000:00:03.0: Ring mode enabled
+[    3.700543] [     T98] dwmac-loongson-pci 0000:00:03.0: Enable RX Mitigation via HW Watchdog Timer
+[    3.700547] [     T98] dwmac-loongson-pci 0000:00:03.0: device MAC address 38:f7:cd:c4:2e:5a
+[    3.705774] [     T98] mdio_bus stmmac-18:02: attached PHY driver [unbound] (mii_bus:phy_addr=stmmac-18:02, irq=POLL)
+[    3.718199] [    T196] rtc-efi rtc-efi.0: registered as rtc1
+[    3.732364] [    T193] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: renamed from eth0
+[    3.756317] [    T205] loonggpu: loading out-of-tree module taints kernel.
+[    3.756349] [    T205] loonggpu: module verification failed: signature and/or required key missing - tainting kernel
+[    3.768156] [    T205] Virtual CRAT table created for CPU
+[    3.768179] [    T205] Topology: Add CPU node
+[    3.768228] [    T205] [drm] loonggpu kernel modesetting enabled.
+[    3.768277] [      T8] usb 4-3: New USB device found, idVendor=1bcf, idProduct=0005, bcdDevice= 0.14
+[    3.768284] [      T8] usb 4-3: New USB device strings: Mfr=0, Product=2, SerialNumber=0
+[    3.768287] [      T8] usb 4-3: Product: USB Optical Mouse
+[    3.768753] [     T98] Console: switching to colour dummy device 80x25
+[    3.768974] [     T98] [drm] initializing kernel modesetting (LG100 0x0014:0x7A25 0x0000:0x0000 0x01).
+[    3.768978] [     T98] [drm] Set 7A2000 device in loonggpu driver
+[    3.768980] [     T98] [drm] register mmio base: 0x4116E400
+[    3.768981] [     T98] [drm] register mmio size: 256
+[    3.768983] [     T98] [drm] loonggpu dc register mmio base: 0x41110000
+[    3.768984] [     T98] [drm] loonggpu dc register mmio size: 65536
+[    3.768986] [     T98] [drm] loonggpu dc io base: 0x8000000010010000
+[    3.768990] [     T98] kcd kcd: LG100 not supported in kcd
+[    4.236020] [     T98] [drm] GPU Family: LG100 series LG110, Feature:0x00000000
+[    4.236023] [     T98] [drm] Firmware Version: 1.0.0
+[    4.236221] [     T98] [drm] aper_base 0xe0030000000 SIZE 0x10000000 bytes 
+[    4.236226] [     T98] loonggpu 0000:00:06.0: Video RAM: 256M 0x0001000000000000 - 0x000100000FFFFFFF (256M used)
+[    4.236229] [     T98] loonggpu 0000:00:06.0: GART: 256M 0x0000000000000000 - 0x000000000FFFFFFF
+[    4.236341] [     T98] [drm] loonggpu: 3072M of GTT memory ready.
+[    4.236351] [     T98] [drm] GART: num cpu pages 16384, num gpu pages 16384
+[    4.236376] [     T98] [drm] vm size is 1024 GB, 3 levels, block size is 11-bit
+[    4.237302] [     T98] [drm] PCIE GART of 256M enabled (table at 0x000100000FFC0000).
+[    4.237429] [     T98] [drm] ZIP META: num cpu pages 128, num gpu pages 128
+[    4.244039] [     T98] [drm] LOONGGPU get vbios from vram Success 
+[    4.244402] [      T8] input: USB Optical Mouse as /devices/pci0000:00/0000:00:05.0/usb4/4-3/4-3:1.0/0003:1BCF:0005.0003/input/input6
+[    4.244437] [     T98] [drm] LOONGGPU vbios header info:
+[    4.244439] [     T98] [drm] ver:2.1 links:2 max_planes:0 name:Loongson-VBIOS info:
+[    4.244441] [     T98] [drm] oem-vendor:VU oem-product:2022
+[    4.244443] [     T98] [drm] LOONGGPU vbios crtc-0 max_frep:340000 width:4096 height:4096
+[    4.244447] [     T98] [drm] LOONGGPU vbios crtc-1 max_frep:340000 width:4096 height:4096
+[    4.244449] [     T98] loonggpu 0000:00:06.0: VRAM: 1024M DDR4 32bit 2400Mhz.
+[    4.244452] [     T98] loonggpu 0000:00:06.0: LOONGGPU: shaders_num: 64, shaders_freq: 500, freq_count: 3.
+[    4.244480] [     T98] [drm] Encoder Parse: #0x01-vga feature:0 type:dac hotplug:polling.
+[    4.244482] [     T98] [drm] Encoder Parse: config_type:timing edid_method:i2c reset_gpio:0.
+[    4.244509] [     T98] [drm] Encoder Parse: #0x02-hdmi feature:0 type:tmds hotplug:irq.
+[    4.244511] [     T98] [drm] Encoder Parse: config_type:timing edid_method:i2c reset_gpio:0.
+[    4.244513] [     T98] [drm] LOONGGPU Display Core initialized with v1.0!
+[    4.244514] [     T98] [drm] LOONGGPU DC construct links:2
+[    4.244528] [      T8] hid-generic 0003:1BCF:0005.0003: input,hidraw2: USB HID v1.10 Mouse [USB Optical Mouse] on usb-0000:00:05.0-3/input0
+[    4.249107] [     T98] [drm] PCIE ZIP META of 2M enabled (table at 0x000100000FC00000).
+[    4.368277] [     T98] [drm] LOONGGPU DC init gpio 0 addr 0x50 finish
+[    4.368293] [     T98] [drm] [Bridge_phy] vga encoder-0 be attach to this bridge.
+[    4.368295] [     T98] [drm] [Bridge_phy] vga init finish.
+[    4.368363] [     T98] [drm] LOONGGPU DC init gpio 1 addr 0x50 finish
+[    4.368369] [     T98] [drm] [Bridge_phy] hdmi encoder-1 be attach to this bridge.
+[    4.368371] [     T98] [drm] [Bridge_phy] hdmi init finish.
+[    4.368442] [     T98] [drm] LOONGGPU DC irq init sources number:13
+[    4.368443] [     T98] [drm] LOONGGPU Display Crtcs
+[    4.368445] [     T98] [drm] Crtc 0: name:crtc-0
+[    4.368447] [     T98] [drm] Crtc 1: name:crtc-1
+[    4.368448] [     T98] [drm] LOONGGPU Display Connectors
+[    4.368449] [     T98] [drm] Connector 0: name:VGA-1
+[    4.368451] [     T98] [drm] Connector 1: name:HDMI-A-1
+[    4.368452] [     T98] [drm] LOONGGPU Display Encoders
+[    4.368453] [     T98] [drm] Encoder 0: name:TMDS-39
+[    4.368455] [     T98] [drm] Encoder 1: name:TMDS-41
+[    4.372036] [     T98] [drm] Config crtc number:2 meta addr 0x100000fa00000
+[    4.428513] [     T98] [drm] fb mappable at 0xE003F000000
+[    4.428516] [     T98] [drm] vram apper at 0xE0030000000
+[    4.428518] [     T98] [drm] size 8306688
+[    4.428519] [     T98] [drm] fb depth is 24
+[    4.428521] [     T98] [drm]    pitch is 7680
+[    4.428522] [     T98] [drm] screen_base 0x80000E003F000000
+[    4.428523] [     T98] [drm] screen_size 0x7EC000
+[    4.568156] [     T98] [drm] product code is null 
+[    4.568171] [     T98] Console: switching to colour frame buffer device 240x67
+[    4.626587] [     T98] loonggpu-dc 0000:00:06.1: [drm] fb0: gsgpudrmfb frame buffer device
+[    4.640155] [     T98] [drm] loonggpu_dc_scale_init: family_type:1 no bpipe, not support scaling.
+[    4.640448] [     T98] [drm] Initialized gsgpu 1.0.0 20260626.00 for 0000:00:06.1 on minor 0
+[    6.784160] [      C3] random: crng init done
+[    6.936941] [    T255] EXT4-fs (sda2): orphan cleanup on readonly fs
+[    6.937433] [    T255] EXT4-fs (sda2): mounted filesystem df3cca1d-5d53-4e2d-b37f-846eaf88336d ro with ordered data mode. Quota mode: none.
+[    7.178113] [      T1] NET: Registered PF_INET6 protocol family
+[    7.188982] [      T1] Segment Routing with IPv6
+[    7.188986] [      T1] RPL Segment Routing with IPv6
+[    7.188999] [      T1] In-situ OAM (IOAM) with IPv6
+[    7.211854] [      T1] systemd[1]: systemd 257.7-1.lnd.1 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -BTF -XKBCOMMON -UTMP +SYSVINIT +LIBARCHIVE)
+[    7.211863] [      T1] systemd[1]: Detected architecture loongarch64.
+[    7.218600] [      T1] systemd[1]: Hostname set to <loong>.
+[    7.420299] [      T1] systemd[1]: sysinit.target: Found ordering cycle on systemd-journal-catalog-update.service/start
+[    7.420309] [      T1] systemd[1]: sysinit.target: Found dependency on systemd-tmpfiles-setup.service/start
+[    7.420312] [      T1] systemd[1]: sysinit.target: Found dependency on local-fs.target/start
+[    7.420315] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420317] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420320] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420323] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420326] [      T1] systemd[1]: sysinit.target: Job systemd-journal-catalog-update.service/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420492] [      T1] systemd[1]: sysinit.target: Found ordering cycle on ldconfig.service/start
+[    7.420497] [      T1] systemd[1]: sysinit.target: Found dependency on systemd-tmpfiles-setup.service/start
+[    7.420500] [      T1] systemd[1]: sysinit.target: Found dependency on local-fs.target/start
+[    7.420503] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420505] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420508] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420510] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420513] [      T1] systemd[1]: sysinit.target: Job ldconfig.service/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420591] [      T1] systemd[1]: sysinit.target: Found ordering cycle on systemd-firstboot.service/start
+[    7.420594] [      T1] systemd[1]: sysinit.target: Found dependency on systemd-tmpfiles-setup.service/start
+[    7.420597] [      T1] systemd[1]: sysinit.target: Found dependency on local-fs.target/start
+[    7.420600] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420602] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420605] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420607] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420610] [      T1] systemd[1]: sysinit.target: Job systemd-firstboot.service/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420687] [      T1] systemd[1]: sysinit.target: Found ordering cycle on systemd-tmpfiles-setup.service/start
+[    7.420690] [      T1] systemd[1]: sysinit.target: Found dependency on local-fs.target/start
+[    7.420693] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420696] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420698] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420701] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420703] [      T1] systemd[1]: sysinit.target: Job systemd-tmpfiles-setup.service/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420775] [      T1] systemd[1]: sysinit.target: Found ordering cycle on plymouth-read-write.service/start
+[    7.420778] [      T1] systemd[1]: sysinit.target: Found dependency on local-fs.target/start
+[    7.420781] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420783] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420786] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420788] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420791] [      T1] systemd[1]: sysinit.target: Job plymouth-read-write.service/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420862] [      T1] systemd[1]: sysinit.target: Found ordering cycle on local-fs.target/start
+[    7.420865] [      T1] systemd[1]: sysinit.target: Found dependency on tmp.mount/start
+[    7.420868] [      T1] systemd[1]: sysinit.target: Found dependency on swap.target/start
+[    7.420870] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.420873] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.420875] [      T1] systemd[1]: sysinit.target: Job local-fs.target/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.420955] [      T1] systemd[1]: zram-swap.service: Found ordering cycle on basic.target/start
+[    7.420958] [      T1] systemd[1]: zram-swap.service: Found dependency on tmp.mount/start
+[    7.420961] [      T1] systemd[1]: zram-swap.service: Found dependency on swap.target/start
+[    7.420963] [      T1] systemd[1]: zram-swap.service: Found dependency on zram-swap.service/start
+[    7.420966] [      T1] systemd[1]: zram-swap.service: Job tmp.mount/start deleted to break ordering cycle starting with zram-swap.service/start
+[    7.421033] [      T1] systemd[1]: sysinit.target: Found ordering cycle on swap.target/start
+[    7.421036] [      T1] systemd[1]: sysinit.target: Found dependency on zram-swap.service/start
+[    7.421039] [      T1] systemd[1]: sysinit.target: Found dependency on sysinit.target/start
+[    7.421042] [      T1] systemd[1]: sysinit.target: Job swap.target/start deleted to break ordering cycle starting with sysinit.target/start
+[    7.421483] [      T1] systemd[1]: Queued start job for default target graphical.target.
+[    7.465731] [      T1] systemd[1]: Created slice system-getty.slice - Slice /system/getty.
+[    7.466213] [      T1] systemd[1]: Created slice system-modprobe.slice - Slice /system/modprobe.
+[    7.466675] [      T1] systemd[1]: Created slice system-systemd\x2dfsck.slice - Slice /system/systemd-fsck.
+[    7.467148] [      T1] systemd[1]: Created slice system-xfs_scrub.slice - xfs_scrub background service slice.
+[    7.467508] [      T1] systemd[1]: Created slice user.slice - User and Session Slice.
+[    7.467588] [      T1] systemd[1]: Started systemd-ask-password-wall.path - Forward Password Requests to Wall Directory Watch.
+[    7.467813] [      T1] systemd[1]: Set up automount proc-sys-fs-binfmt_misc.automount - Arbitrary Executable File Formats File System Automount Point.
+[    7.467846] [      T1] systemd[1]: Expecting device dev-disk-by\x2duuid-EFE7\x2dB257.device - /dev/disk/by-uuid/EFE7-B257...
+[    7.467860] [      T1] systemd[1]: Expecting device dev-disk-by\x2duuid-c096284e\x2d1791\x2d4aa4\x2db0eb\x2d8a1b7780a2f2.device - /dev/disk/by-uuid/c096284e-1791-4aa4-b0eb-8a1b7780a2f2...
+[    7.467871] [      T1] systemd[1]: Expecting device dev-sda1.device - /dev/sda1...
+[    7.467903] [      T1] systemd[1]: Reached target remote-fs.target - Remote File Systems.
+[    7.467922] [      T1] systemd[1]: Reached target slices.target - Slice Units.
+[    7.468049] [      T1] systemd[1]: Listening on syslog.socket - Syslog Socket.
+[    7.468981] [      T1] systemd[1]: Listening on systemd-creds.socket - Credential Encryption/Decryption.
+[    7.469073] [      T1] systemd[1]: Listening on systemd-initctl.socket - initctl Compatibility Named Pipe.
+[    7.469153] [      T1] systemd[1]: Listening on systemd-journald-dev-log.socket - Journal Socket (/dev/log).
+[    7.469253] [      T1] systemd[1]: Listening on systemd-journald.socket - Journal Sockets.
+[    7.469298] [      T1] systemd[1]: systemd-pcrextend.socket - TPM PCR Measurements was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[    7.469316] [      T1] systemd[1]: systemd-pcrlock.socket - Make TPM PCR Policy was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[    7.470263] [      T1] systemd[1]: Listening on systemd-sysext.socket - System Extension Image Management.
+[    7.470356] [      T1] systemd[1]: Listening on systemd-udevd-control.socket - udev Control Socket.
+[    7.470424] [      T1] systemd[1]: Listening on systemd-udevd-kernel.socket - udev Kernel Socket.
+[    7.474315] [      T1] systemd[1]: Mounting dev-hugepages.mount - Huge Pages File System...
+[    7.475097] [      T1] systemd[1]: Mounting dev-mqueue.mount - POSIX Message Queue File System...
+[    7.475946] [      T1] systemd[1]: Mounting run-lock.mount - Legacy Locks Directory /run/lock...
+[    7.478108] [      T1] systemd[1]: Mounting sys-kernel-debug.mount - Kernel Debug File System...
+[    7.481203] [      T1] systemd[1]: Mounting sys-kernel-tracing.mount - Kernel Trace File System...
+[    7.481260] [      T1] systemd[1]: apparmor.service - Load AppArmor profiles was skipped because of an unmet condition check (ConditionSecurity=apparmor).
+[    7.482487] [      T1] systemd[1]: Starting kmod-static-nodes.service - Create List of Static Device Nodes...
+[    7.483488] [      T1] systemd[1]: Starting modprobe@configfs.service - Load Kernel Module configfs...
+[    7.487488] [      T1] systemd[1]: Starting modprobe@drm.service - Load Kernel Module drm...
+[    7.490733] [      T1] systemd[1]: Starting modprobe@efi_pstore.service - Load Kernel Module efi_pstore...
+[    7.492313] [      T1] systemd[1]: Starting modprobe@fuse.service - Load Kernel Module fuse...
+[    7.495069] [      T1] systemd[1]: Starting systemd-binfmt.service - Set Up Additional Binary Formats...
+[    7.495097] [      T1] systemd[1]: systemd-fsck-root.service - File System Check on Root Device was skipped because of an unmet condition check (ConditionPathExists=!/run/initramfs/fsck-root).
+[    7.495152] [      T1] systemd[1]: systemd-hibernate-clear.service - Clear Stale Hibernate Storage Info was skipped because of an unmet condition check (ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67).
+[    7.497877] [      T1] systemd[1]: Starting systemd-journald.service - Journal Service...
+[    7.501569] [      T1] systemd[1]: Starting systemd-modules-load.service - Load Kernel Modules...
+[    7.501594] [      T1] systemd[1]: systemd-pcrmachine.service - TPM PCR Machine ID Measurement was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[    7.502505] [      T1] systemd[1]: Starting systemd-remount-fs.service - Remount Root and Kernel File Systems...
+[    7.502555] [      T1] systemd[1]: systemd-tpm2-setup-early.service - Early TPM SRK Setup was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[    7.505518] [      T1] systemd[1]: Starting systemd-udev-load-credentials.service - Load udev Rules from Credentials...
+[    7.506450] [      T1] systemd[1]: Starting systemd-udev-trigger.service - Coldplug All udev Devices...
+[    7.509042] [      T1] systemd[1]: Finished kmod-static-nodes.service - Create List of Static Device Nodes.
+[    7.519400] [      T1] systemd[1]: modprobe@configfs.service: Deactivated successfully.
+[    7.519706] [      T1] systemd[1]: Finished modprobe@configfs.service - Load Kernel Module configfs.
+[    7.522025] [      T1] systemd[1]: Mounted dev-hugepages.mount - Huge Pages File System.
+[    7.522172] [      T1] systemd[1]: Mounted dev-mqueue.mount - POSIX Message Queue File System.
+[    7.522298] [      T1] systemd[1]: Mounted run-lock.mount - Legacy Locks Directory /run/lock.
+[    7.522429] [      T1] systemd[1]: Mounted sys-kernel-debug.mount - Kernel Debug File System.
+[    7.522552] [      T1] systemd[1]: Mounted sys-kernel-tracing.mount - Kernel Trace File System.
+[    7.522823] [      T1] systemd[1]: modprobe@drm.service: Deactivated successfully.
+[    7.523043] [      T1] systemd[1]: Finished modprobe@drm.service - Load Kernel Module drm.
+[    7.524654] [      T1] systemd[1]: Mounting sys-kernel-config.mount - Kernel Configuration File System...
+[    7.527612] [      T1] systemd[1]: Starting systemd-tmpfiles-setup-dev-early.service - Create Static Device Nodes in /dev gracefully...
+[    7.527719] [      T1] systemd[1]: proc-sys-fs-binfmt_misc.automount: Got automount request for /proc/sys/fs/binfmt_misc, triggered by 304 (systemd-binfmt)
+[    7.530264] [      T1] systemd[1]: Mounting proc-sys-fs-binfmt_misc.mount - Arbitrary Executable File Formats File System...
+[    7.532858] [      T1] systemd[1]: Mounted sys-kernel-config.mount - Kernel Configuration File System.
+[    7.538810] [    T306] Planted kprobe finalize_exec
+[    7.540697] [      T1] systemd[1]: Finished systemd-udev-load-credentials.service - Load udev Rules from Credentials.
+[    7.541149] [    T306] Planted kprobe sys_rt_sigsuspend
+[    7.542837] [    T306] Planted kprobe sys_rt_sigaction
+[    7.544911] [      T1] systemd[1]: Mounted proc-sys-fs-binfmt_misc.mount - Arbitrary Executable File Formats File System.
+[    7.545518] [    T306] Planted kprobe sys_rt_sigprocmask
+[    7.546268] [    T303] fuse: init (API version 7.39)
+[    7.547051] [    T302] pstore: Using crash dump compression: deflate
+[    7.547056] [    T302] pstore: Registered efi_pstore as persistent store backend
+[    7.547713] [    T305] systemd-journald[305]: Collecting audit messages is disabled.
+[    7.547869] [      T1] systemd[1]: Finished systemd-binfmt.service - Set Up Additional Binary Formats.
+[    7.550119] [    T306] Planted kprobe sys_rt_sigpending
+[    7.550776] [      T1] systemd[1]: modprobe@fuse.service: Deactivated successfully.
+[    7.551010] [      T1] systemd[1]: Finished modprobe@fuse.service - Load Kernel Module fuse.
+[    7.551953] [    T306] Planted kprobe sys_rt_sigtimedwait
+[    7.552603] [      T1] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully.
+[    7.552827] [      T1] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Module efi_pstore.
+[    7.554287] [    T306] Planted kprobe sys_pselect6
+[    7.555919] [    T306] Planted kprobe sys_ppoll
+[    7.556491] [    T316] EXT4-fs (sda2): re-mounted df3cca1d-5d53-4e2d-b37f-846eaf88336d r/w. Quota mode: none.
+[    7.557298] [      T1] systemd[1]: Finished systemd-remount-fs.service - Remount Root and Kernel File Systems.
+[    7.557922] [      T1] systemd[1]: systemd-hwdb-update.service - Rebuild Hardware Database was skipped because of an unmet condition check (ConditionNeedsUpdate=/etc).
+[    7.557975] [      T1] systemd[1]: systemd-pstore.service - Platform Persistent Storage Archival was skipped because of an unmet condition check (ConditionDirectoryNotEmpty=/sys/fs/pstore).
+[    7.558139] [    T306] Planted kprobe sys_signalfd4
+[    7.559822] [    T306] Planted kprobe sys_epoll_pwait
+[    7.561535] [      T1] systemd[1]: Starting systemd-random-seed.service - Load/Save OS Random Seed...
+[    7.561564] [      T1] systemd[1]: systemd-tpm2-setup.service - TPM SRK Setup was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[    7.562671] [      T1] systemd[1]: Finished systemd-tmpfiles-setup-dev-early.service - Create Static Device Nodes in /dev gracefully.
+[    7.562857] [      T1] systemd[1]: systemd-sysusers.service - Create System Users was skipped because no trigger condition checks were met.
+[    7.565443] [    T306] Planted kprobe sys_tgkill
+[    7.566059] [      T1] systemd[1]: Starting systemd-timesyncd.service - Network Time Synchronization...
+[    7.567968] [    T306] Planted kprobe sys_rt_sigreturn
+[    7.568573] [      T1] systemd[1]: Starting systemd-tmpfiles-setup-dev.service - Create Static Device Nodes in /dev...
+[    7.569475] [      T1] systemd[1]: systemd-update-done.service - Update is Completed was skipped because no trigger condition checks were met.
+[    7.570110] [    T306] Planted kprobe setup_rt_frame
+[    7.570114] [    T306] app-compat module is inited!
+[    7.592673] [      T1] systemd[1]: Finished systemd-modules-load.service - Load Kernel Modules.
+[    7.594416] [      T1] systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...
+[    7.602283] [      T1] systemd[1]: Started systemd-journald.service - Journal Service.
+[    7.622700] [    T305] systemd-journald[305]: Received client request to flush runtime journal.
+[    7.916386] [    T360] sd 0:0:0:0: Attached scsi generic sg0 type 0
+[    7.916614] [    T371] cpufreq smc inactive.
+[    7.916619] [    T371] loongson3_cpufreq: probe of loongson3_cpufreq failed with error -1
+[    8.009046] [     T98] snd_hda_intel 0000:00:06.2: Force to snoop mode by module option
+[    8.009252] [      T8] snd_hda_intel 0000:00:07.0: Force to snoop mode by module option
+[    8.035241] [     T98] input: HDA Loongson HDMI/DP,pcm=3 as /devices/pci0000:00/0000:00:06.2/sound/card0/input7
+[    8.035324] [     T98] input: HDA Loongson HDMI/DP,pcm=7 as /devices/pci0000:00/0000:00:06.2/sound/card0/input8
+[    8.045556] [    T412] snd_hda_codec_realtek hdaudioC1D0: autoconfig for ALC897: line_outs=1 (0x14/0x0/0x0/0x0/0x0) type:line
+[    8.045568] [    T412] snd_hda_codec_realtek hdaudioC1D0:    speaker_outs=0 (0x0/0x0/0x0/0x0/0x0)
+[    8.045571] [    T412] snd_hda_codec_realtek hdaudioC1D0:    hp_outs=1 (0x1b/0x0/0x0/0x0/0x0)
+[    8.045574] [    T412] snd_hda_codec_realtek hdaudioC1D0:    mono: mono_out=0x0
+[    8.045576] [    T412] snd_hda_codec_realtek hdaudioC1D0:    inputs:
+[    8.045579] [    T412] snd_hda_codec_realtek hdaudioC1D0:      Front Mic=0x19
+[    8.045582] [    T412] snd_hda_codec_realtek hdaudioC1D0:      Rear Mic=0x18
+[    8.045585] [    T412] snd_hda_codec_realtek hdaudioC1D0:      Line=0x1a
+[    8.064444] [      T8] input: HDA Loongson Rear Mic as /devices/pci0000:00/0000:00:07.0/sound/card1/input9
+[    8.064510] [      T8] input: HDA Loongson Line as /devices/pci0000:00/0000:00:07.0/sound/card1/input10
+[    8.064708] [      T8] input: HDA Loongson Line Out as /devices/pci0000:00/0000:00:07.0/sound/card1/input11
+[    8.112132] [    T415] Adding 8580656k swap on /dev/sda1.  Priority:-2 extents:1 across:8580656k SS
+[    8.535496] [    T444] EXT4-fs (sda3): mounted filesystem c096284e-1791-4aa4-b0eb-8a1b7780a2f2 r/w with ordered data mode. Quota mode: none.
+[    8.640271] [    T463] zram: Added device: zram0
+[    8.649376] [    T479] zram0: detected capacity change from 0 to 8388608
+[    8.745962] [    T505] Adding 4194288k swap on /dev/zram0.  Priority:10 extents:1 across:4194288k SS
+[   10.399853] [    T567] firewalld[567]: memfd_create() called without MFD_EXEC or MFD_NOEXEC_SEAL set
+[   10.868084] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: Register MEM_TYPE_PAGE_POOL RxQ-0
+[   10.869402] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: PHY [stmmac-18:02] driver [Generic PHY] (irq=POLL)
+[   10.869416] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: No Safety Features support found
+[   10.869428] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: IEEE 1588-2008 Advanced Timestamp supported
+[   10.869507] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: registered PTP clock
+[   10.872250] [    T654] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: configuring for phy/gmii link mode
+[   14.969574] [     T22] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: Link is Up - 1Gbps/Full - flow control rx/tx
+[   15.992590] [     T22] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: Link is Down
+[   17.896177] [    T737] [drm] product code is null 
+[   18.044972] [     T22] dwmac-loongson-pci 0000:00:03.0 enp0s3f0: Link is Up - 1Gbps/Full - flow control rx/tx
+[  241.359537] [    T737] [drm] product code is null 
+[  681.313584] [   T2683] [drm] product code is null 
+[  681.349583] [   T2683] [drm] product code is null 
+[  697.065117] [   T2717] [drm] product code is null 
+[  697.101111] [   T2717] [drm] product code is null 
+[  727.784116] [   T2762] [drm] product code is null 
+[  727.816103] [   T2762] [drm] product code is null 
+[  808.949012] [   T2940] [drm] product code is null 
+[  808.973007] [   T2940] [drm] product code is null 
+[ 1087.211098] [   T3264] [drm] product code is null 
+[ 1439.757275] [   T3264] [drm] product code is null 
+[ 1892.067097] [   T3975] [drm] product code is null 
+[15097.298307] [  T17391] do_page_fault(): sending SIGSEGV to smoke_test for invalid read access from 0000000000000000
+[15097.298322] [  T17391] era = 0000000000000000 in smoke_test[120000000+4000]
+[15097.298333] [  T17391] ra  = 0000000120000a30 in smoke_test[120000000+4000]
+[15702.836969] [   T3975] [drm] product code is null 
+[15759.061075] [  T18468] [drm] product code is null 
+[16510.056718] [  T18468] [drm] product code is null 
+[16540.664525] [  T20019] [drm] product code is null 
+[16777.847341] [  T20019] [drm] product code is null 
+[16976.210618] [  T21297] [drm] product code is null 
+[25790.481818] [  T32543] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[25790.481834] [  T32543] era = 00007fffecb0b9d4 in libloong-gpucomp.so.1[7fffec000000+2368000]
+[25790.481849] [  T32543] ra  = 00007fffeccc482c in libloong-gpucomp.so.1[7fffec000000+2368000]
+[25790.887691] [  T32547] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[25790.887706] [  T32547] era = 00007fffeeb0b9d4 in libloong-gpucomp.so.1[7fffee000000+2368000]
+[25790.887719] [  T32547] ra  = 00007fffeecc482c in libloong-gpucomp.so.1[7fffee000000+2368000]
+[25907.976029] [  T32769] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[25907.976046] [  T32769] era = 00007fffecb0b9d4 in libloong-gpucomp.so.1[7fffec000000+2368000]
+[25907.976059] [  T32769] ra  = 00007fffeccc482c in libloong-gpucomp.so.1[7fffec000000+2368000]
+[25912.396744] [  T32772] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[25912.396763] [  T32772] era = 00007fffecb0b9d4 in libloong-gpucomp.so.1[7fffec000000+2368000]
+[25912.396777] [  T32772] ra  = 00007fffeccc482c in libloong-gpucomp.so.1[7fffec000000+2368000]
+[26178.726791] [  T32965] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[26178.726809] [  T32965] era = 00007ffff0b0b9d4 in libloong-gpucomp.so.1[7ffff0000000+2368000]
+[26178.726823] [  T32965] ra  = 00007ffff0cc482c in libloong-gpucomp.so.1[7ffff0000000+2368000]
+[26179.074419] [  T32969] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[26179.074436] [  T32969] era = 00007fffeeb0b9d4 in libloong-gpucomp.so.1[7fffee000000+2368000]
+[26179.074451] [  T32969] ra  = 00007fffeecc482c in libloong-gpucomp.so.1[7fffee000000+2368000]
+[26358.741109] [  T33197] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[26358.741127] [  T33197] era = 00007ffff0b0b9d4 in libloong-gpucomp.so.1[7ffff0000000+2368000]
+[26358.741141] [  T33197] ra  = 00007ffff0cc482c in libloong-gpucomp.so.1[7ffff0000000+2368000]
+[26359.080093] [  T33201] do_page_fault(): sending SIGSEGV to python3 for invalid read access from 0000000000000008
+[26359.080111] [  T33201] era = 00007fffeeb0b9d4 in libloong-gpucomp.so.1[7fffee000000+2368000]
+[26359.080125] [  T33201] ra  = 00007fffeecc482c in libloong-gpucomp.so.1[7fffee000000+2368000]

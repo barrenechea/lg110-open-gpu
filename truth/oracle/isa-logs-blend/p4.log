@@ -1,0 +1,12 @@
+./test_p4
+  OK   vs (31 words)
+  OK   fs (11 words)
+
+=== 2/2 shaders passed, VS 31 words + FS 11 words ===
+ALL P4 SELF-TESTS PASSED (byte-for-byte)
+python3 p4_gen.py
+P4 py self-test: OK (VS 31 words, FS 11 words)
+  interp.p1 = 0xdc000002  interp.p2 = 0xdd000102
+=== cross-check: p4_c_shaders.bin vs p4_py_shaders.bin ===
+cmp p4_c_shaders.bin p4_py_shaders.bin && echo "C encoder == Python encoder (byte-for-byte) OK"
+C encoder == Python encoder (byte-for-byte) OK

@@ -1,0 +1,32 @@
+# 07 git status (tracked files; refs/ is gitignored), 2026-09-09T17:38:20+08:00
+ M tools/isa/a4/test_arena_shader
+ M tools/isa/a5/test_clear_ib
+ M tools/isa/c2/test_dual_draw
+ M tools/isa/e7/test_e7
+ M tools/isa/g8/test_fence_server
+ M tools/isa/glsl2nir/Makefile
+ M tools/isa/m2b/test_m2b.cpp
+ M tools/isa/m3x11/test_m3x11
+ M tools/isa/p3/test_fb_clear
+ M tools/isa/run_all.sh
+ M "\345\270\270\350\247\204\346\226\207\346\241\243/\351\200\206\345\220\221/\345\217\202\350\200\203/ISA\346\230\240\345\260\204\350\241\250\350\241\245\345\205\250.md"
+?? .isa_g1/
+?? tools/drm/capture/blend_AB/
+?? tools/drm/capture/depth_AB/_evidence/health_after_W1W2.txt
+?? tools/isa/fract/
+?? tools/isa/fuzz_diff/
+?? tools/isa/glsl2nir/g1_gates_fs.nir
+?? tools/isa/glsl2nir/shaders/g1_gates.frag
+?? tools/isa/glsl2nir/shaders/g1_gates.vert
+?? tools/isa/n1_glsl/
+?? tools/isa/opcode_gate.py
+?? tools/isa/opcode_gate_samples/
+?? tools/isa/opcode_whitelist.json
+?? tools/isa/oracle/
+?? tools/isa/out/
+?? "\345\270\270\350\247\204\346\226\207\346\241\243/\351\251\261\345\212\250/glmark2/B2\346\216\247\345\210\266\346\265\201\344\270\216\346\225\264\346\225\260-\347\246\273\347\272\277\345\256\241\350\256\241\346\212\245\345\221\212.md"
+
+# forbidden areas untouched (mtime check):
+-rw-r--r-- 1 lionude lionude 21701 09-09 17:28 /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.h
+-rw-r--r-- 1 lionude lionude 43998 09-09 17:29 /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c
+-rw-r--r-- 1 lionude lionude 36811 09-09 17:35 /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.h

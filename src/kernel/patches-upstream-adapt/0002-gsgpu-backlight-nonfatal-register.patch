@@ -1,0 +1,11 @@
+--- a/gsgpu_backlight.c
++++ b/gsgpu_backlight.c
+@@ -266,7 +266,7 @@
+ 
+ 	ls_bl = gsgpu_backlight_init(adev, connector->index);
+ 	if (!ls_bl)
+-		return -ENXIO;
++		return 0;
+ 
+ 	ls_bl_status = gsgpu_backlight_get_hw_status(ls_bl);
+ 	if (ls_bl_status) {

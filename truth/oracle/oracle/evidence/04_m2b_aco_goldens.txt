@@ -1,0 +1,7 @@
+# 04 ACO byte-golden harness (prebuilt 17:20, before the oracle edits), 2026-09-09T17:38:02+08:00
+$ tools/isa/m2b/test_m2b
+  OK   g1_glsl (真实 GLSL 全量降级 ACCEPT, 67 dw; 无 0x10A0/0xFF/src0=0x80)
+
+=== 66/66 checks passed ===
+ALL M2B SELF-TESTS PASSED (byte-for-byte match with ACO golden)
+rc=0

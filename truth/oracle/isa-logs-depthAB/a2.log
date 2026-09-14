@@ -1,0 +1,17 @@
+cc -std=c11 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -o test_draw_ib test_draw_ib.c \
+    ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.c
+./test_draw_ib ../../../tools/drm/capture
+lg1xx A2 draw_vbo wiring self-test
+capture dir: ../../../tools/drm/capture
+
+  ok: headless — 9 VA pairs point at input VAs
+  ok: headless — 110 non-VA slots byte-identical
+  ok: headless — full 144-dword IB byte-identical to ib_000001.bin
+  ok: reloc — 9 VA pairs point at input VAs
+  ok: reloc — 110 non-VA slots byte-identical
+  ok: vbo_srd — {0x020d0000,0x00080001,0x00000018,0x0005f22c} == §15.3
+  ok: cb_srd — {0x020d0000,0x00c60001} == §19.2/§20
+  ok: viewport_floats — 256x256 => {256,256,128,128}
+  ok: x11 — slot50/51 + viewport + slot20 flow from cbuf/viewport
+
+ALL A2 SELF-TESTS PASSED

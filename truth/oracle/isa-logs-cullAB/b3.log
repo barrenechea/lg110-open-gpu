@@ -1,0 +1,12 @@
+./test_compiler_nir
+  OK   fs_constcolor .bin (20 bytes) byte-for-byte match
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   vs_passthrough .bin (20 bytes) byte-for-byte match
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   fs_interp .bin (28 bytes) byte-for-byte match
+  OK   fs_interp (7 dwords, byte-for-byte match)
+  OK   fs_fadd (7 dwords, byte-for-byte match)
+  OK   fs_noninline_const (非内联常量经 s_mov_b32 物化: sop1_lit=2, VOP 0xFF=0, src0=0x80=0, 字面量 3e800000 就位)
+  OK   fs_alu_noninline_const (非内联常量经 s_mov_b32 物化: sop1_lit=1, VOP 0xFF=0, src0=0x80=0, 字面量 3fa00000 就位)
+
+=== B3 NIR walker self-test PASSED ===

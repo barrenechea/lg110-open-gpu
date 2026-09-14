@@ -1,0 +1,213 @@
+cc -std=c11 -Wall -Wextra -O2 -pthread -D_GNU_SOURCE -DLG1XX_HAVE_NIR -DHAVE_PTHREAD -DHAVE_ENDIAN_H -DHAVE_STRUCT_TIMESPEC -DHAVE_FUNC_ATTRIBUTE_PACKED -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/build-lg1xx/include -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/src/compiler -I../../../refs/mesa-modern/build-lg1xx/src/compiler -I../../../refs/mesa-modern/src/compiler/nir -I../../../refs/mesa-modern/build-lg1xx/src/compiler/nir -I../../../refs/mesa-modern/src/compiler/glsl -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -o test_compiler_ra test_compiler_ra.c \
+	../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_encoder.c \
+	../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/libnir.a ../../../refs/mesa-modern/build-lg1xx/src/compiler/libcompiler.a ../../../refs/mesa-modern/build-lg1xx/src/util/libmesa_util.a ../../../refs/mesa-modern/build-lg1xx/src/c11/impl/libmesa_util_c11.a ../../../refs/mesa-modern/build-lg1xx/src/util/blake3/libblake3.a ../../../refs/mesa-modern/build-lg1xx/src/util/libxmlconfig.a -lpthread -ldl -lm -lz -lzstd
+In file included from ../../../refs/mesa-modern/src/util/u_debug.h:49,
+                 from ../../../refs/mesa-modern/src/compiler/shader_enums.h:32,
+                 from ../../../refs/mesa-modern/src/compiler/glsl_types.h:32,
+                 from ../../../refs/mesa-modern/src/compiler/nir/nir.h:32,
+                 from test_compiler_ra.c:25:
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_test_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:228:4: note: in expansion of macro ‘BITSET_MASK’
+  228 |    BITSET_MASK((e) - (b) + 1)) : \
+      |    ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:231:5: note: in expansion of macro ‘BITSET_GET_RANGE_INSIDE_WORD’
+  231 |    (BITSET_GET_RANGE_INSIDE_WORD(x, b, e) == (mask))
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:248:12: note: in expansion of macro ‘BITSET_TEST_RANGE_INSIDE_WORD’
+  248 |       if (!BITSET_TEST_RANGE_INSIDE_WORD(r, start, start + size - 1u, 0))
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_set_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:234:31: note: in expansion of macro ‘BITSET_RANGE’
+  234 |    ((x)[BITSET_BITWORD(b)] |= BITSET_RANGE(b, e)) : \
+      |                               ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:267:7: note: in expansion of macro ‘BITSET_SET_RANGE_INSIDE_WORD’
+  267 |       BITSET_SET_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_clear_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:238:32: note: in expansion of macro ‘BITSET_RANGE’
+  238 |    ((x)[BITSET_BITWORD(b)] &= ~BITSET_RANGE(b, e)) : \
+      |                                ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:282:7: note: in expansion of macro ‘BITSET_CLEAR_RANGE_INSIDE_WORD’
+  282 |       BITSET_CLEAR_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/glsl_types.h: In function ‘glsl_type_is_numeric’:
+../../../refs/mesa-modern/src/compiler/glsl_types.h:571:24: warning: comparison is always true due to limited range of data type [-Wtype-limits]
+  571 |    return t->base_type >= GLSL_TYPE_UINT &&
+      |                        ^~
+../../../refs/mesa-modern/src/compiler/glsl_types.h: In function ‘glsl_array_size’:
+../../../refs/mesa-modern/src/compiler/glsl_types.h:847:47: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+  847 |    return glsl_type_is_array(t) ? t->length : -1;
+      |                                               ^~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:41:
+../../../refs/mesa-modern/src/util/log.h: In function ‘__mesa_log_use_args’:
+../../../refs/mesa-modern/src/util/log.h:129:40: warning: unused parameter ‘format’ [-Wunused-parameter]
+  129 | __mesa_log_use_args(UNUSED const char *format, ...) { }
+      |                            ~~~~~~~~~~~~^~~~~~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:47:
+../../../refs/mesa-modern/src/util/sparse_bitset.h: In function ‘u_sparse_bitset_init’:
+../../../refs/mesa-modern/src/util/sparse_bitset.h:70:29: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+   70 |    if (capacity && capacity < U_SPARSE_BITSET_SMALL_SET_THRESHOLD) {
+      |                             ^
+In file included from ../../../refs/mesa-modern/src/compiler/shader_enums.h:31:
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_round_down_components’:
+../../../refs/mesa-modern/src/util/macros.h:384:24: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+  384 | #define MAX2( A, B )   ( (A)>(B) ? (A) : (B) )
+      |                        ^~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir.h:138:21: note: in expansion of macro ‘MAX2’
+  138 |    return (n > 5) ? MAX2(1 << util_logbase2(n), 5) : n;
+      |                     ^~~~
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_combined_align’:
+../../../refs/mesa-modern/src/compiler/nir/nir.h:2395:26: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘uint32_t’ {aka ‘unsigned int’} due to unsignedness of other operand [-Wsign-compare]
+ 2395 |    return align_offset ? 1 << (ffs(align_offset) - 1) : align_mul;
+      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from test_compiler_ra.c:26:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_swizzle’:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:784:4: warning: missing initializer for field ‘swizzle’ of ‘nir_alu_src’ [-Wmissing-field-initializers]
+  784 |    nir_alu_src alu_src = { NIR_SRC_INIT };
+      |    ^~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir.h:1312:12: note: ‘swizzle’ declared here
+ 1312 |    uint8_t swizzle[NIR_MAX_VEC_COMPONENTS];
+      |            ^~~~~~~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:629:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_load_param’:
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:20212:64: warning: missing initializer for field ‘arg_num_lsb_zero’ of ‘struct _nir_load_param_indices’ [-Wmissing-field-initializers]
+20212 | _nir_build_load_param(build, num_components, bit_size, (struct _nir_load_param_indices){0, __VA_ARGS__})
+      |                                                                ^~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2160:11: note: in expansion of macro ‘nir_build_load_param’
+ 2160 |    return nir_build_load_param(build, param->num_components, param->bit_size, param_idx);
+      |           ^~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:3749:13: note: ‘arg_num_lsb_zero’ declared here
+ 3749 |    unsigned arg_num_lsb_zero;
+      |             ^~~~~~~~~~~~~~~~
+In file included from ../../../refs/mesa-modern/src/util/u_debug.h:49,
+                 from ../../../refs/mesa-modern/src/compiler/shader_enums.h:32,
+                 from ../../../refs/mesa-modern/src/compiler/glsl_types.h:32,
+                 from ../../../refs/mesa-modern/src/compiler/nir/nir.h:32,
+                 from ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:25:
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_test_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:228:4: note: in expansion of macro ‘BITSET_MASK’
+  228 |    BITSET_MASK((e) - (b) + 1)) : \
+      |    ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:231:5: note: in expansion of macro ‘BITSET_GET_RANGE_INSIDE_WORD’
+  231 |    (BITSET_GET_RANGE_INSIDE_WORD(x, b, e) == (mask))
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:248:12: note: in expansion of macro ‘BITSET_TEST_RANGE_INSIDE_WORD’
+  248 |       if (!BITSET_TEST_RANGE_INSIDE_WORD(r, start, start + size - 1u, 0))
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_set_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:234:31: note: in expansion of macro ‘BITSET_RANGE’
+  234 |    ((x)[BITSET_BITWORD(b)] |= BITSET_RANGE(b, e)) : \
+      |                               ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:267:7: note: in expansion of macro ‘BITSET_SET_RANGE_INSIDE_WORD’
+  267 |       BITSET_SET_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_clear_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:238:32: note: in expansion of macro ‘BITSET_RANGE’
+  238 |    ((x)[BITSET_BITWORD(b)] &= ~BITSET_RANGE(b, e)) : \
+      |                                ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:282:7: note: in expansion of macro ‘BITSET_CLEAR_RANGE_INSIDE_WORD’
+  282 |       BITSET_CLEAR_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/glsl_types.h: In function ‘glsl_type_is_numeric’:
+../../../refs/mesa-modern/src/compiler/glsl_types.h:571:24: warning: comparison is always true due to limited range of data type [-Wtype-limits]
+  571 |    return t->base_type >= GLSL_TYPE_UINT &&
+      |                        ^~
+../../../refs/mesa-modern/src/compiler/glsl_types.h: In function ‘glsl_array_size’:
+../../../refs/mesa-modern/src/compiler/glsl_types.h:847:47: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+  847 |    return glsl_type_is_array(t) ? t->length : -1;
+      |                                               ^~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:41:
+../../../refs/mesa-modern/src/util/log.h: In function ‘__mesa_log_use_args’:
+../../../refs/mesa-modern/src/util/log.h:129:40: warning: unused parameter ‘format’ [-Wunused-parameter]
+  129 | __mesa_log_use_args(UNUSED const char *format, ...) { }
+      |                            ~~~~~~~~~~~~^~~~~~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:47:
+../../../refs/mesa-modern/src/util/sparse_bitset.h: In function ‘u_sparse_bitset_init’:
+../../../refs/mesa-modern/src/util/sparse_bitset.h:70:29: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+   70 |    if (capacity && capacity < U_SPARSE_BITSET_SMALL_SET_THRESHOLD) {
+      |                             ^
+In file included from ../../../refs/mesa-modern/src/compiler/shader_enums.h:31:
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_round_down_components’:
+../../../refs/mesa-modern/src/util/macros.h:384:24: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+  384 | #define MAX2( A, B )   ( (A)>(B) ? (A) : (B) )
+      |                        ^~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir.h:138:21: note: in expansion of macro ‘MAX2’
+  138 |    return (n > 5) ? MAX2(1 << util_logbase2(n), 5) : n;
+      |                     ^~~~
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_combined_align’:
+../../../refs/mesa-modern/src/compiler/nir/nir.h:2395:26: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘uint32_t’ {aka ‘unsigned int’} due to unsignedness of other operand [-Wsign-compare]
+ 2395 |    return align_offset ? 1 << (ffs(align_offset) - 1) : align_mul;
+      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c: In function ‘lg1xx_compile_nir’:
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:567:40: warning: ‘%d’ directive output may be truncated writing between 1 and 10 bytes into a region of size 7 [-Wformat-truncation=]
+  567 |       snprintf(s[ch], sizeof(s[ch]), "v%d", v);
+      |                                        ^~
+In function ‘emit_store_output’,
+    inlined from ‘lg1xx_compile_nir’ at ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:1013:17:
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:567:38: note: directive argument in the range [0, 2147483647]
+  567 |       snprintf(s[ch], sizeof(s[ch]), "v%d", v);
+      |                                      ^~~~~
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:567:7: note: ‘snprintf’ output between 3 and 12 bytes into a destination of size 8
+  567 |       snprintf(s[ch], sizeof(s[ch]), "v%d", v);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c: In function ‘lg1xx_compile_nir’:
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:607:35: warning: ‘%d’ directive output may be truncated writing between 1 and 10 bytes into a region of size 7 [-Wformat-truncation=]
+  607 |          snprintf(r, sizeof(r), "v%d", v);
+      |                                   ^~
+In function ‘emit_alu’,
+    inlined from ‘lg1xx_compile_nir’ at ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:1030:14:
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:607:33: note: directive argument in the range [0, 2147483647]
+  607 |          snprintf(r, sizeof(r), "v%d", v);
+      |                                 ^~~~~
+../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c:607:10: note: ‘snprintf’ output between 3 and 12 bytes into a destination of size 8
+  607 |          snprintf(r, sizeof(r), "v%d", v);
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+./test_compiler_ra
+  OK   fs_constcolor .bin (20 bytes) byte-for-byte match
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fs_constcolor config[10] == closed-source sample
+  OK   fs_constcolor counts vgpr=2 sgpr=0 scratch=0
+  OK   vs_passthrough .bin (20 bytes) byte-for-byte match
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   vs_passthrough config[10] == closed-source sample
+  OK   vs_passthrough counts vgpr=2 sgpr=0 scratch=0
+  OK   fs_interp .bin (28 bytes) byte-for-byte match
+  OK   fs_interp (7 dwords, byte-for-byte match)
+  OK   fs_interp config[10] == closed-source sample
+  OK   fs_interp counts vgpr=3 sgpr=0 scratch=0
+  OK   fs_fadd (7 dwords, byte-for-byte match)
+  OK   fs_fadd config[10] == closed-source sample
+  OK   fs_fadd counts vgpr=3 sgpr=0 scratch=0
+  OK   fs_spill -> rc=-1, stderr has "spill unsupported"
+
+=== B4 register allocation + config self-test PASSED ===

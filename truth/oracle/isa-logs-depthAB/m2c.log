@@ -1,0 +1,34 @@
+g++ -std=c++17 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/instruction_selection/lg1xx_aco_isel.cpp -o lg1xx_aco_isel.o
+g++ -std=c++17 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -o test_m2c test_m2c.cpp lg1xx_encoder.o lg1xx_aco_ir.o lg1xx_aco_assembler.o lg1xx_aco_pipeline.o lg1xx_aco_ra.o lg1xx_aco_scheduler.o lg1xx_aco_isel.o
+./test_m2c
+lg1xx aco: schedule: temp (v0) used before its definition
+lg1xx aco: register allocation failed: 104 VGPRs required (max 103) -- spill unsupported
+  OK   ra_namespace(s0/v0) (3 dwords)
+  OK   ra_namespace alloc (sgpr=1 vgpr=1, no collision)
+  OK   ra_vcmp_pair(s[0:1]+s2) (4 dwords)
+  OK   ra_vcmp_pair alloc (sgpr=3 vgpr=2, pair s[0:1] + s2)
+  OK   spill -> error ("lg1xx aco: register allocation failed: 104 VGPRs required (max 103) -- spill unsupported
+")
+  OK   special(s_mov vcc,exec) (2 dwords)
+  OK   special(s_and_b64 vcc,exec,vcc) (2 dwords)
+  OK   special(s_mov exec,scc) (2 dwords)
+  OK   vop1_src0_vgpr(v_mov v0,v1) (2 dwords)
+  OK   v_sub_f32(v3,v0,v1) (3 dwords)
+  OK   v_sqrt_f32(v6,v2) (3 dwords)
+  OK   v_rcp_f32(v2,v2) (3 dwords)
+  OK   v_cndmask_b32(v3,v0,v1,s0) (3 dwords)
+  OK   v_cmp_lt_f32(group 0x04) (3 dwords)
+  OK   v_cmp_eq_u32(group 0x0C) (3 dwords)
+  OK   interp_p1(attr3.x p10 v1) (2 dwords)
+  OK   interp_p2(attr3.y p20 v2) (2 dwords)
+  OK   sched: use-before-def rejected
+  OK   sched: def-before-use (identity) accepted
+  OK   multitemp_fs(4 vgprs) (9 dwords)
+  OK   multitemp_fs alloc (vgpr=4 sgpr=0)
+  OK   liveness_reuse (chain 4 temps -> 1 vgpr, all v0)
+  OK   liveness_inplace (o1 reuses a's v0, peak 3)
+  OK   liveness_spill (104 concurrent -> error)
+  OK   fusion (mul+add -> v_mad, 7->5 dwords)
+
+=== 25/25 checks passed ===
+ALL M2C SELF-TESTS PASSED (RA + scheduler + special regs)

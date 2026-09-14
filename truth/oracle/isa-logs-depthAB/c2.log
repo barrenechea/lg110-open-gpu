@@ -1,0 +1,16 @@
+cc -std=c11 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -o test_dual_draw test_dual_draw.c \
+    ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.c
+./test_dual_draw ../../../tools/drm/capture
+lg1xx C2 dual-DRAW semantics self-test
+capture dir: ../../../tools/drm/capture
+
+  ok: draw1 — 128 slots byte-identical
+  ok: draw1 semantics — clear-rect responsibilities verified
+  ok: dual.d1 — 128 slots byte-identical
+  ok: dual.d2 — 128 slots byte-identical
+  ok: dual — full 272-dword dual IB byte-identical
+  ok: draw1-reloc — VA slots follow input, 116 non-VA slots unchanged
+  ok: draw1-clear — clear colour flows R/G/B/A into slots 83..86 only
+  ok: draw2 — state-generated real draw, key slots traceable
+
+ALL C2 SELF-TESTS PASSED

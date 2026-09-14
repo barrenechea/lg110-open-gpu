@@ -1,0 +1,10 @@
+./test_p0b
+  vs_attr_input    15 dwords: d801f202 e8105001 03008000 c9000802 00000000 e8119001 00000a00 e000000c f8200001 80000000 e000000c f00008cf 02030300 e000000c e0000001
+  OK   vs_attr_input emits h15 vertex-fetch sequence (s_load_dwordx4 -> s_waitcnt -> v_add_u32 -> buffer_load_format_xyzw -> s_waitcnt -> exp pos0 -> s_endpgm)
+  OK   vs_attr_input alloc (vgpr>=2 sgpr>=5)
+  fs_constcolor    8 dwords: d4017e04 d4077e7e e8105001 01008000 d801f202 f00003cf 02010102 e0000001
+  OK   fs_constcolor byte-for-byte vs closed-source oracle
+  OK   lg1xx_compile_nir() uses ACO by default (no env var)
+
+=== 4/4 checks passed ===
+ALL P0B SELF-TESTS PASSED

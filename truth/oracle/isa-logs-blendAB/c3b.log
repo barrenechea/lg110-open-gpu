@@ -1,0 +1,41 @@
+./test_resource_va
+lg1xx C3b resource->VA wiring self-test
+
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   A: winsys_create succeeds
+  ok   A: bo_create succeeds
+  ok   A: fresh BO reports VA 0 (unmapped)
+  ok   A: va_map returns the requested VA
+  ok   A: getter returns the mapped VA
+  ok   A: getter == winsys va_map return
+  ok   A: getter reports 0 after unmap
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   B: winsys_create succeeds
+  ok   B: resource_create wires a non-zero VA
+  ok   B: resource VA is 16KiB-aligned in the high window
+  ok   B: lg1xx_resource_va returns the cached VA
+  ok   B: resource VA == BO VA == winsys return
+  ok   B: fill_cbuf resolves to resource BO VA (not M0b cb_va)
+  ok   B: fill_vbo resolves to resource VA + buffer_offset
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   C: no cached VA -> lg1xx_resource_va == 0
+  ok   C: fill_cbuf falls back to M0b preset cb_va
+  ok   C: fill_vbo falls back to M0b preset vbo_va + offset
+  ok   C: NULL resource -> fallback cb_va (A2 no-cbuf path)
+  ok   C: NULL resource -> fallback vbo_va, offset ignored (A2)
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   D: winsys_create succeeds
+  ok   D: preset vbo_bo (16KB) created
+  ok   D: small resource BO (32B < 16KB) created
+  ok   D: small resource carries no cached VA (va==0)
+  ok   D: resource BO maps for CPU write
+  ok   D: fallback copy returns full BO size
+  ok   D: preset vbo_bo maps for verify
+  ok   D: preset vbo_bo[0..n] == user vertex dwords (byte-exact, non-zero)
+  ok   D: preset vbo_bo[n..16384] zero-filled
+  ok   D: 32KB src BO created
+  ok   D: size>16KB src refused (returns 0)
+  ok   D: NULL dst returns 0
+  ok   D: NULL src returns 0
+
+C3b resource->VA wiring self-test PASSED

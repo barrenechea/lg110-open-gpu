@@ -1,0 +1,12 @@
+./test_clear_ib
+lg1xx A5 clear wiring self-test
+
+  ok: clear colour — slots 100..103 = {0.0,0.0,1.0,1.0} (blue)
+  ok: CB SRD — slot50/51 = {0x05010000,0x00c60001} -> cbufs[0] base
+  ok: viewport/guardband/tail match RE-D §5.2
+  ok: scissor/blend/dsa/rasterizer slots stay 0 (fullscreen)
+  ok: clear FS .text — 7 dwords byte-identical to RE-D §5.2
+  ok: clear colour red — slots 100..103 = {1.0,0.0,0.0,1.0}
+  ok: non-256 surface — pitch/size/viewport derived from cbufs[0]
+
+ALL A5 SELF-TESTS PASSED

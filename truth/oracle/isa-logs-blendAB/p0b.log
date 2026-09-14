@@ -1,0 +1,100 @@
+g++ -std=c++17 -Wall -Wextra -O2 -pthread -D_GNU_SOURCE -DLG1XX_HAVE_NIR -DHAVE_PTHREAD -DHAVE_ENDIAN_H -DHAVE_STRUCT_TIMESPEC -DHAVE_FUNC_ATTRIBUTE_PACKED -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/build-lg1xx/include -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/src/compiler -I../../../refs/mesa-modern/build-lg1xx/src/compiler -I../../../refs/mesa-modern/src/compiler/nir -I../../../refs/mesa-modern/build-lg1xx/src/compiler/nir -I../../../refs/mesa-modern/src/compiler/glsl -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/instruction_selection/lg1xx_aco_isel.cpp -o lg1xx_aco_isel.o
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:41,
+                 from ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/instruction_selection/lg1xx_aco_isel.cpp:40:
+../../../refs/mesa-modern/src/util/log.h: In function ‘void __mesa_log_use_args(const char*, ...)’:
+../../../refs/mesa-modern/src/util/log.h:129:40: warning: unused parameter ‘format’ [-Wunused-parameter]
+  129 | __mesa_log_use_args(UNUSED const char *format, ...) { }
+      |                            ~~~~~~~~~~~~^~~~~~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:47:
+../../../refs/mesa-modern/src/util/sparse_bitset.h: In function ‘void u_sparse_bitset_init(u_sparse_bitset*, unsigned int, void*)’:
+../../../refs/mesa-modern/src/util/sparse_bitset.h:70:29: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+   70 |    if (capacity && capacity < U_SPARSE_BITSET_SMALL_SET_THRESHOLD) {
+      |                             ^
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_src nir_src_init()’:
+../../../refs/mesa-modern/src/compiler/nir/nir.h:1200:22: warning: missing initializer for member ‘nir_src::use_link’ [-Wmissing-field-initializers]
+ 1200 |    nir_src src = { 0 };
+      |                      ^
+../../../refs/mesa-modern/src/compiler/nir/nir.h:1200:22: warning: missing initializer for member ‘nir_src::ssa’ [-Wmissing-field-initializers]
+g++ -std=c++17 -Wall -Wextra -O2 -pthread -D_GNU_SOURCE -DLG1XX_HAVE_NIR -DHAVE_PTHREAD -DHAVE_ENDIAN_H -DHAVE_STRUCT_TIMESPEC -DHAVE_FUNC_ATTRIBUTE_PACKED -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/build-lg1xx/include -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/src/compiler -I../../../refs/mesa-modern/build-lg1xx/src/compiler -I../../../refs/mesa-modern/src/compiler/nir -I../../../refs/mesa-modern/build-lg1xx/src/compiler/nir -I../../../refs/mesa-modern/src/compiler/glsl -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -o test_p0b test_p0b.cpp lg1xx_encoder.o lg1xx_compiler.o lg1xx_aco_ir.o lg1xx_aco_assembler.o lg1xx_aco_pipeline.o lg1xx_aco_ra.o lg1xx_aco_scheduler.o lg1xx_aco_isel.o ../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/libnir.a ../../../refs/mesa-modern/build-lg1xx/src/compiler/libcompiler.a ../../../refs/mesa-modern/build-lg1xx/src/util/libmesa_util.a ../../../refs/mesa-modern/build-lg1xx/src/c11/impl/libmesa_util_c11.a ../../../refs/mesa-modern/build-lg1xx/src/util/blake3/libblake3.a ../../../refs/mesa-modern/build-lg1xx/src/util/libxmlconfig.a -lpthread -ldl -lm -lz -lzstd
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:41,
+                 from test_p0b.cpp:30:
+../../../refs/mesa-modern/src/util/log.h: In function ‘void __mesa_log_use_args(const char*, ...)’:
+../../../refs/mesa-modern/src/util/log.h:129:40: warning: unused parameter ‘format’ [-Wunused-parameter]
+  129 | __mesa_log_use_args(UNUSED const char *format, ...) { }
+      |                            ~~~~~~~~~~~~^~~~~~
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir.h:47:
+../../../refs/mesa-modern/src/util/sparse_bitset.h: In function ‘void u_sparse_bitset_init(u_sparse_bitset*, unsigned int, void*)’:
+../../../refs/mesa-modern/src/util/sparse_bitset.h:70:29: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+   70 |    if (capacity && capacity < U_SPARSE_BITSET_SMALL_SET_THRESHOLD) {
+      |                             ^
+../../../refs/mesa-modern/src/compiler/nir/nir.h: In function ‘nir_src nir_src_init()’:
+../../../refs/mesa-modern/src/compiler/nir/nir.h:1200:22: warning: missing initializer for member ‘nir_src::use_link’ [-Wmissing-field-initializers]
+ 1200 |    nir_src src = { 0 };
+      |                      ^
+../../../refs/mesa-modern/src/compiler/nir/nir.h:1200:22: warning: missing initializer for member ‘nir_src::ssa’ [-Wmissing-field-initializers]
+In file included from test_p0b.cpp:31:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_def* nir_swizzle(nir_builder*, nir_def*, const unsigned int*, unsigned int)’:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:784:41: warning: missing initializer for member ‘nir_alu_src::swizzle’ [-Wmissing-field-initializers]
+  784 |    nir_alu_src alu_src = { NIR_SRC_INIT };
+      |                                         ^
+In file included from ../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:629:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_def* nir_load_param(nir_builder*, uint32_t)’:
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:20209:94: warning: missing initializer for member ‘_nir_load_param_indices::arg_num_lsb_zero’ [-Wmissing-field-initializers]
+20209 | _nir_build_load_param(build, num_components, bit_size, _nir_load_param_indices{0, __VA_ARGS__})
+      |                                                                                              ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2160:11: note: in expansion of macro ‘nir_build_load_param’
+ 2160 |    return nir_build_load_param(build, param->num_components, param->bit_size, param_idx);
+      |           ^~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_def* nir_load_reg(nir_builder*, nir_def*)’:
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:20385:96: warning: missing initializer for member ‘_nir_load_reg_indices::base’ [-Wmissing-field-initializers]
+20385 | _nir_build_load_reg(build, num_components, bit_size, src0, _nir_load_reg_indices{0, __VA_ARGS__})
+      |                                                                                                ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2189:19: note: in expansion of macro ‘nir_build_load_reg’
+ 2189 |    nir_def *res = nir_build_load_reg(b, num_components, bit_size, reg);
+      |                   ^~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:20385:96: warning: missing initializer for member ‘_nir_load_reg_indices::legacy_fabs’ [-Wmissing-field-initializers]
+20385 | _nir_build_load_reg(build, num_components, bit_size, src0, _nir_load_reg_indices{0, __VA_ARGS__})
+      |                                                                                                ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2189:19: note: in expansion of macro ‘nir_build_load_reg’
+ 2189 |    nir_def *res = nir_build_load_reg(b, num_components, bit_size, reg);
+      |                   ^~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:20385:96: warning: missing initializer for member ‘_nir_load_reg_indices::legacy_fneg’ [-Wmissing-field-initializers]
+20385 | _nir_build_load_reg(build, num_components, bit_size, src0, _nir_load_reg_indices{0, __VA_ARGS__})
+      |                                                                                                ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2189:19: note: in expansion of macro ‘nir_build_load_reg’
+ 2189 |    nir_def *res = nir_build_load_reg(b, num_components, bit_size, reg);
+      |                   ^~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_intrinsic_instr* nir_store_reg(nir_builder*, nir_def*, nir_def*)’:
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:21597:78: warning: missing initializer for member ‘_nir_store_reg_indices::base’ [-Wmissing-field-initializers]
+21597 | _nir_build_store_reg(build, src0, src1, _nir_store_reg_indices{0, __VA_ARGS__})
+      |                                                                              ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2206:11: note: in expansion of macro ‘nir_build_store_reg’
+ 2206 |    return nir_build_store_reg(b, value, reg);
+      |           ^~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:21597:78: warning: missing initializer for member ‘_nir_store_reg_indices::write_mask’ [-Wmissing-field-initializers]
+21597 | _nir_build_store_reg(build, src0, src1, _nir_store_reg_indices{0, __VA_ARGS__})
+      |                                                                              ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2206:11: note: in expansion of macro ‘nir_build_store_reg’
+ 2206 |    return nir_build_store_reg(b, value, reg);
+      |           ^~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/build-lg1xx/src/compiler/nir/nir_builder_opcodes.h:21597:78: warning: missing initializer for member ‘_nir_store_reg_indices::legacy_fsat’ [-Wmissing-field-initializers]
+21597 | _nir_build_store_reg(build, src0, src1, _nir_store_reg_indices{0, __VA_ARGS__})
+      |                                                                              ^
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2206:11: note: in expansion of macro ‘nir_build_store_reg’
+ 2206 |    return nir_build_store_reg(b, value, reg);
+      |           ^~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_def* nir_build_deriv(nir_builder*, nir_def*, nir_intrinsic_op)’:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2228:42: warning: missing initializer for member ‘_nir_ddx_indices::fp_math_ctrl’ [-Wmissing-field-initializers]
+ 2228 |    struct _nir_ddx_indices indices = { 0 };
+      |                                          ^
+./test_p0b
+  vs_attr_input    15 dwords: d801f201 e8105001 02008000 c9000802 00000000 e8119001 00000a00 e000000c f8200000 80000000 e000000c f00008cf 01020200 e000000c e0000001
+  FAIL vs_attr_input emits h15 vertex-fetch sequence (s_load_dwordx4 -> s_waitcnt -> v_add_u32 -> buffer_load_format_xyzw -> s_waitcnt -> exp pos0 -> s_endpgm)
+  OK   vs_attr_input alloc (vgpr>=2 sgpr>=5)
+  fs_constcolor    8 dwords: d4017e04 d4077e7e e8105001 01008000 d801f202 f00003cf 02010102 e0000001
+  OK   fs_constcolor byte-for-byte vs closed-source oracle
+  OK   lg1xx_compile_nir() uses ACO by default (no env var)
+
+=== 3/4 checks passed ===
+1 check(s) FAILED
+make: *** [Makefile:92：test] 错误 1

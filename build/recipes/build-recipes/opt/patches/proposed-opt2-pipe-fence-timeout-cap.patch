@@ -1,0 +1,108 @@
+diff -ruN a/src/gallium/drivers/lg1xx/lg1xx_screen.c b/src/gallium/drivers/lg1xx/lg1xx_screen.c
+--- a/src/gallium/drivers/lg1xx/lg1xx_screen.c	2026-09-14 04:15:45.488402248 +0800
++++ b/src/gallium/drivers/lg1xx/lg1xx_screen.c	2026-09-14 04:16:37.300097263 +0800
+@@ -1533,6 +1533,91 @@
+                            (uint64_t)os_time_get_absolute_timeout(timeout));
+ }
+ 
++/* OPT-2 (HP-05): LG1XX_PIPE_FENCE_TIMEOUT_MS=<n> —— 把**无界**的
++ * fence_finish（调用方传 OS_TIMEOUT_INFINITE）钉一个有界上限，超时返回
++ * **false（未 signal）**，绝不谎报完成。
++ *
++ * 门语义**逐字复用**在役 combined 件的既有实现（runs/scratch/orch-build-combined/
++ * work/patchwork/src/gallium/drivers/lg1xx/lg1xx_screen.c:1537-1613；该件
++ * `strings` 实测含 `LG1XX_PIPE_FENCE_TIMEOUT_MS` 与 `[lg1xx-fence] call=…` 行）：
++ *   - <n> 毫秒，仅 0 < n <= 3600000（1 h 硬上限）有效；未设/空/非正/越界 = 门关；
++ *   - **只**裁 OS_TIMEOUT_INFINITE；调用方给的有限 timeout 一字不改；
++ *   - 门关（默认）⇒ 本函数根本不安装，走上面的基线实现 ⇒ 基线符号
++ *     lg1xx_pipe_fence_finish 的 .text 与基线逐字节相同（见 NEUTRALITY.md）；
++ *   - LG1XX_FENCE_TRACE=1/ all 只在 capped 模式下打印，不改时序。
++ * 取值论证（推荐运行值 1000 ms）：见 OPT.tsv/MEASURE.md。
++ * 风险：少数把 INFINITE 当作"永不返回 false"的调用方需能处理 false；按
++ * pipe_screen::fence_finish 契约 false = 未 signal，属正确语义。 */
++static unsigned
++lg1xx_pipe_fence_timeout_ms(void)
++{
++   const char *v = getenv("LG1XX_PIPE_FENCE_TIMEOUT_MS");
++   long ms;
++
++   if (!v || !v[0])
++      return 0;
++   ms = strtol(v, NULL, 10);
++   return (ms > 0 && ms <= 3600000) ? (unsigned)ms : 0;
++}
++
++static bool
++lg1xx_pipe_fence_trace(void)
++{
++   const char *v = getenv("LG1XX_FENCE_TRACE");
++   return v && v[0] && v[0] != '0';
++}
++
++static bool
++lg1xx_pipe_fence_trace_all(void)
++{
++   const char *v = getenv("LG1XX_FENCE_TRACE");
++   return v && !strcmp(v, "all");
++}
++
++static bool
++lg1xx_pipe_fence_finish_capped(struct pipe_screen *pscreen,
++                               struct pipe_context *ctx,
++                               struct pipe_fence_handle *fence,
++                               uint64_t timeout)
++{
++   uint64_t deadline, t0 = 0;
++   unsigned cap_ms;
++   bool infinite, capped = false, trace, want_print, ok;
++
++   if (!fence)
++      return true;
++
++   deadline = (uint64_t)os_time_get_absolute_timeout(timeout);
++
++   infinite = (timeout == OS_TIMEOUT_INFINITE);
++   trace = lg1xx_pipe_fence_trace();
++   want_print = trace && (infinite || lg1xx_pipe_fence_trace_all());
++
++   cap_ms = lg1xx_pipe_fence_timeout_ms();
++   if (cap_ms && infinite) {
++      deadline = os_time_get_nano() + (uint64_t)cap_ms * 1000000ull;
++      capped = true;
++   }
++
++   if (capped || want_print)
++      t0 = os_time_get_nano();
++   ok = lg1xx_fence_wait((struct lg1xx_fence *)fence, deadline);
++
++   if (want_print || (capped && !ok))
++      fprintf(stderr,
++              "[lg1xx-fence] call=lg1xx_pipe_fence_finish seq=%llu "
++              "timeout=%s cap_ms=%u took_ms=%llu status=%s\n",
++              (unsigned long long)lg1xx_fence_get_seq(
++                 (struct lg1xx_fence *)fence),
++              infinite ? "INFINITE" : "finite", cap_ms,
++              (unsigned long long)((os_time_get_nano() - t0) / 1000000ull),
++              ok ? "signalled" : "timeout");
++
++   /* 超时 ⇒ false（= 未 signal），正是 pipe_screen::fence_finish 的有限超时契约；
++    * 于是"本来要无限等"的调用方拿到的是**有界且可上报的失败**，而非静默挂死。 */
++   return ok;
++}
++
+ /* D3: pipe_screen::fence_get_fd — export a fence as a native sync_file fd.
+  * Called by the st/dri frontends after flush(PIPE_FLUSH_FENCE_FD) to hand the
+  * fd to a compositor (EGL_KHR_native_fence_fd / shared-buffer presentation).
+@@ -1587,7 +1672,11 @@
+    pscreen->is_dmabuf_modifier_supported = lg1xx_is_dmabuf_modifier_supported;
+ 
+    pscreen->fence_reference = lg1xx_pipe_fence_reference;
+-   pscreen->fence_finish = lg1xx_pipe_fence_finish;
++   /* OPT-2: 门关（未设/LG1XX_PIPE_FENCE_TIMEOUT_MS=0/非法）⇒ 安装**基线函数本体**，
++    * 与打补丁前逐字节相同；门开才换成有界版本。解析在 screen 创建时一次完成。 */
++   pscreen->fence_finish = lg1xx_pipe_fence_timeout_ms()
++                              ? lg1xx_pipe_fence_finish_capped
++                              : lg1xx_pipe_fence_finish;
+    pscreen->fence_get_fd = lg1xx_pipe_fence_get_fd;
+ 
+    pscreen->get_timestamp = u_default_get_timestamp;

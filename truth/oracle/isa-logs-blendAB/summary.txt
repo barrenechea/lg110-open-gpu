@@ -1,0 +1,105 @@
+
+==================================================================
+ tools/isa 单测回归（41 个目录，JOBS=1）
+==================================================================
+  [01/41]  PASS       a1           0.0s  ALL A1 SELF-TESTS PASSED
+  [02/41]  PASS       a2           0.0s  ALL A2 SELF-TESTS PASSED
+  [03/41]  PASS       a3           0.0s  ALL A3 SELF-TESTS PASSED
+  [04/41]  PASS       a4           0.0s  === A4 shader-loading wiring self-test PASSED ===
+  [05/41]  PASS       a5           0.0s  ALL A5 SELF-TESTS PASSED
+  [06/41]  PASS       b2           0.0s  === B2 compiler skeleton self-test PASSED ===
+  [07/41]  PASS       b3           0.0s  === B3 NIR walker self-test PASSED ===
+  [08/41]  PASS       b4           0.0s  === B4 register allocation + config self-test PASSED ===
+  [09/41]  PASS       barrier      0.0s  BARRIER SELF-TEST PASSED (dbar + msync(MS_SYNC) 上传屏障)
+  [10/41]  PASS       bl1          0.0s  BL1 blend wiring self-test PASSED
+  [11/41]  PASS       c1           0.0s  C1 submit-container self-test PASSED
+  [12/41]  PASS       c2           0.0s  ALL C2 SELF-TESTS PASSED
+  [13/41]  PASS       c3           0.0s  C3 VA-manager self-test PASSED
+  [14/41]  PASS       c3b          0.0s  C3b resource->VA wiring self-test PASSED
+  [15/41]  PASS       d1           0.0s  D1 fence self-test PASSED
+  [16/41]  PASS       d2           0.0s  D2 readback self-test PASSED
+  [17/41]  PASS       d3           0.0s  D3 sync/prime self-test PASSED
+  [18/41]  PASS       e7           0.0s  34/34 checks passed
+  [19/41]  PASS       fract        0.9s  === gpucomp VOP1 浮点族实证 PASSED (9/9 opcode) ===
+  [20/41]  FAIL       fuzz_diff    0.0s  make: *** 没有规则可制作目标“test”。 停止。
+  [21/41]  PASS       g8           0.0s  G8 fence_server_sync/signal self-test PASSED
+  [22/41]  PASS       glsl2nir     0.1s  === glsl2nir self-test PASSED (真实 GLSL -> NIR 落盘) ===
+  [23/41]  PASS       h_extract    0.0s  === h_extract py self-test PASSED ===
+  [24/41]  FAIL       m2a          1.2s  make: *** [Makefile:70：test] 错误 1
+  [25/41]  FAIL       m2b          0.0s  make: *** [Makefile:98：test] 错误 1
+  [26/41]  PASS       m2c          1.7s  ALL M2C SELF-TESTS PASSED (RA + scheduler + special regs)
+  [27/41]  PASS       m2ctx        0.0s  ALL M2CTX SELF-TESTS PASSED
+  [28/41]  PASS       m2i          8.0s  === m2i ACO side: 8 compiled, 0 rejected (expected), 0 unexpected ==
+  [29/41]  PASS       m3e6         0.0s  M3/E6 present/syncobj self-test PASSED
+  [30/41]  PASS       m3g8         0.0s  M3/G8 driver-side self-test PASSED
+  [31/41]  PASS       m3x11        0.0s  ALL m3x11 SELF-TESTS PASSED
+  [32/41]  PASS       n1_glsl      11.4s  n1_glsl: harness OK（真实 GLSL 前端链路可用；逐用例结果见 out/summary.txt）
+  [33/41]  PASS       oracle       1.7s  == PASS (0 failures) ==
+  [34/41]  FAIL       p0b          7.1s  make: *** [Makefile:92：test] 错误 1
+  [35/41]  PASS       p1           0.0s  ALL P1 SELF-TESTS PASSED
+  [36/41]  PASS       p3           0.0s  ALL P3 SELF-TESTS PASSED
+  [37/41]  PASS       p4           0.0s  C encoder == Python encoder (byte-for-byte) OK
+  [38/41]  PASS       r4_opmap     0.0s  === r4_opmap py self-test PASSED (57 checks) ===
+  [39/41]  PASS       r5_opmap     0.0s  === r5_opmap py self-test PASSED (34 checks) ===
+  [40/41]  PASS       t4           0.0s  C encoder == Python encoder (byte-for-byte) OK
+  [41/41]  PASS       opcode_gate  0.2s  opcode_gate: T0 证伪=4 处(4 条) T3/未知未实证=0 处(0 条) T2 未上真机=55 处 —— --stri
+------------------------------------------------------------------
+  PASS: 37    FAIL: 4    TOTAL: 41
+==================================================================
+
+失败目录日志摘录（末 15 行）：
+---- fuzz_diff (exit 2) ----
+make: *** 没有规则可制作目标“test”。 停止。
+
+---- m2a (exit 2) ----
+FAIL buffer_store_format_xy:
+  got(2): f8200005 80000000
+  exp(2): f8000005 80000000
+FAIL buffer_store_format_xyzw:
+  got(2): f8200007 80000000
+  exp(2): f8000007 80000000
+OK   buffer_store_dwordx2         (2 words)
+OK   buffer_store_dwordx4         (2 words)
+OK   exp_param0                   (2 words)
+OK   exp_mrt0                     (2 words)
+OK   pipeline_glue(fs)            (4 words)
+
+=== 20/26 cases passed ===
+6 case(s) FAILED
+make: *** [Makefile:70：test] 错误 1
+
+---- m2b (exit 2) ----
+  OK   g1_unary/ffloor (word0=e815f001 == gpucomp 样本; 13 dw)
+  OK   g1_unary/fexp2 (word0=e8160001 == gpucomp 样本; 13 dw)
+  OK   g1_unary/flog2 (word0=e8161001 == gpucomp 样本; 13 dw)
+  OK   g1_unary/frsq (word0=e8164001 == gpucomp 样本; 13 dw)
+  OK   g1_unary/fsqrt (word0=e8167001 == gpucomp 样本; 13 dw)
+  OK   g1_unary/frcp (word0=e8162001 == gpucomp 样本; 13 dw)
+  OK   g1_multi/fsat (10b0 x1; 18 dw)
+  OK   g1_multi/fdiv (1620 x1 + 1050 x2; 17 dw)
+  OK   g1_multi/flrp (1020 x1 + 1cb0 x1; 19 dw)
+  OK   g1_multi/fpow (1610 x1 + 1050 x2 + 1600 x1; 19 dw)
+  OK   g1_glsl (真实 GLSL 全量降级 ACCEPT, 67 dw; 无 0x10A0/0xFF/src0=0x80)
+
+=== 65/66 checks passed ===
+1 check(s) FAILED
+make: *** [Makefile:98：test] 错误 1
+
+---- p0b (exit 2) ----
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h: In function ‘nir_def* nir_build_deriv(nir_builder*, nir_def*, nir_intrinsic_op)’:
+../../../refs/mesa-modern/src/compiler/nir/nir_builder.h:2228:42: warning: missing initializer for member ‘_nir_ddx_indices::fp_math_ctrl’ [-Wmissing-field-initializers]
+ 2228 |    struct _nir_ddx_indices indices = { 0 };
+      |                                          ^
+./test_p0b
+  vs_attr_input    15 dwords: d801f201 e8105001 02008000 c9000802 00000000 e8119001 00000a00 e000000c f8200000 80000000 e000000c f00008cf 01020200 e000000c e0000001
+  FAIL vs_attr_input emits h15 vertex-fetch sequence (s_load_dwordx4 -> s_waitcnt -> v_add_u32 -> buffer_load_format_xyzw -> s_waitcnt -> exp pos0 -> s_endpgm)
+  OK   vs_attr_input alloc (vgpr>=2 sgpr>=5)
+  fs_constcolor    8 dwords: d4017e04 d4077e7e e8105001 01008000 d801f202 f00003cf 02010102 e0000001
+  OK   fs_constcolor byte-for-byte vs closed-source oracle
+  OK   lg1xx_compile_nir() uses ACO by default (no env var)
+
+=== 3/4 checks passed ===
+1 check(s) FAILED
+make: *** [Makefile:92：test] 错误 1
+
+完整日志见: /home/lionude/tmp/7a2000/refs/isa_logs_blendAB

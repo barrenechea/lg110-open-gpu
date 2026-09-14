@@ -1,0 +1,17 @@
+./test_arena_shader
+  OK   vbo_descs 2attr (attr0->C/attr1->C+0x10 单链, DESC_B 全零) + 1attr degeneration
+  OK   fs_constcolor config[10] == M0b/lg1xx_shader_config bytes
+  OK   fs_constcolor counts vgpr=2 sgpr=0 scratch=0
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fs_constcolor descriptor == {PGM_LO,PGM_HI,RSRC1,RSRC2} (SGPR/VGPR from config)
+  OK   vs_passthrough config[10] == M0b/lg1xx_shader_config bytes
+  OK   vs_passthrough counts vgpr=2 sgpr=0 scratch=0
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   vs_passthrough descriptor == {PGM_LO,PGM_HI,RSRC1,RSRC2} (SGPR/VGPR from config)
+  OK   fallback_fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fallback_fs_constcolor config[10] == M0b/lg1xx_shader_config bytes
+  OK   fallback_vs_passthrough (5 dwords, byte-for-byte match)
+  OK   fallback_vs_passthrough config[10] == M0b/lg1xx_shader_config bytes
+  OK   src_format_passthrough (C API accepts fmt, B3 ignores → byte-identical)
+
+=== A4 shader-loading wiring self-test PASSED ===

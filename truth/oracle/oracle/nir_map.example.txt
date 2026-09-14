@@ -1,0 +1,16 @@
+# oracle store_ingest.py --nir-map 示例（相对路径按仓库根解析；从仓库根运行）
+#
+# 每行：<stage> <fmts_csv|-> <src_fnv|*|-> <nir_path>
+#   stage    : VS / FS
+#   fmts_csv : VS 顶点属性 pipe_format 列表（0x17=R32G32B32_FLOAT 等）；
+#              '-' 表示空（nfmts=0，FS create 期通常如此）
+#   src_fnv  : 捕获端 client.log 的源码 FNV-1a64；'*' 匹配任意，'-' 匹配手工 golden
+#   nir_path : 我方栈 LG1XX_DUMP_NIR 落盘的 RAW NIR（Mesa nir_serialize，strip=false）
+#
+# 命中后 store_ingest 用 lg1xx_oracle.c 的算法算 key 并写
+#   <store>/<flavor>/<STAGE>_<key16>.bin
+# 运行时 LG1XX_SHADER_ORACLE=1 + LG1XX_SHADER_ORACLE_STORE=<store>/<flavor> 即按 key 命中。
+#
+# 下面两条把 m2b/closed_golden 的权威 VS/FS 绑到 glsl2nir 样例 NIR 上，用于端到端演示：
+VS 0x17,0x17,0x16 - tools/isa/glsl2nir/glsl2nir_uniform_vs.nir
+FS -              - tools/isa/glsl2nir/glsl2nir_uniform_fs.nir

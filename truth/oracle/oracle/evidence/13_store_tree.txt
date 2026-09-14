@@ -1,0 +1,220 @@
+# 13 store 产物树与清单抽样（2026-09-09）
+
+## find tools/isa/oracle/store -maxdepth 2 | sort
+tools/isa/oracle/store
+tools/isa/oracle/store/golden-closed_golden
+tools/isa/oracle/store/golden-closed_golden/FS.bin
+tools/isa/oracle/store/golden-closed_golden/FS_capf361f723c30ef1d6.bin
+tools/isa/oracle/store/golden-closed_golden/FS_e9aebd2cec41bd8a.bin
+tools/isa/oracle/store/golden-closed_golden/VS_3e074e37ccc870f3.bin
+tools/isa/oracle/store/golden-closed_golden/VS.bin
+tools/isa/oracle/store/golden-closed_golden/VS_cap59b26a1af350e35e.bin
+tools/isa/oracle/store/oracle_batch_0909_1752
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap10b229972853c704.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap227faf2a55d48775.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap24ef20022f2af2a2.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap31ab40b61308628d.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap5c6f3760a89653c7.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap5db76501c64c0c19.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap607caa2d1c0c9183.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap60f407e9e876f67c.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap671bf0d35f84e901.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap678e1eedc16ac8cf.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap6943adb4b3c84290.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap6d29c3fb906a098b.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap6e4478f2744b6410.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap7707f084f53b42c7.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap7751b452451589d1.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap83309cd449a9674f.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap8800a9f5251c4bfd.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap88d315617342ff46.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap8ad74b00f0bec4bb.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_cap9583856c23ad78b7.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capaa177f85e51eec85.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capaaabef3ca4f9a281.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capb58829e81bdfad7a.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capbf4a5fdc3804da4e.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capc666688e22d77614.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capc68fb2c3d366300e.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capd1f290142ec942f8.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capd3717eca94a0363d.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capd651b734b5035b1d.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capd7054c3c0b6ce624.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capd7316227955e6604.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capf00546a60b743cc9.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capf0893d4948db9b3b.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/FS_capf36a46eb2ac6f62e.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap0829d44e237da2a7.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap1068d88bcea0a6d3.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap178063f7cdee6b94.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap24c675ce40ed10fa.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap314a908b3ee6b665.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap3d39508316e85206.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap56fca5c42d30842b.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap63a4197e8fc5f1ea.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap90090845a7ca8dfc.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap979b2d2f7070a8ab.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cap9d295dbb5daeae3f.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capb153ddf5beb5ea53.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capb27a12bc64155dc9.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capb3c6d50fe049e8d5.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capb935833e15d52a76.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capbcc4584b2f9b2544.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capbfde5b052adfaf56.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capc05c3422e5951e3a.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capd3b8fdcef0ed34c1.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capd825f9bfc8de60dd.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capda16259c7bd12638.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capdfaeab54e15868a7.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cape737a627706c6628.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_cape8a5a14310377d01.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capf2e34b52a2854fa5.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capf523c9f583732d0f.bin
+tools/isa/oracle/store/oracle_batch_0909_1752/VS_capfa096a247a1bebc1.bin
+tools/isa/oracle/store/store_manifest.json
+tools/isa/oracle/store/store_verify_report.json
+tools/isa/oracle/store/_unusable
+tools/isa/oracle/store/_unusable/oracle_batch_0909_1752
+
+## 文件计数
+  tools/isa/oracle/store/golden-closed_golden/ 6 files
+  tools/isa/oracle/store/oracle_batch_0909_1752/ 61 files
+  tools/isa/oracle/store/_unusable/ 1 files
+  total: 72 files, 504K
+
+## 清单抽样（golden TRUSTED 2 条 + capture SUSPECT 2 条 + UNUSABLE 1 条）
+{
+ "id": "golden-closed_golden/VS/vs.bin",
+ "stage": "VS",
+ "fmt": [
+  23,
+  23,
+  22
+ ],
+ "src_fnv": "-",
+ "capture_key16": "59b26a1af350e35e",
+ "alloc_dwords": 34,
+ "code_dwords": 34,
+ "sha256": "21cba6e2dfad6c99ff31ae4a64be24691153bee37d17b0c6669369d85bec9dc3",
+ "sha8": "edb098f1",
+ "endpgm_offset": 33,
+ "trailing_dwords": 0,
+ "confidence": "TRUSTED",
+ "flags": [],
+ "oracle_key": "3e074e37ccc870f3",
+ "oracle_hit": "key",
+ "store_files": {
+  "capture_key": "golden-closed_golden/VS_cap59b26a1af350e35e.bin",
+  "oracle_key": "golden-closed_golden/VS_3e074e37ccc870f3.bin",
+  "wildcard": "golden-closed_golden/VS.bin"
+ },
+ "verify_status": "OK"
+}
+{
+ "id": "golden-closed_golden/FS/fs.bin",
+ "stage": "FS",
+ "fmt": [],
+ "src_fnv": "-",
+ "capture_key16": "f361f723c30ef1d6",
+ "alloc_dwords": 46,
+ "code_dwords": 46,
+ "sha256": "8a3f95f67f7fd3e55bc425ba76f19a34ed001e34c09d96372f026bccf1da17b1",
+ "sha8": "a401b4e3",
+ "endpgm_offset": 45,
+ "trailing_dwords": 0,
+ "confidence": "TRUSTED",
+ "flags": [],
+ "oracle_key": "e9aebd2cec41bd8a",
+ "oracle_hit": "key",
+ "store_files": {
+  "capture_key": "golden-closed_golden/FS_capf361f723c30ef1d6.bin",
+  "oracle_key": "golden-closed_golden/FS_e9aebd2cec41bd8a.bin",
+  "wildcard": "golden-closed_golden/FS.bin"
+ },
+ "verify_status": "OK"
+}
+{
+ "id": "oracle_batch_0909_1752/VS/prog__pair_vs.vert",
+ "stage": "VS",
+ "fmt": [
+  24,
+  24,
+  22
+ ],
+ "src_fnv": "218d5e556a83129c",
+ "capture_key16": "f523c9f583732d0f",
+ "alloc_dwords": 75,
+ "code_dwords": 54,
+ "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+ "sha8": "be4c9400",
+ "endpgm_offset": 53,
+ "trailing_dwords": 21,
+ "confidence": "SUSPECT",
+ "flags": [
+  "trailing-after-endpgm(clipped)",
+  "extractor-endpgm_ok=false",
+  "declared-dwords=75!=code-dwords=54",
+  "duplicate-content(sha=0e5cc953182a×37)"
+ ],
+ "oracle_key": null,
+ "oracle_hit": "none",
+ "store_files": {
+  "capture_key": "oracle_batch_0909_1752/VS_capf523c9f583732d0f.bin"
+ },
+ "verify_status": "SUSPECT"
+}
+{
+ "id": "oracle_batch_0909_1752/FS/prog__pair_vs.vert",
+ "stage": "FS",
+ "fmt": [
+  24,
+  24,
+  22
+ ],
+ "src_fnv": "77f0836184bbf7da",
+ "capture_key16": "f00546a60b743cc9",
+ "alloc_dwords": 67,
+ "code_dwords": 4,
+ "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+ "sha8": "788eca38",
+ "endpgm_offset": 3,
+ "trailing_dwords": 63,
+ "confidence": "SUSPECT",
+ "flags": [
+  "trailing-after-endpgm(clipped)",
+  "extractor-endpgm_ok=false",
+  "declared-dwords=67!=code-dwords=4",
+  "duplicate-content(sha=75981a7c8f78×36)"
+ ],
+ "oracle_key": null,
+ "oracle_hit": "none",
+ "store_files": {
+  "capture_key": "oracle_batch_0909_1752/FS_capf00546a60b743cc9.bin"
+ },
+ "verify_status": "SUSPECT"
+}
+{
+ "id": "oracle_batch_0909_1752/VS/prog__vs_1attr_vec2.vert",
+ "stage": "VS",
+ "fmt": [
+  22
+ ],
+ "src_fnv": "e33168f6dc61bbe7",
+ "capture_key16": "1fba73c07d05be55",
+ "alloc_dwords": 13,
+ "code_dwords": 13,
+ "sha256": "5927196366b01b1e6c8f20c8f7979c35495879ca0368bdf471922521bf7ae18b",
+ "sha8": "a2bd6f0e",
+ "endpgm_offset": -1,
+ "trailing_dwords": 0,
+ "confidence": "UNUSABLE",
+ "flags": [
+  "no-s_endpgm"
+ ],
+ "oracle_key": null,
+ "oracle_hit": "none",
+ "store_files": {
+  "unusable": "_unusable/oracle_batch_0909_1752/VS_prog__vs_1attr_vec2.vert.bin"
+ },
+ "verify_status": "UNUSABLE"
+}

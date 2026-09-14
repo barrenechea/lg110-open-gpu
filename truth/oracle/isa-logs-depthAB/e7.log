@@ -1,0 +1,40 @@
+cc -std=c11 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.c -o lg1xx_state.o
+cc -std=c11 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c -o lg1xx_state_map.o
+g++ -std=c++17 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco/instruction_selection/lg1xx_aco_isel.cpp -o lg1xx_aco_isel.o
+g++ -std=c++17 -Wall -Wextra -O2 -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_aco -o test_e7 test_e7.cpp lg1xx_state.o lg1xx_state_map.o lg1xx_encoder.o lg1xx_aco_ir.o lg1xx_aco_assembler.o lg1xx_aco_pipeline.o lg1xx_aco_ra.o lg1xx_aco_scheduler.o lg1xx_aco_isel.o
+./test_e7
+  OK   image_srd(256x256 RGBA8) (8 dwords)
+  OK   image_srd(512x512) word2=0x40800200 word4=0x00400001
+  OK   image_srd(128x128) word2=0x40200080 word4=0x00100001
+  OK   image_srd LAST_LEVEL=0 (单层纹理) word3=0x92000fac
+  OK   sampler_srd(point, clamp_to_edge) (4 dwords)
+  OK   texbuf_srd(256x256 R32G32F) (4 dwords)
+  OK   texbuf_srd(256x256 RGBA8) (4 dwords)
+  OK   ACO FS texture2D() (36 dwords, = fs_text.bin) (36 dwords)
+  OK   ACO FS texture2D() liveness RA (36 dwords, = fs_text.bin) (36 dwords)
+  OK   ACO VS vertex-fetch liveness RA (24 dwords, 功能等价 vs_text.bin) (24 dwords)
+  OK   ACO VS 关键语义 (buffer_load_xy + exp pos0 done + 双export waitcnt)
+  OK   draw1_vs_tex (32 dwords) (32 dwords)
+  OK   draw1_fs_tex v_interp_mov (14 dwords) (14 dwords)
+  OK   draw1_vs_tex encoder cross-check (32 dwords)
+  OK   draw1_fs_tex encoder cross-check (14 dwords)
+  OK   draw2_vs_tex (20 dwords) (20 dwords)
+  OK   draw2_fs_tex (36 dwords) (36 dwords)
+  OK   draw2_tex state block (128 slots) (128 dwords)
+  OK   draw1_fs_tex_mubuf (26 dwords) (26 dwords)
+  OK   draw1_fs_tex_mubuf encoder cross-check (26 dwords)
+  OK   generic draw2 9-slot X11 backfill (21/22/25/31/38/40/49/119/121)
+  OK   generic slot106/107 = image SRD 表基址 (arena+0x3400)
+  OK   generic textured initiator = 0x41010400 (bit30|prim4|bit24|bit16)
+  OK   generic textured 5-slot backfill (slot8/69/92/93/96 = build_draw2_tex 权威值)
+  OK   generic slot69 derived (92B->0x00700401, 80B->0x00640401)
+  OK   generic textured (no X11 flag) B/C desc = arena+0x2c00/0x2b00
+  OK   generic non-textured slot21/22 stay 0 (m0b_invivo_b)
+  OK   generic non-textured initiator = 0x40000400 (no bit24/bit16)
+  OK   generic non-textured 5-slot stay init defaults (slot8/69/92/93/96)
+  OK   generic non-textured B/C desc stay headless arena+0x1800/0x1700
+  OK   image_srd base VA 重定位 (word0=base_lo, word1[7:0]=base_hi)
+  OK   VS exp param0(tgt=32)=0xf000020f ↔ FS interp attr0 (p1=0xdc000002 / p2=0xdd000102)
+  OK   RGBA8 image SRD 格式域 (dfmt=0x0a nfmt=0 DST_SEL=0xfac TYPE=2D)
+  OK   image SRD word4 pitch=元素数256<<13|1 (=0x00200001, 非字节1024)
+34/34 checks passed

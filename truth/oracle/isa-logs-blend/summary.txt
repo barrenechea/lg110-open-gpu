@@ -1,0 +1,67 @@
+
+==================================================================
+ tools/isa 单测回归（35 个目录，JOBS=1）
+==================================================================
+  [01/35]  PASS       a1         0.0s  ALL A1 SELF-TESTS PASSED
+  [02/35]  PASS       a2         0.0s  ALL A2 SELF-TESTS PASSED
+  [03/35]  PASS       a3         0.0s  ALL A3 SELF-TESTS PASSED
+  [04/35]  PASS       a4         0.0s  === A4 shader-loading wiring self-test PASSED ===
+  [05/35]  PASS       a5         0.0s  ALL A5 SELF-TESTS PASSED
+  [06/35]  PASS       b2         0.0s  === B2 compiler skeleton self-test PASSED ===
+  [07/35]  PASS       b3         0.0s  === B3 NIR walker self-test PASSED ===
+  [08/35]  PASS       b4         0.0s  === B4 register allocation + config self-test PASSED ===
+  [09/35]  PASS       bl1        0.0s  BL1 blend wiring self-test PASSED
+  [10/35]  PASS       c1         0.0s  C1 submit-container self-test PASSED
+  [11/35]  PASS       c2         0.0s  ALL C2 SELF-TESTS PASSED
+  [12/35]  PASS       c3         0.0s  C3 VA-manager self-test PASSED
+  [13/35]  PASS       c3b        0.0s  C3b resource->VA wiring self-test PASSED
+  [14/35]  PASS       d1         0.0s  D1 fence self-test PASSED
+  [15/35]  PASS       d2         0.0s  D2 readback self-test PASSED
+  [16/35]  PASS       d3         0.0s  D3 sync/prime self-test PASSED
+  [17/35]  PASS       e7         0.0s  34/34 checks passed
+  [18/35]  PASS       g8         0.0s  G8 fence_server_sync/signal self-test PASSED
+  [19/35]  PASS       h_extract  0.0s  === h_extract py self-test PASSED ===
+  [20/35]  FAIL       m2a        0.0s  make: *** [Makefile:70：test] 错误 1
+  [21/35]  PASS       m2b        0.0s  ALL M2B SELF-TESTS PASSED (byte-for-byte match with ACO golden)
+  [22/35]  PASS       m2c        0.0s  ALL M2C SELF-TESTS PASSED (RA + scheduler + special regs)
+  [23/35]  PASS       m2ctx      0.0s  ALL M2CTX SELF-TESTS PASSED
+  [24/35]  PASS       m2i        0.0s  === m2i ACO side: 8 compiled, 0 rejected (expected), 0 unexpected ==
+  [25/35]  PASS       m3e6       0.0s  M3/E6 present/syncobj self-test PASSED
+  [26/35]  PASS       m3g8       0.0s  M3/G8 driver-side self-test PASSED
+  [27/35]  PASS       m3x11      0.0s  ALL m3x11 SELF-TESTS PASSED
+  [28/35]  FAIL       n1_glsl    0.0s  make: *** [Makefile:134：test] 错误 127
+  [29/35]  PASS       p0b        0.0s  ALL P0B SELF-TESTS PASSED
+  [30/35]  PASS       p1         0.0s  ALL P1 SELF-TESTS PASSED
+  [31/35]  PASS       p3         0.0s  ALL P3 SELF-TESTS PASSED
+  [32/35]  PASS       p4         0.0s  C encoder == Python encoder (byte-for-byte) OK
+  [33/35]  PASS       r4_opmap   0.0s  === r4_opmap py self-test PASSED (57 checks) ===
+  [34/35]  PASS       r5_opmap   0.0s  === r5_opmap py self-test PASSED (34 checks) ===
+  [35/35]  PASS       t4         0.0s  C encoder == Python encoder (byte-for-byte) OK
+------------------------------------------------------------------
+  PASS: 33    FAIL: 2    TOTAL: 35
+==================================================================
+
+失败目录日志摘录（末 15 行）：
+---- m2a (exit 2) ----
+FAIL buffer_store_format_xy:
+  got(2): f8200005 80000000
+  exp(2): f8000005 80000000
+FAIL buffer_store_format_xyzw:
+  got(2): f8200007 80000000
+  exp(2): f8000007 80000000
+OK   buffer_store_dwordx2         (2 words)
+OK   buffer_store_dwordx4         (2 words)
+OK   exp_param0                   (2 words)
+OK   exp_mrt0                     (2 words)
+OK   pipeline_glue(fs)            (4 words)
+
+=== 20/26 cases passed ===
+6 case(s) FAILED
+make: *** [Makefile:70：test] 错误 1
+
+---- n1_glsl (exit 2) ----
+./run_cases.sh
+make: ./run_cases.sh: 没有那个文件或目录
+make: *** [Makefile:134：test] 错误 127
+
+完整日志见: /home/lionude/tmp/7a2000/refs/isa_logs_blend

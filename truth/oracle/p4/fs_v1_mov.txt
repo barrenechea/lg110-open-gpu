@@ -1,0 +1,23 @@
+# LG110 shader binary: fs_v1_mov  (P4 variant)
+# interp.mov slot=2(p0) 对照（== 闭源 h14 逐字节）
+# .text = 32 bytes (8 words)
+#
+# 期望像素值（判读）：flat 红 0xFFFF0000（slot2=p0=顶点0=R）；若 slot 语义不同则绿/蓝，仍判 mov 管线通
+#
+## Assembly (LG1xx 助记符)
+    s_mov_b32 m0, s9
+    v_interp_mov_f32 v0, p0, attr0.x   ; slot=2
+    v_interp_mov_f32 v1, p0, attr0.y
+    v_interp_mov_f32 v2, p0, attr0.z
+    v_interp_mov_f32 v3, p0, attr0.w
+    exp mrt0 v0, v1, v2, v3
+    s_endpgm
+
+  [ 0] d400097c
+  [ 1] de000200
+  [ 2] de010201
+  [ 3] de020202
+  [ 4] de030203
+  [ 5] f000180f
+  [ 6] 03020100
+  [ 7] e0000001

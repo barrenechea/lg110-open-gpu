@@ -1,0 +1,24 @@
+./test_fb_clear
+lg1xx P3 st-level FB-binding self-test
+
+[st_Clear short-circuit model]
+  OK   rb->texture==NULL  =>  clear_buffers==0 (pipe->clear skipped)
+  OK   rb->texture!=NULL  =>  clear_buffers==PIPE_CLEAR_COLOR0 (pipe->clear called)
+  OK   no GL_COLOR_BUFFER_BIT  =>  clear_buffers==0
+  OK   PIPE_CLEAR_COLOR0 is a subset of PIPE_CLEAR_COLOR
+[set_framebuffer_state recording]
+  OK   set_framebuffer_state records cbufs[0]->texture + 256x256
+  OK   set_framebuffer_state sets LG1XX_DIRTY_FRAMEBUFFER
+  OK   cbufs[0]->texture is refcounted (1 -> 2)
+  OK   X11 surface-mode predicate (nr_cbufs && cbufs[0].texture) is true
+[clear routing + clear DRAW emission]
+  OK   lg1xx_clear routing: buffers(0x4) & PIPE_CLEAR_COLOR fires
+  OK   clear emit_ib returns 144 dwords
+  OK   dw[2] DRAW header GSPKT(0x89,129)
+  OK   clear colour -> slots 100..103 = {0,0,1,1}
+  OK   CB SRD slot50/51 = {0x05010000,0x00c60001} -> cbufs[0]
+  OK   X11 inline surface slot20 == 0x30800000
+  OK   X11 slot31 == 0xc3000000
+  OK   viewport 116..119 = {256,256,128,128} from cbufs[0]
+
+ALL P3 SELF-TESTS PASSED

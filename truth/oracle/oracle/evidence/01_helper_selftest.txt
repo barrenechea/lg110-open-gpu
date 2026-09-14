@@ -1,0 +1,17 @@
+# 01 helper selftest (gpucomp backend + store + map + err), 2026-09-09T17:37:59+08:00
+$ python3 tools/isa/oracle/lg1xx_oracle_helper.py --selftest
+== lg1xx oracle helper selftest ==
+  [ok] fs_constarray      8 dw == out/gpucomp/fs_constarray.text
+  [ok] fs_ifelse         13 dw == out/gpucomp/fs_ifelse.text
+  [ok] fs_mat4           40 dw == out/gpucomp/fs_mat4.text
+  [ok] fs_math           12 dw == out/gpucomp/fs_math.text
+  [ok] fs_multitemp      19 dw == out/gpucomp/fs_multitemp.text
+  [ok] fs_nested         15 dw == out/gpucomp/fs_nested.text
+  [ok] fs_swizzle        16 dw == out/gpucomp/fs_swizzle.text
+  [ok] vs_vertexid       15 dw == out/gpucomp/vs_vertexid.text
+  [ok] store VS     34 dw sha8=edb098f1 (want edb098f1) bytes-eq=True
+  [ok] store FS     46 dw sha8=a401b4e3 (want a401b4e3) bytes-eq=True
+  [ok] map .ll     -> LG1XX-ORACLE-OK ndw=15 sha8=7cffdcca source=map:*
+  [ok] no entry    -> LG1XX-ORACLE-ERR msg=RuntimeError:no-oracle-entry
+== PASS (0 failures) ==
+rc=0

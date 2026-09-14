@@ -1,0 +1,58 @@
+=== python reference (lg1xx_asm.py) ===
+python3 ../lg1xx_asm.py
+sopc_branch: OK
+vop2_int: OK
+ds prologue: OK
+sop2_opcodes: OK
+vop3_vopc: OK
+exp: OK
+mubuf_interp: OK
+r3b_vop3: OK
+r3b_ds: OK
+r3b_mubuf_fmt: OK
+r3b_roundtrip: OK
+ALL SELF-TESTS PASSED
+=== C++ ACO skeleton -> LG1xx encoding layer ===
+./test_m2a
+OK   v_sin_f32                    (2 words)
+OK   v_cos_f32                    (2 words)
+OK   v_cvt_f32_ubyte0             (2 words)
+OK   v_mul_i32_i24                (2 words)
+OK   v_mul_u32_u24                (2 words)
+OK   v_mul_hi_i32                 (2 words)
+OK   ds_read_b32                  (2 words)
+OK   ds_read_b64                  (2 words)
+OK   ds_read_u8                   (2 words)
+OK   ds_read_i16                  (2 words)
+OK   ds_write_b32                 (2 words)
+OK   ds_add_rtn_u32               (2 words)
+OK   ds_min_rtn_u32               (2 words)
+OK   ds_max_rtn_i32               (2 words)
+OK   ds_xor_rtn_b32               (2 words)
+FAIL buffer_load_format_x:
+  got(2): f8200000 80000000
+  exp(2): f8000000 80000000
+FAIL buffer_load_format_xy:
+  got(2): f8200001 80000000
+  exp(2): f8000001 80000000
+FAIL buffer_load_format_xyzw:
+  got(2): f8200003 80000000
+  exp(2): f8000003 80000000
+FAIL buffer_store_format_x:
+  got(2): f8200004 80000000
+  exp(2): f8000004 80000000
+FAIL buffer_store_format_xy:
+  got(2): f8200005 80000000
+  exp(2): f8000005 80000000
+FAIL buffer_store_format_xyzw:
+  got(2): f8200007 80000000
+  exp(2): f8000007 80000000
+OK   buffer_store_dwordx2         (2 words)
+OK   buffer_store_dwordx4         (2 words)
+OK   exp_param0                   (2 words)
+OK   exp_mrt0                     (2 words)
+OK   pipeline_glue(fs)            (4 words)
+
+=== 20/26 cases passed ===
+6 case(s) FAILED
+make: *** [Makefile:70：test] 错误 1

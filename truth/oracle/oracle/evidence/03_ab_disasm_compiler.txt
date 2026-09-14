@@ -1,0 +1,10 @@
+# 03 A/B disassembly: compiler.c baseline vs modified (must be IDENTICAL), 2026-09-09T17:38:01+08:00
+$ tools/isa/oracle/ab_disasm_diff.sh /tmp/lg1xx-base-compiler.o /tmp/lg1xx-oracle-compiler.o <symbols>
+  lg1xx_compile_nir         887 insn  IDENTICAL  (5b6b4dd89e97)
+  lg1xx_nir_prepare          28 insn  IDENTICAL  (8e6deb8083ef)
+  lg1xx_compile             121 insn  IDENTICAL  (8091d42461a9)
+  lg1xx_nir_dump             75 insn  IDENTICAL  (e1fe04787a79)
+  lg1xx_nir_load            114 insn  IDENTICAL  (9d1a89fb61a7)
+  lg1xx_compiler_create      30 insn  IDENTICAL  (11b8a6d94017)
+  lg1xx_program_destroy      22 insn  IDENTICAL  (da5684e477a4)
+rc=0

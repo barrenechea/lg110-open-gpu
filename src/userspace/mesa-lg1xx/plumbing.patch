@@ -1,0 +1,131 @@
+diff --git a/meson.build b/meson.build
+index 683cbba..6e0fab4 100644
+--- a/meson.build
++++ b/meson.build
+@@ -223,6 +223,7 @@ with_gallium_vc4 = gallium_drivers.contains('vc4')
+ with_gallium_v3d = gallium_drivers.contains('v3d')
+ with_gallium_panfrost = gallium_drivers.contains('panfrost')
+ with_gallium_etnaviv = gallium_drivers.contains('etnaviv')
++with_gallium_lg1xx = gallium_drivers.contains('lg1xx')
+ with_gallium_tegra = gallium_drivers.contains('tegra')
+ with_gallium_crocus = gallium_drivers.contains('crocus')
+ with_gallium_iris = gallium_drivers.contains('iris')
+@@ -259,6 +260,7 @@ with_gallium = gallium_drivers.length() != 0
+ with_gallium_drm = system_has_kms_drm and [
+   with_gallium_asahi,
+   with_gallium_etnaviv,
++  with_gallium_lg1xx,
+   with_gallium_freedreno,
+   with_gallium_lima,
+   with_gallium_panfrost,
+diff --git a/meson.options b/meson.options
+index 93a60e3..a084530 100644
+--- a/meson.options
++++ b/meson.options
+@@ -86,7 +86,7 @@ option(
+   choices : [
+     'all', 'auto',
+     'asahi', 'crocus', 'd3d12', 'ethosu', 'etnaviv', 'freedreno', 'i915', 'iris',
+-    'lima', 'llvmpipe', 'nouveau', 'panfrost', 'r300', 'r600', 'radeonsi',
++    'lg1xx', 'lima', 'llvmpipe', 'nouveau', 'panfrost', 'r300', 'r600', 'radeonsi',
+     'rocket', 'softpipe', 'svga', 'tegra', 'v3d', 'vc4', 'virgl', 'zink',
+   ],
+   description : 'List of gallium drivers to build. If this is set to auto ' +
+diff --git a/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c b/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+index dc631b4..455d87f 100644
+--- a/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
++++ b/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+@@ -84,6 +84,7 @@ static const struct drm_driver_descriptor *driver_descriptors[] = {
+    &panthor_driver_descriptor,
+    &asahi_driver_descriptor,
+    &etnaviv_driver_descriptor,
++   &gsgpu_driver_descriptor,
+    &rocket_driver_descriptor,
+    &ethosu_driver_descriptor,
+    &tegra_driver_descriptor,
+diff --git a/src/gallium/auxiliary/target-helpers/drm_helper.h b/src/gallium/auxiliary/target-helpers/drm_helper.h
+index 867cba3..da66f41 100644
+--- a/src/gallium/auxiliary/target-helpers/drm_helper.h
++++ b/src/gallium/auxiliary/target-helpers/drm_helper.h
+@@ -375,6 +375,26 @@ DRM_DRIVER_DESCRIPTOR(etnaviv, NULL, 0)
+ DRM_DRIVER_DESCRIPTOR_STUB(etnaviv)
+ #endif
+ 
++#ifdef GALLIUM_LG1XX
++#include "lg1xx/drm/lg1xx_drm_public.h"
++
++static struct pipe_screen *
++pipe_gsgpu_create_screen(int fd, const struct pipe_screen_config *config)
++{
++   struct pipe_screen *screen;
++
++   screen = lg1xx_drm_screen_create(fd);
++   return screen ? debug_screen_wrap(screen) : NULL;
++}
++/* The descriptor is named "gsgpu" to match the kernel DRM driver name
++ * (drmGetVersion returns "gsgpu" on 7A2000); the loader matches by
++ * strcmp in pipe_loader_drm.c. */
++DRM_DRIVER_DESCRIPTOR(gsgpu, NULL, 0)
++
++#else
++DRM_DRIVER_DESCRIPTOR_STUB(gsgpu)
++#endif
++
+ #ifdef GALLIUM_TEGRA
+ #include "tegra/drm/tegra_drm_public.h"
+ 
+diff --git a/src/gallium/auxiliary/target-helpers/drm_helper_public.h b/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+index fe0e122..cb1b8ac 100644
+--- a/src/gallium/auxiliary/target-helpers/drm_helper_public.h
++++ b/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+@@ -21,6 +21,7 @@ extern const struct drm_driver_descriptor panfrost_driver_descriptor;
+ extern const struct drm_driver_descriptor panthor_driver_descriptor;
+ extern const struct drm_driver_descriptor asahi_driver_descriptor;
+ extern const struct drm_driver_descriptor etnaviv_driver_descriptor;
++extern const struct drm_driver_descriptor gsgpu_driver_descriptor;
+ extern const struct drm_driver_descriptor rknpu_driver_descriptor;
+ extern const struct drm_driver_descriptor rocket_driver_descriptor;
+ extern const struct drm_driver_descriptor ethosu_driver_descriptor;
+diff --git a/src/gallium/meson.build b/src/gallium/meson.build
+index 67011f5..be84297 100644
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -125,6 +125,12 @@ if with_gallium_etnaviv
+ else
+   driver_etnaviv = declare_dependency()
+ endif
++if with_gallium_lg1xx
++  subdir('winsys/lg1xx/drm')
++  subdir('drivers/lg1xx')
++else
++  driver_lg1xx = declare_dependency()
++endif
+ if with_gallium_kmsro
+   subdir('winsys/kmsro/drm')
+ else
+diff --git a/src/gallium/targets/dri/meson.build b/src/gallium/targets/dri/meson.build
+index c526ffe..ef78deb 100644
+--- a/src/gallium/targets/dri/meson.build
++++ b/src/gallium/targets/dri/meson.build
+@@ -61,7 +61,8 @@ libgallium_dri = shared_library(
+     driver_kmsro, driver_v3d, driver_vc4, driver_freedreno, driver_etnaviv,
+     driver_tegra, driver_i915, driver_svga, driver_virgl,
+     driver_panfrost, driver_iris, driver_lima, driver_zink, driver_d3d12,
+-    driver_asahi, driver_crocus, driver_rocket, driver_ethosu
++    driver_asahi, driver_crocus, driver_rocket, driver_ethosu,
++    driver_lg1xx
+   ],
+   install : true,
+   name_suffix : libname_suffix,
+diff --git a/src/gallium/targets/dril/meson.build b/src/gallium/targets/dril/meson.build
+index 55f10dc..1e14966 100644
+--- a/src/gallium/targets/dril/meson.build
++++ b/src/gallium/targets/dril/meson.build
+@@ -110,6 +110,7 @@ foreach d : [[with_gallium_kmsro, [
+              [with_gallium_vc4, ['vc4']],
+              [with_gallium_panfrost, ['panfrost', 'panthor']],
+              [with_gallium_etnaviv, ['etnaviv']],
++             [with_gallium_lg1xx, ['gsgpu']],
+              [with_gallium_tegra, ['tegra']],
+              [with_gallium_crocus, ['crocus']],
+              [with_gallium_iris, ['iris']],

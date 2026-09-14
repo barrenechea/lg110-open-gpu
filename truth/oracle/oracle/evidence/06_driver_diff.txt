@@ -1,0 +1,538 @@
+# 06 driver diff vs pre-change baseline (/tmp/lg1xx-oracle-baseline), 2026-09-09T17:40:04+08:00
+=================== lg1xx_context.c ===================
+--- /tmp/lg1xx-oracle-baseline/lg1xx_context.c	2026-09-09 17:18:37.677611650 +0800
++++ /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_context.c	2026-09-09 17:39:08.768796509 +0800
+@@ -39,6 +39,7 @@
+ #include "lg1xx_context.h"
+ #include "lg1xx_shader.h"
+ #include "lg1xx_compiler.h"
++#include "lg1xx_oracle.h"   /* LG1XX_SHADER_ORACLE 诊断模式 (env 门控, 默认零变化) */
+ #include "lg1xx_state.h"
+ #include "lg1xx_state_map.h"
+ #include "lg1xx_texture.h"
+@@ -2144,8 +2145,8 @@
+ {
+    const char *path = os_get_option(env);
+    FILE *fp;
+-   size_t ndw = 0, i;
+-   uint32_t h = 2166136261u;   /* FNV-1a 简略 hash (sha8 显示用) */
++   size_t ndw = 0;
++   uint32_t h;                 /* FNV-1a 简略 hash (sha8 显示用) */
+ 
+    if (!sh || !path || !path[0])
+       return false;
+@@ -2163,19 +2164,15 @@
+       return false;
+    }
+ 
+-   for (i = 0; i < ndw; i++) {
+-      uint32_t w = buf[i];
+-      unsigned b;
+-      for (b = 0; b < 4; b++) {
+-         h ^= (uint8_t)(w & 0xffu);
+-         h *= 16777619u;
+-         w >>= 8;
+-      }
+-   }
++   h = lg1xx_oracle_sha8(buf, (unsigned)ndw);
+ 
+-   sh->code = buf;
+-   sh->num_dwords = (unsigned)ndw;
+-   sh->code_size = (unsigned)(ndw * 4);
++   /* Install through the SAME path the shader-oracle mode uses (lg1xx_oracle.c):
++    * the payload is copied into a CSO-owned buffer, so lg1xx_delete_shader_state
++    * frees only what it owns (before the oracle work this path pointed sh->code
++    * at the caller's static read buffer while delete called free() on it).
++    * Bytes injected are unchanged. */
++   lg1xx_shader_code_set(sh, buf, (unsigned)ndw, false);
++   sh->code_is_bin_override = true;
+ 
+    fprintf(stderr, "[test-shader] %s override: %zu dw from %s (sha8=%08x)\n",
+            what, ndw, path, h);
+@@ -2309,8 +2306,10 @@
+    in.arena_va = ctx->arena ? lg1xx_arena_va(ctx->arena) : 0;
+    in.vs_va    = ctx->event_va;
+    in.vs_code_size = ctx->vs ? ctx->vs->code_size : 0;
+-   /* FS 码长 (slot93 派生) 仅在 LG1XX_FS_BIN 直塞生效时设; 否则 0 -> 保持默认零变化。 */
+-   in.fs_code_size = fs_bin_override ? (ctx->fs ? ctx->fs->code_size : 0) : 0;
++   /* FS 码长 (slot93 派生) 仅在 FS 码来自 LG1XX_FS_BIN 直塞或 shader oracle
++    * (LG1XX_SHADER_ORACLE=1) 时设; 否则 0 -> 保持默认零变化。 */
++   in.fs_code_size = (fs_bin_override || (ctx->fs && ctx->fs->code_is_oracle))
++                        ? (ctx->fs ? ctx->fs->code_size : 0) : 0;
+    in.fs_va    = ctx->event_va2;
+ 
+    lg1xx_fill_vbo(ctx, vertex_count, &vbo);
+@@ -3509,6 +3508,64 @@
+ DEFINE_CREATE_DUMMY_STATE(lg1xx_create_compute_state, pipe_compute_state)
+ DEFINE_CREATE_DUMMY_STATE(lg1xx_create_shader_state, pipe_shader_state) /* unused stages */
+ 
++/* Shader oracle (LG1XX_SHADER_ORACLE=1, diagnostic mode): obtain the shader's
++ * machine code from the closed-source compiler through the out-of-process
++ * oracle helper instead of running our own ACO, and install it through the same
++ * path as LG1XX_VS_BIN/LG1XX_FS_BIN.  Returns the CSO on success, NULL when the
++ * mode is off or the oracle had nothing/failed (the caller then runs ACO).
++ *
++ * The cache key is derived from the runtime shader itself: stage + the
++ * vertex-element src_format signature + the serialized (RAW, pre-lowering) NIR
++ * blob.  The blob is also shipped to the helper so it can write the evidence
++ * trail (request.nir + meta.txt + shader.bin) required by the RUNBOOK.
++ * GL_RENDERER / pipe_screen state are never touched here. */
++static struct lg1xx_shader *
++lg1xx_shader_oracle_try(const char *stage_name, const struct nir_shader *nir,
++                        const uint32_t *fmts, unsigned nfmts)
++{
++   struct lg1xx_oracle_code code;
++   struct lg1xx_shader *sh;
++   void *blob = NULL;
++   size_t blob_size = 0;
++   bool ok;
++
++   if (!lg1xx_oracle_enabled() || !nir)
++      return NULL;
++
++   if (lg1xx_nir_serialize(nir, &blob, &blob_size) != 0) {
++      /* Serialization failure only costs the NIR part of the key + the evidence
++       * copy; a store/map entry can still be found.  Not fatal. */
++      blob = NULL;
++      blob_size = 0;
++   }
++
++   ok = lg1xx_oracle_fetch(stage_name, fmts, nfmts, blob, blob_size, &code);
++   free(blob);
++   if (!ok)
++      return NULL;
++
++   sh = MALLOC_STRUCT(lg1xx_shader);
++   if (!sh) {
++      lg1xx_oracle_code_release(&code);
++      return NULL;
++   }
++   memset(sh, 0, sizeof(*sh));
++   lg1xx_shader_code_set(sh, code.dwords, code.num_dwords, false /* copy */);
++   sh->code_is_oracle = true;
++   /* The oracle product carries no .LoongGPU.config; pin the M0b static config
++    * (same conservative bytes the B2 fallback uses).  Documented risk: if a
++    * closed shader needs more SGPR/VGPR than that config declares, the shader
++    * resource descriptor may under-size it. */
++   memcpy(sh->config, lg1xx_shader_config, sizeof(sh->config));
++
++   fprintf(stderr,
++           "[oracle] %s installed: %u dw (%u B) sha8=%08x source=%s key=%016llx\n",
++           stage_name, sh->num_dwords, sh->code_size, code.sha8, code.source,
++           (unsigned long long)code.key);
++   lg1xx_oracle_code_release(&code);
++   return sh;
++}
++
+ /* A4: compile a pipe_shader_state into an owned lg1xx_shader CSO.
+  *
+  * On PIPE_SHADER_IR_NIR input the NIR walker (lg1xx_compile_nir, B3/B4) is
+@@ -3519,78 +3576,112 @@
+  * config is pinned to the M0b static bytes lg1xx_shader_config so the fallback
+  * never depends on a half-filled config.  On success the returned shader owns
+  * sh->code (heap); lg1xx_delete_shader_state() releases it.  Returns NULL on
+- * OOM / total failure (never crashes on a bad shader). */
++ * OOM / total failure (never crashes on a bad shader).
++ *
++ * LG1XX_SHADER_ORACLE=1 (diagnostic) short-circuits the whole ACO path: the
++ * closed-compiler bytes from the oracle helper are installed instead (see
++ * lg1xx_shader_oracle_try).  With the env var unset this is a single
++ * lg1xx_oracle_enabled() check that returns false. */
+ static struct lg1xx_shader *
+ lg1xx_shader_compile(const struct pipe_shader_state *state,
+                      lg1xx_shader_stage stage,
+                      const uint32_t *attr_src_formats,
+                      uint32_t num_attr_formats)
+ {
+-   struct lg1xx_compiler *compiler;
++   struct lg1xx_compiler *compiler = NULL;
+    struct lg1xx_program prog;
+-   struct lg1xx_shader *sh;
++   struct lg1xx_shader *sh = NULL;
++   const char *stage_name = stage == LG1XX_STAGE_VS ? "VS" : "FS";
++   bool oracle = false;
+    int rc = -1;
+ 
+    memset(&prog, 0, sizeof(prog));
+ 
+-   compiler = lg1xx_compiler_create();
+-   if (!compiler)
+-      return NULL;
+-
++   /* Shader oracle first: closed-compiler bytes replace our ACO product, so a
++    * shader our compiler cannot handle yet still exercises the runtime chain.
++    * The key/evidence use the RAW NIR (serialized inside the helper call, the
++    * same form as LG1XX_DUMP_NIR); afterwards the NIR is lowered exactly as the
++    * ACO path would, so a later ACO fallback (draw-time VS recompile after an
++    * oracle miss) still sees the form lg1xx_compile_nir expects. */
+    if (state->type == PIPE_SHADER_IR_NIR && state->ir.nir) {
+-      /* 真实 NIR 回放 harness: LG1XX_DUMP_NIR=<path> 在 lower 之前把 st/mesa
+-       * 交来的 RAW nir_shader (变量 + load_deref 形态) 序列化落盘, 供离线回放
+-       * (tools/isa/m2b) 走同一条 lg1xx_nir_prepare + lg1xx_compile_nir 链路
+-       * 逐字节断言 VS 取指 prologue。VS 写 <path>, FS 写 <path>.fs (避免覆盖)。 */
+-      const char *nir_dump = os_get_option("LG1XX_DUMP_NIR");
+-      if (nir_dump && nir_dump[0]) {
+-         char p[1024];
+-         if (stage == LG1XX_STAGE_VS)
+-            snprintf(p, sizeof(p), "%s", nir_dump);
+-         else
+-            snprintf(p, sizeof(p), "%s.fs", nir_dump);
+-         if (lg1xx_nir_dump(state->ir.nir, p) == 0)
+-            fprintf(stderr, "[dump-nir] %s -> %s\n",
+-                    stage == LG1XX_STAGE_VS ? "VS" : "FS", p);
+-         else
+-            fprintf(stderr, "[dump-nir] FAILED to write %s\n", p);
+-      }
+-
+-      /* P0 textured path: scalarize real GLSL IO/ALU before the ACO isel
+-       * (load_input/load_interpolated_input per-component + scalar ALU; the
+-       * tex instruction is left for the isel's nir_tex handling). */
+-      lg1xx_nir_prepare(state->ir.nir);
+-      rc = lg1xx_compile_nir(compiler, state->ir.nir, &prog,
+-                             attr_src_formats, num_attr_formats);
+-   }
+-
+-   if (rc != 0) {
+-      struct lg1xx_compile_input in;
+-
+-      memset(&in, 0, sizeof(in));
+-      in.stage = stage;
+-      rc = lg1xx_compile(compiler, &in, &prog);
+-      if (rc == 0)
+-         /* M0b fallback: config stays the static lg1xx_shader_config bytes. */
+-         memcpy(prog.config, lg1xx_shader_config, sizeof(prog.config));
+-   }
+-
+-   lg1xx_compiler_destroy(compiler);
+-
+-   if (rc != 0) {
+-      lg1xx_program_destroy(&prog);
+-      return NULL;
+-   }
++      sh = lg1xx_shader_oracle_try(stage_name, state->ir.nir, attr_src_formats,
++                                   num_attr_formats);
++      oracle = (sh != NULL);
++      if (oracle)
++         lg1xx_nir_prepare(state->ir.nir);
++   }
++
++   if (!oracle) {
++      compiler = lg1xx_compiler_create();
++      if (!compiler)
++         return NULL;
++
++      if (state->type == PIPE_SHADER_IR_NIR && state->ir.nir) {
++         /* 真实 NIR 回放 harness: LG1XX_DUMP_NIR=<path> 在 lower 之前把 st/mesa
++          * 交来的 RAW nir_shader (变量 + load_deref 形态) 序列化落盘, 供离线回放
++          * (tools/isa/m2b) 走同一条 lg1xx_nir_prepare + lg1xx_compile_nir 链路
++          * 逐字节断言 VS 取指 prologue。VS 写 <path>, FS 写 <path>.fs (避免覆盖)。 */
++         const char *nir_dump = os_get_option("LG1XX_DUMP_NIR");
++         if (nir_dump && nir_dump[0]) {
++            char p[1024];
++            if (stage == LG1XX_STAGE_VS)
++               snprintf(p, sizeof(p), "%s", nir_dump);
++            else
++               snprintf(p, sizeof(p), "%s.fs", nir_dump);
++            if (lg1xx_nir_dump(state->ir.nir, p) == 0)
++               fprintf(stderr, "[dump-nir] %s -> %s\n",
++                       stage == LG1XX_STAGE_VS ? "VS" : "FS", p);
++            else
++               fprintf(stderr, "[dump-nir] FAILED to write %s\n", p);
++         }
+ 
+-   sh = MALLOC_STRUCT(lg1xx_shader);
+-   if (!sh) {
+-      lg1xx_program_destroy(&prog);
+-      return NULL;
++         /* P0 textured path: scalarize real GLSL IO/ALU before the ACO isel
++          * (load_input/load_interpolated_input per-component + scalar ALU; the
++          * tex instruction is left for the isel's nir_tex handling). */
++         lg1xx_nir_prepare(state->ir.nir);
++         rc = lg1xx_compile_nir(compiler, state->ir.nir, &prog,
++                                attr_src_formats, num_attr_formats);
++      }
++
++      if (rc != 0) {
++         struct lg1xx_compile_input in;
++
++         /* ★静默回退是归因陷阱: B2 stub 是固定 5dw (VS 全顶点落 (0,0,0,1) /
++          * FS 常量红), 真机现象 = 整帧清屏色, 与「取指/渲染坏了」外观一致
++          * (B2控制流与整数-离线审计报告 §2.2)。这里显式打一条日志标明回退
++          * 原因, 便于真机/日志归因 (纯 stderr, 零行为变化)。 */
++         fprintf(stderr, "[dbg-stub] %s: isel/ACO rejected NIR (rc=%d) -> B2 stub "
++                         "fallback (几何退化/常量红; 见审计报告 §2.2)\n",
++                 stage == LG1XX_STAGE_VS ? "VS" : "FS", rc);
++
++         memset(&in, 0, sizeof(in));
++         in.stage = stage;
++         rc = lg1xx_compile(compiler, &in, &prog);
++         if (rc == 0)
++            /* M0b fallback: config stays the static lg1xx_shader_config bytes. */
++            memcpy(prog.config, lg1xx_shader_config, sizeof(prog.config));
++      }
++
++      lg1xx_compiler_destroy(compiler);
++
++      if (rc != 0) {
++         lg1xx_program_destroy(&prog);
++         return NULL;
++      }
++
++      sh = MALLOC_STRUCT(lg1xx_shader);
++      if (!sh) {
++         lg1xx_program_destroy(&prog);
++         return NULL;
++      }
++      sh->code = prog.code;           /* transfer ownership of the heap code */
++      sh->code_owned = true;
++      sh->code_is_oracle = false;
++      sh->code_is_bin_override = false;
++      sh->num_dwords = prog.num_dwords;
++      sh->code_size = prog.code_size;
++      memcpy(sh->config, prog.config, sizeof(sh->config));
+    }
+-   sh->code = prog.code;           /* transfer ownership of the heap code */
+-   sh->num_dwords = prog.num_dwords;
+-   sh->code_size = prog.code_size;
+-   memcpy(sh->config, prog.config, sizeof(sh->config));
+ 
+    /* A3 format-feed: retain the (already-lowered) NIR + the src_format signature
+     * so lg1xx_emit_draw can recompile the VS when the bound vertex_elements
+@@ -3609,9 +3700,10 @@
+    /* [dbg-shader] VS/FS 编译字节 dump（LG1XX_DUMP_SHADER=1）。VS 顶点取指层调试用。 */
+    if (os_get_option("LG1XX_DUMP_SHADER")) {
+       unsigned i;
+-      fprintf(stderr, "[dbg-shader] stage=%s num_dwords=%u sgprs=%u vgprs=%u\n",
++      fprintf(stderr, "[dbg-shader] stage=%s num_dwords=%u sgprs=%u vgprs=%u%s\n",
+               stage == LG1XX_STAGE_VS ? "VS" : "FS",
+-              sh->num_dwords, prog.num_sgprs, prog.num_vgprs);
++              sh->num_dwords, oracle ? 0 : prog.num_sgprs,
++              oracle ? 0 : prog.num_vgprs, oracle ? " (oracle)" : "");
+       for (i = 0; i < sh->num_dwords; i++)
+          fprintf(stderr, "  dw[%02u] 0x%08x\n", i, sh->code[i]);
+    }
+@@ -3650,6 +3742,36 @@
+    if (same)
+       return vs;
+ 
++   /* Shader oracle (LG1XX_SHADER_ORACLE=1): the draw-time recompile is where the
++    * src_format signature is finally known, so it is also the most precise
++    * oracle key.  On success the VS code is replaced and the formats recorded so
++    * the `same` check above stops re-fetching every draw; on failure the ACO
++    * path below runs exactly as before. */
++   if (lg1xx_oracle_enabled()) {
++      struct lg1xx_shader *osh = lg1xx_shader_oracle_try("VS", vs->nir, fmts, n);
++
++      if (osh) {
++         lg1xx_shader_code_set(vs, osh->code, osh->num_dwords, true /* own */);
++         vs->code_is_oracle = true;
++         memcpy(vs->config, osh->config, sizeof(vs->config));
++         vs->num_attr_formats = n;
++         memcpy(vs->attr_src_formats, fmts, n * sizeof(fmts[0]));
++         fprintf(stderr,
++                 "[oracle] VS draw-recompile (src_format aware): %u dw attrs=%u\n",
++                 vs->num_dwords, n);
++         if (os_get_option("LG1XX_DUMP_SHADER")) {
++            unsigned i;
++            fprintf(stderr,
++                    "[dbg-shader] VS-RECOMPILE num_dwords=%u sgprs=0 vgprs=0 attrs=%u (oracle)\n",
++                    vs->num_dwords, n);
++            for (i = 0; i < vs->num_dwords; i++)
++               fprintf(stderr, "  dw[%02u] 0x%08x\n", i, vs->code[i]);
++         }
++         FREE(osh);   /* code ownership moved into vs */
++         goto vs_recompiled;
++      }
++   }
++
+    {
+       struct lg1xx_compiler *compiler = lg1xx_compiler_create();
+       struct lg1xx_program prog;
+@@ -3663,10 +3785,8 @@
+       if (rc != 0)
+          return vs;   /* keep the old code on failure */
+ 
+-      free((void *)vs->code);
+-      vs->code = prog.code;
+-      vs->num_dwords = prog.num_dwords;
+-      vs->code_size = prog.code_size;
++      lg1xx_shader_code_set(vs, prog.code, prog.num_dwords, true /* own */);
++      vs->code_is_oracle = false;
+       memcpy(vs->config, prog.config, sizeof(vs->config));
+       vs->num_attr_formats = n;
+       memcpy(vs->attr_src_formats, fmts, n * sizeof(fmts[0]));
+@@ -3682,26 +3802,28 @@
+          for (i = 0; i < vs->num_dwords; i++)
+             fprintf(stderr, "  dw[%02u] 0x%08x\n", i, vs->code[i]);
+       }
++   }
+ 
+-      /* 真实 NIR 回放 harness: 把 draw 期才知的 vertex_elements.src_format
+-       * 写 <path>.fmt sidecar (文本: 首行 count, 其后每行一个 hex pipe_format),
+-       * 供离线回放按与 arena SRD 同源的格式喂给 lg1xx_compile_nir。 */
+-      {
+-         const char *nir_dump = os_get_option("LG1XX_DUMP_NIR");
+-         if (nir_dump && nir_dump[0] && n > 0) {
+-            char p[1024];
+-            FILE *fp;
+-            snprintf(p, sizeof(p), "%s.fmt", nir_dump);
+-            fp = fopen(p, "w");
+-            if (fp) {
+-               fprintf(fp, "%u\n", n);
+-               for (unsigned i = 0; i < n; i++)
+-                  fprintf(fp, "0x%08x\n", fmts[i]);
+-               fclose(fp);
+-               fprintf(stderr, "[dump-nir] src_format (%u) -> %s\n", n, p);
+-            } else {
+-               fprintf(stderr, "[dump-nir] FAILED to write %s\n", p);
+-            }
++vs_recompiled:
++   /* 真实 NIR 回放 harness: 把 draw 期才知的 vertex_elements.src_format
++    * 写 <path>.fmt sidecar (文本: 首行 count, 其后每行一个 hex pipe_format),
++    * 供离线回放按与 arena SRD 同源的格式喂给 lg1xx_compile_nir。ACO 与 oracle
++    * 两条重编路径共用（取证口径一致）。 */
++   {
++      const char *nir_dump = os_get_option("LG1XX_DUMP_NIR");
++      if (nir_dump && nir_dump[0] && n > 0) {
++         char p[1024];
++         FILE *fp;
++         snprintf(p, sizeof(p), "%s.fmt", nir_dump);
++         fp = fopen(p, "w");
++         if (fp) {
++            fprintf(fp, "%u\n", n);
++            for (unsigned i = 0; i < n; i++)
++               fprintf(fp, "0x%08x\n", fmts[i]);
++            fclose(fp);
++            fprintf(stderr, "[dump-nir] src_format (%u) -> %s\n", n, p);
++         } else {
++            fprintf(stderr, "[dump-nir] FAILED to write %s\n", p);
+          }
+       }
+    }
+@@ -3729,7 +3851,8 @@
+    struct lg1xx_shader *sh = (struct lg1xx_shader *)state;
+ 
+    if (sh) {
+-      free((void *)sh->code);   /* owned .text (heap) */
++      if (sh->code_owned)
++         free((void *)sh->code);   /* owned .text (heap: ACO / oracle / copied golden bin) */
+       FREE(sh);
+    }
+ }
+=================== lg1xx_compiler.c ===================
+--- /tmp/lg1xx-oracle-baseline/lg1xx_compiler.c	2026-09-09 17:15:14.725790018 +0800
++++ /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.c	2026-09-09 17:26:49.029184321 +0800
+@@ -874,6 +874,38 @@
+    return 0;
+ }
+ 
++/* In-memory twin of lg1xx_nir_dump (LG1XX_SHADER_ORACLE): serialize `nir` into a
++ * malloc'd buffer instead of a file, so the shader-oracle diagnostic mode can
++ * (a) derive a stable per-shader cache key and (b) hand the exact runtime NIR to
++ * the out-of-process oracle helper for evidence.  Same blob format and same
++ * `strip=false` (variables kept) as lg1xx_nir_dump, so a buffer written here is
++ * byte-identical to what LG1XX_DUMP_NIR would have produced for the same shader
++ * and can be fed to tools/isa/m2b's replay path unchanged.
++ * Returns 0 on success and stores malloc'd *out_data / *out_size (caller frees
++ * with free()); -1 on failure / no NIR.  Only available under LG1XX_HAVE_NIR. */
++int
++lg1xx_nir_serialize(const struct nir_shader *nir, void **out_data, size_t *out_size)
++{
++   struct blob blob;
++   void *buf = NULL;
++   size_t size = 0;
++
++   if (out_data)
++      *out_data = NULL;
++   if (out_size)
++      *out_size = 0;
++   if (!nir || !out_data || !out_size)
++      return -1;
++
++   blob_init(&blob);
++   nir_serialize(&blob, nir, false /* strip: keep variables for replay */);
++   blob_finish_get_buffer(&blob, &buf, &size);
++
++   *out_data = buf;
++   *out_size = size;
++   return 0;
++}
++
+ /* Deserialize a nir_shader previously written by lg1xx_nir_dump.  The returned
+  * shader is ralloc'd under `mem_ctx` (pass NULL for a fresh context; release
+  * with ralloc_free).  Returns NULL on failure.  The caller MUST set
+=================== lg1xx_compiler.h ===================
+--- /tmp/lg1xx-oracle-baseline/lg1xx_compiler.h	2026-09-09 00:17:28.349363469 +0800
++++ /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_compiler.h	2026-09-09 17:27:17.549159638 +0800
+@@ -21,6 +21,7 @@
+ #define LG1XX_COMPILER_H
+ 
+ #include <stdint.h>
++#include <stddef.h>   /* size_t (lg1xx_nir_serialize) */
+ 
+ /* Forward declaration so this header stays standalone (no NIR include needed
+  * at the declaration site).  lg1xx_compile_nir() is only *defined* when
+@@ -191,6 +192,14 @@
+ struct nir_shader *lg1xx_nir_load(void *mem_ctx, const char *path);
+ int lg1xx_nir_dump(const struct nir_shader *nir, const char *path);
+ 
++/* In-memory twin of lg1xx_nir_dump (LG1XX_SHADER_ORACLE): same blob format,
++ * written to a malloc'd buffer (caller frees) instead of a file, so the
++ * shader-oracle path can hash the runtime shader for its cache key and ship it
++ * to the out-of-process helper as evidence.  Returns 0 on success, -1 on
++ * failure.  Only available under LG1XX_HAVE_NIR. */
++int lg1xx_nir_serialize(const struct nir_shader *nir, void **out_data,
++                        size_t *out_size);
++
+ /* P0 textured path: run the pre-compile NIR lowering the ACO isel expects.
+  * Real st/mesa GLSL arrives with vector IO/ALU and (for FS) a nir_tex; the isel
+  * resolves per-component load_input/load_interpolated_input and vecN ALU, so
+=================== lg1xx_shader.h ===================
+--- /tmp/lg1xx-oracle-baseline/lg1xx_shader.h	2026-09-08 23:47:55.764467145 +0800
++++ /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_shader.h	2026-09-09 17:27:32.001147134 +0800
+@@ -23,6 +23,7 @@
+ #define LG1XX_SHADER_H
+ 
+ #include <stdint.h>
++#include <stdbool.h>
+ 
+ /* Forward decl so this header stays <stdint.h>-only. */
+ struct nir_shader;
+@@ -38,6 +39,18 @@
+    unsigned code_size;        /* bytes */
+    uint32_t config[10];       /* .LoongGPU.config, driver-side metadata */
+ 
++   /* Ownership of `code`.  true  = malloc'd by this CSO (ACO product, oracle
++    * product, or a copied LG1XX_VS_BIN/LG1XX_FS_BIN payload) and released by
++    * lg1xx_delete_shader_state(); false = borrowed (legacy static-buffer
++    * injection), never freed.  Added by the shader-oracle work: the pre-oracle
++    * LG1XX_VS_BIN/LG1XX_FS_BIN path pointed `code` at a caller-owned static
++    * buffer while delete_shader_state() called free() on it. */
++   bool code_owned;
++   /* Provenance for the draw-time slot69/93 code-size derivation and evidence:
++    * set when the code came from the shader oracle / the golden-bin override. */
++   bool code_is_oracle;
++   bool code_is_bin_override;
++
+    /* A3 format-feed: the retained (already-lowered) NIR plus the vertex-element
+     * src_format signature the code was compiled for.  create_vs_state runs
+     * BEFORE bind_vertex_elements_state, so the first compile has no src_format
+=================== meson.build ===================
+--- /tmp/lg1xx-oracle-baseline/meson.build	2026-09-08 06:51:54.987789576 +0800
++++ /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/meson.build	2026-09-09 17:31:57.956917367 +0800
+@@ -10,6 +10,8 @@
+   'lg1xx_context.h',
+   'lg1xx_encoder.c',
+   'lg1xx_encoder.h',
++  'lg1xx_oracle.c',
++  'lg1xx_oracle.h',
+   'lg1xx_readback.c',
+   'lg1xx_readback.h',
+   'lg1xx_screen.c',
+=================== new files (lines) ===================
+  640 /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_oracle.c
+   96 /home/lionude/tmp/7a2000/refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_oracle.h
+  475 /home/lionude/tmp/7a2000/tools/isa/oracle/lg1xx_oracle_helper.py
+  356 /home/lionude/tmp/7a2000/tools/isa/oracle/test_oracle.c
+   16 /home/lionude/tmp/7a2000/tools/isa/oracle/test_shim.c
+ 1583 总计

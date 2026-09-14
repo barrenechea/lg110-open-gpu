@@ -1,0 +1,8 @@
+./test_blend
+BL1 blend wiring self-test (lg1xx_fill_blend + apply_blend 护栏)
+
+  ok  default ctx (blend 关 + colormask RGBA) → slot40 = 0x78000000
+  ok  SRC_ALPHA/INV_SRC_ALPHA → fill 搬运正确 + slot40 = 0x7cc62631
+  ok  ONE/ZERO 恒等 → slot40 保持基值 0x78000000
+
+BL1 blend wiring self-test PASSED

@@ -1,0 +1,57 @@
+# LG110 shader binary: vs_interp_p1p2  (P4)
+# VS, triangle 3 vertices (vertex_id v0) -> position (pos0) + color varying (param0)
+# .text = 124 bytes (31 words)
+#
+# 顶点（NDC，同 m0b_invivo_b VBO 配方）：
+#   vid0 = (-1,-1) 颜色 R=(1,0,0)   vid1 = (1,-1) 颜色 G=(0,1,0)   vid2 = (0,1) 颜色 B=(0,0,1)
+#
+## Assembly (LG1xx 助记符；v_cndmask 语义 = GCN 反向：dst = vcc ? src1 : src0)
+    v_mov_b32_e32 v1, 1.0          ; w
+    v_mov_b32_e32 v2, 0            ; z
+    v_cmp_eq_u32_e64 s[0:1], v0, 0
+    v_cndmask_b32_e64 v5, 0, 1.0, s[0:1]      ; r = (vid==0)?1.0:0.0
+    v_cmp_eq_u32_e64 s[0:1], v0, 1
+    v_cndmask_b32_e64 v6, 0, 1.0, s[0:1]      ; g = (vid==1)?1.0:0.0
+    v_cmp_eq_u32_e64 s[0:1], v0, 2
+    v_cndmask_b32_e64 v7, 0, 1.0, s[0:1]      ; b = (vid==2)?1.0:0.0
+    v_cmp_eq_u32_e64 s[0:1], v0, 1
+    v_cndmask_b32_e64 v3, 0, 1.0, s[0:1]      ; x_t = (vid==1)?1.0:0.0
+    v_cmp_ne_u32_e64 s[0:1], v0, 0
+    v_cndmask_b32_e64 v3, -1.0, v3, s[0:1]    ; x = (vid==0)?-1.0:x_t
+    v_cmp_eq_u32_e64 s[0:1], v0, 2
+    v_cndmask_b32_e64 v0, -1.0, 1.0, s[0:1]   ; y = (vid==2)?1.0:-1.0
+    exp pos0 v3, v0, v2, v1                   ; tgt=12 done=1
+    exp param0 v5, v6, v7, v1                 ; tgt=32 (attr0.xyz = color)
+    s_endpgm
+
+  [ 0] d801f201
+  [ 1] d8018002
+  [ 2] e80ca001
+  [ 3] 00008000
+  [ 4] e8100000
+  [ 5] 0500f280
+  [ 6] e80ca001
+  [ 7] 00008100
+  [ 8] e8100000
+  [ 9] 0600f280
+  [10] e80ca001
+  [11] 00008200
+  [12] e8100000
+  [13] 0700f280
+  [14] e80ca001
+  [15] 00008100
+  [16] e8100000
+  [17] 0300f280
+  [18] e80cd001
+  [19] 00008000
+  [20] e8100008
+  [21] 030003f3
+  [22] e80ca001
+  [23] 00008200
+  [24] e8100000
+  [25] 0000f2f3
+  [26] f00008cf
+  [27] 01020003
+  [28] f000020f
+  [29] 01070605
+  [30] e0000001

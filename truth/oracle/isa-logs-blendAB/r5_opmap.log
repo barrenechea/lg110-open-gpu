@@ -1,0 +1,78 @@
+./test_r5
+[r5_opmap] C-side authoritative machine-word checks
+  OK   interp_p1 v2,v0,attr0.x
+  OK   interp_p1 v3,v0,attr0.y
+  OK   interp_p2 v2,v1,attr0.x
+  OK   interp_p2 v3,v1,attr0.y
+  OK   interp_mov v1,p10,attr3.x
+  OK   buffer_load_format_xyz
+  OK   buffer_store_format_xyz
+  OK   v_med3_f32
+  OK   v_cubeid_f32
+  OK   v_cubema_f32
+  OK   v_cubesc_f32
+  OK   v_cubetc_f32
+  OK   v_sad_u32
+  OK   v_msad_u8
+  OK   v_lerp_u8
+  OK   v_readlane_b32
+  OK   v_writelane_b32
+  OK   v_readfirstlane_b32
+  OK   ds_bpermute_b32
+  OK   ds_sub_rtn_u32
+  OK   ds_min_rtn_i32
+  OK   ds_max_rtn_u32
+  OK   ds_and_rtn_b32
+  OK   ds_or_rtn_b32
+  OK   ds_wrxchg_rtn_b32
+  OK   ds_sub_u32
+  OK   ds_min_i32
+  OK   ds_max_u32
+  OK   ds_and_b32
+  OK   ds_or_b32
+  OK   ds_write_b8
+  OK   ds_write_b16
+  OK   s_barrier
+  OK   s_waitcnt
+
+=== r5_opmap C self-test PASSED (34 checks) ===
+python3 test_r5.py
+[r5_opmap] py-side authoritative machine-word checks
+  OK   v_interp_p1_f32 v2, v0, attr0.x
+  OK   v_interp_p1_f32 v3, v0, attr0.y
+  OK   v_interp_p2_f32 v2, v1, attr0.x
+  OK   v_interp_p2_f32 v3, v1, attr0.y
+  OK   v_interp_mov_f32 v1, p10, attr3.x
+  OK   buffer_load_format_xyz
+  OK   buffer_store_format_xyz
+  OK   v_med3_f32 v2,v2,v3,v4
+  OK   v_cubeid_f32 v2,v2,v3,v4
+  OK   v_cubema_f32 v2,v2,v3,v4
+  OK   v_cubesc_f32 v2,v2,v3,v4
+  OK   v_cubetc_f32 v2,v2,v3,v4
+  OK   v_sad_u32 v2,s4,v2,v3
+  OK   v_msad_u8 v2,s4,v2,v3
+  OK   v_lerp_u8 v2,s4,v2,v3
+  OK   v_readlane_b32 s2,v0,0
+  OK   v_writelane_b32 v3,s0,7
+  OK   v_readfirstlane_b32 s2,v0
+  OK   ds_bpermute_b32 v2,v1,v0
+  OK   ds_sub_rtn_u32 v2,v1,v0
+  OK   ds_min_rtn_i32 v2,v1,v0
+  OK   ds_max_rtn_u32 v2,v1,v0
+  OK   ds_and_rtn_b32 v2,v1,v0
+  OK   ds_or_rtn_b32 v2,v1,v0
+  OK   ds_wrxchg_rtn_b32 v2,v1,v0
+  OK   ds_sub_u32 v1,v0
+  OK   ds_min_i32 v1,v0
+  OK   ds_max_u32 v1,v0
+  OK   ds_and_b32 v1,v0
+  OK   ds_or_b32 v1,v0
+  OK   ds_write_b8 v1,v0
+  OK   ds_write_b16 v1,v0
+  OK   s_barrier
+  OK   s_waitcnt 0
+  OK   DS_CONFIRM 13 条 == lg1xx_opmap.DS_OP verbatim
+  OK   ds_bpermute_b32=0x3F 已合并；ordered_count/append/consume 迁 VI m0 形态 0xBF/0xBE/0xBD；swizzle=0x3D
+
+=== r5_opmap py self-test PASSED (34 checks) ===

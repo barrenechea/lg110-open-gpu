@@ -1,0 +1,70 @@
+./test_present
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[m3e6] base live_allocs = 0
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   winsys_create succeeds against the mock
+  ok   ctx_create succeeds against the mock
+  ok   bo_create succeeds against the mock
+  ok   bo_query_info succeeds
+  ok   GEM_OP issued exactly once
+  ok   GEM_OP carries the BO handle
+  ok   GEM_OP op == GET_GEM_CREATE_INFO
+  ok   bo_query_info returns size
+  ok   bo_query_info returns alignment
+  ok   bo_query_info returns domains
+  ok   GEM_OP failure returns a negative errno
+  ok   bo_get_tiling succeeds
+  ok   GEM_METADATA issued exactly once
+  ok   GEM_METADATA carries the BO handle
+  ok   GEM_METADATA op == GET_METADATA
+  ok   bo_get_tiling returns the mock tiling_info
+  ok   GEM_METADATA failure returns a negative errno
+  ok   import_fd succeeds against the mock
+  ok   import_fd wraps the imported GEM handle
+  ok   import_fd issues GEM_OP once to backfill size
+  ok   import_fd backfills bo->size from GET_GEM_CREATE_INFO
+  ok   fence_export_syncobj returns a non-negative handle
+  ok   FENCE_TO_HANDLE issued exactly once
+  ok   FENCE_TO_HANDLE what == GET_SYNCOBJ
+  ok   FENCE_TO_HANDLE carries ctx_id
+  ok   FENCE_TO_HANDLE carries seq_no == 5
+  ok   seq==0 syncobj export returns a non-negative handle
+  ok   seq==0 export issues NO FENCE_TO_HANDLE ioctl
+  ok   seq==0 export mints via SYNCOBJ_CREATE
+  ok   seq==0 export creates a SIGNALED syncobj
+  ok   fence_export_syncobj_fd returns the mock fd (77)
+  ok   exported syncobj fd is non-negative
+  ok   FENCE_TO_HANDLE what == GET_SYNCOBJ_FD
+  ok   FENCE_TO_HANDLE carries seq_no == 6
+  ok   syncobj_create returns a non-negative handle
+  ok   SYNCOBJ_CREATE issued exactly once
+  ok   syncobj_create passes flags == 0
+  ok   SYNCOBJ_DESTROY issued exactly once
+  ok   destroy carries the handle
+  ok   syncobj_import_sync_file returns a handle
+  ok   SYNCOBJ_FD_TO_HANDLE issued exactly once
+  ok   FD_TO_HANDLE carries the sync_file fd
+  ok   FD_TO_HANDLE flags == IMPORT_SYNC_FILE
+  ok   syncobj_export_sync_file returns the mock fd
+  ok   SYNCOBJ_HANDLE_TO_FD issued exactly once
+  ok   HANDLE_TO_FD carries the handle
+  ok   HANDLE_TO_FD flags == EXPORT_SYNC_FILE
+  ok   submit_gfx_sync returns the mock submission seq
+  ok   CS carries 4 chunks (IB+FENCE+SIN+SOUT)
+  ok   chunk[0] == IB
+  ok   chunk[1] == FENCE
+  ok   chunk[2] == SYNCOBJ_IN
+  ok   SYNCOBJ_IN length_dw == 2 sems
+  ok   SYNCOBJ_IN chunk_data points at the in array
+  ok   chunk[3] == SYNCOBJ_OUT
+  ok   SYNCOBJ_OUT length_dw == 1 sem
+  ok   SYNCOBJ_OUT chunk_data points at the out array
+  ok   submit last_seq updated
+  ok   NULL-sync submit still returns a seq
+  ok   NULL sync -> exactly 2 chunks
+  ok   NULL-sync chunk[0] == IB
+  ok   NULL-sync chunk[1] == FENCE
+  ok   full present/syncobj/teardown cycle is leak-free
+[m3e6] final live_allocs = 0 (base 0)
+M3/E6 present/syncobj self-test PASSED

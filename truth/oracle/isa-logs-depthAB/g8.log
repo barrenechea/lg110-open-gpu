@@ -1,0 +1,33 @@
+cc -std=c11 -Wall -O0 -g -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DHAVE_ENDIAN_H -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -Wno-unused-variable -ffunction-sections -fdata-sections -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/winsys/lg1xx/drm -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/src/util -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/auxiliary -I../../../refs/mesa-modern/src/gallium -I../../../refs/mesa-modern/src/gallium/winsys -I../../../refs/mesa-modern/src/util/format -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/build-lg1xx/include -I/usr/include/libdrm -o test_fence_server g8_fence_server_test.c -Wl,--wrap=lg1xx_fence_get_seq -Wl,--wrap=lg1xx_fence_export_syncobj -Wl,--wrap=lg1xx_syncobj_create -Wl,--wrap=lg1xx_syncobj_destroy -Wl,--wrap=lg1xx_ctx_winsys -Wl,--wrap=lg1xx_submit_gfx_sync -Wl,--gc-sections
+./test_fence_server
+[g8] fence_server_sync/signal context wiring self-test
+  ok   (e) NULL fence leaves no pending state
+  ok   (e) NULL fence: no syncobj created/exported
+  ok   (e) no pending -> submit_sync is NULL (no SYNCOBJ chunks)
+  ok   (a) server_sync sets has_pending_syncobj
+  ok   (a) server_sync stores the exported syncobj handle
+  ok   (a) fence exported to syncobj exactly once
+  ok   (a) submit returns the mock seq
+  ok   (a) submit invoked exactly once
+  ok   (a) pending sync -> submit_sync non-NULL
+  ok   (a) SYNCOBJ_IN carries 1 syncobj
+  ok   (a) SYNCOBJ_IN handle == exported fence syncobj
+  ok   (a) no SYNCOBJ_OUT on server_sync
+  ok   (b) seq==0 sync: no pending wait registered
+  ok   (b) seq==0 sync: fence never exported to a syncobj
+  ok   (b) seq==0 sync: submit_sync is NULL (no wait chunk)
+  ok   (c) server_signal sets has_pending_signal
+  ok   (c) server_signal stores the new syncobj handle
+  ok   (c) exactly one syncobj created
+  ok   (c) pending signal -> submit_sync non-NULL
+  ok   (c) SYNCOBJ_OUT carries 1 syncobj
+  ok   (c) SYNCOBJ_OUT handle == new syncobj
+  ok   (c) no SYNCOBJ_IN on server_signal
+  ok   (d) submit cleared both pending syncobj slots
+  ok   combined: SYNCOBJ_IN == 1
+  ok   combined: SYNCOBJ_OUT == 1
+  ok   combined: IN handle == 0x77
+  ok   combined: OUT handle == 0x88
+  ok   (f) no destroy before submit
+  ok   (f) both consumed syncobj handles destroyed after submit
+G8 fence_server_sync/signal self-test PASSED

@@ -1,0 +1,36 @@
+0000000000857420 <_ZNSt6vectorISt4pairIN12loonggpucomp11AssertingVHINS1_5ValueEEENS1_11SmallVectorIS0_INS2_INS1_17GetElementPtrInstEEElELj32EEEESaISA_EE17_M_realloc_appendIJSA_EEEvDpOT_@@LOONGGPUCOMP_8>:
+0000000000a98d80 <_ZN12loonggpucomp11ScheduleDAGC1ERNS_15MachineFunctionE@@LOONGGPUCOMP_8>:
+0000000000a99040 <_ZN12loonggpucomp11ScheduleDAG8clearDAGEv@@LOONGGPUCOMP_8>:
+0000000000ba9e00 <_ZN12loonggpucomp20FunctionLoweringInfo21setArgumentFrameIndexEPKNS_8ArgumentEi@@LOONGGPUCOMP_8>:
+0000000000c96800 <_ZN12loonggpucomp19SelectionDAGBuilder18visitIntrinsicCallERKNS_8CallInstEj@@LOONGGPUCOMP_8>:
+0000000000d4ec08 <_ZN12loonggpucomp7DIEHash17collectAttributesERKNS_3DIEERNS0_8DIEAttrsE@@LOONGGPUCOMP_8>:
+0000000000dba540 <_ZN12loonggpucomp13MIRParserImpl23initializeJumpTableInfoERNS_25PerFunctionMIParsingStateERKNS_4yaml16MachineJumpTableE@@LOONGGPUCOMP_8>:
+0000000000e79200 <_ZN12loonggpucomp15ValueEnumerator19EnumerateAttributesENS_13AttributeListE@@LOONGGPUCOMP_8>:
+000000000126c920 <_ZN12loonggpucomp4SROA10clobberUseERNS_3UseE@@LOONGGPUCOMP_8>:
+00000000012b53b0 <_ZNSt6vectorISt4pairIPN12loonggpucomp10RegionNodeENS1_14RNSuccIteratorIS3_NS1_10BasicBlockENS1_6RegionEEEESaIS8_EE17_M_realloc_appendIJS8_EEEvDpOT_@@LOONGGPUCOMP_8>:
+0000000001680b20 <_ZN12loonggpucomp16LTOCodeGenerator16setTargetOptionsERKNS_13TargetOptionsE@@LOONGGPUCOMP_8>:
+000000000169af10 <_ZN12loonggpucomp9MCAsmInfoC1Ev@@LOONGGPUCOMP_8>:
+000000000169b4c8 <_ZN12loonggpucomp15MCAsmInfoDarwinC1Ev@@LOONGGPUCOMP_8>:
+00000000017adb00 <_ZN12loonggpucomp14RecordStreamer22emitELFSymverDirectiveENS_9StringRefEPKNS_8MCSymbolE@@LOONGGPUCOMP_8>:
+0000000001b785b8 <_ZN12loonggpucomp17LoongGPUMCAsmInfoC1ERKNS_6TripleE@@LOONGGPUCOMP_8>:
+0000000001cd5b00 <_ZN12loonggpucomp31createFunctionToLoopPassAdaptorINS_11PassManagerINS_4LoopENS_15AnalysisManagerIS2_JRNS_27LoopStandardAnalysisResultsEEEEJS5_RNS_10LPMUpdaterEEEEEENS_25FunctionToLoopPassAdaptorIT_EESB_b@@LOONGGPUCOMP_8>:
+    1275d0c:	2984d2ec 	st.w        	$t0, $s0, 308
+    12bb070:	2984d312 	st.w        	$t6, $s1, 308
+    12bb0ec:	2984d312 	st.w        	$t6, $s1, 308
+    12bb104:	2984d313 	st.w        	$t7, $s1, 308
+    1680c1c:	2984d08c 	st.w        	$t0, $a0, 308
+    169afb8:	2944d080 	st.h        	$zero, $a0, 308
+    169b560:	2944d2ed 	st.h        	$t1, $s0, 308
+    17adc88:	2984d32c 	st.w        	$t0, $s2, 308
+    1b78678:	2904d2ec 	st.b        	$t0, $s0, 308
+    1cd7810:	2984d313 	st.w        	$t7, $s1, 308
+     85b0b8:	2984d30d 	st.w        	$t1, $s1, 308
+     85bb98:	2984d32c 	st.w        	$t0, $s2, 308
+     a98e30:	2904d2ed 	st.b        	$t1, $s0, 308
+     a991ac:	2904d2ec 	st.b        	$t0, $s0, 308
+     ba9ee0:	2984d2ed 	st.w        	$t1, $s0, 308
+     c993c0:	29c4d3c0 	st.d        	$zero, $s7, 308
+     d4f4d0:	2944d0d4 	st.h        	$t8, $a2, 308
+     d4f4d8:	2944d8d3 	st.h        	$t7, $a2, 310
+     dba8d0:	2984d331 	st.w        	$t5, $s2, 308
+     e79534:	2984d3ec 	st.w        	$t0, $s8, 308

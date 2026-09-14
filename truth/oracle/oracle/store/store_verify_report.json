@@ -1,0 +1,2365 @@
+{
+ "schema": "lg1xx-oracle-store-verify/1",
+ "generated": "2026-09-09T18:25:01",
+ "manifest": "/home/lionude/lg110-dev/build/tools/isa/oracle/store/store_manifest.json",
+ "store_root": "/home/lionude/lg110-dev/build/tools/isa/oracle/store",
+ "stats": {
+  "n_entries": 78,
+  "n_ok": 2,
+  "n_suspect": 73,
+  "n_unusable": 3,
+  "by_confidence_ingest": {
+   "TRUSTED": 2,
+   "RECOVERED": 0,
+   "SUSPECT": 73,
+   "UNUSABLE": 3
+  },
+  "n_content_collapse_groups": 2,
+  "n_capture_key_conflicts": 0,
+  "n_oracle_key_conflicts": 0,
+  "n_wildcards": 4
+ },
+ "results": [
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=75!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capf523c9f583732d0f.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__pair_vs.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=75!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=67!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capf00546a60b743cc9.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__pair_vs.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=67!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=0e5cc953182a×37)"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap56fca5c42d30842b.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_1attr_vec3.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=75981a7c8f78×36)"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap6e4478f2744b6410.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_1attr_vec3.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true
+   },
+   "status": "UNUSABLE",
+   "reasons": [
+    "ingest-UNUSABLE:no-s_endpgm"
+   ],
+   "file": "_unusable/oracle_batch_0909_1752/VS_prog__vs_1attr_vec2.vert.bin",
+   "sha256": null,
+   "bytes": 52,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_1attr_vec2.vert",
+   "stage": "VS",
+   "confidence_ingest": "UNUSABLE",
+   "flags_ingest": [
+    "no-s_endpgm"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=75981a7c8f78×36)"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap5db76501c64c0c19.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_1attr_vec2.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=0e5cc953182a×37)"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capbcc4584b2f9b2544.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_1attr_vec4.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=75981a7c8f78×36)"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap607caa2d1c0c9183.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_1attr_vec4.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capc05c3422e5951e3a.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_2attr_pos_uv.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=11!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap8800a9f5251c4bfd.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_2attr_pos_uv.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=11!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=69!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capb935833e15d52a76.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_3attr_normal.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=69!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=23!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap7707f084f53b42c7.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_3attr_normal.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=23!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=79!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capd825f9bfc8de60dd.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_4attr.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=79!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=23!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capbf4a5fdc3804da4e.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_4attr.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=23!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=74!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap24c675ce40ed10fa.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_uniform_vec3_dot.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=74!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=7!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap8ad74b00f0bec4bb.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_uniform_vec3_dot.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=7!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=74!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capbfde5b052adfaf56.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_if_else.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=74!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=7!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap24ef20022f2af2a2.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_if_else.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=7!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capb27a12bc64155dc9.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_for_loop.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=7!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap83309cd449a9674f.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_for_loop.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=7!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=60!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap979b2d2f7070a8ab.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_func_call.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=60!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=7!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap678e1eedc16ac8cf.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_func_call.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=7!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=70!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capb153ddf5beb5ea53.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_minmax_abs_neg.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=70!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=19!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capc666688e22d77614.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_minmax_abs_neg.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=19!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=78!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap1068d88bcea0a6d3.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_mix_step_smoothstep.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=78!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=19!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capc666688e22d77614.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_mix_step_smoothstep.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=19!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=68!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap3d39508316e85206.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_med3_clamp.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=68!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=7!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap6d29c3fb906a098b.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_med3_clamp.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=7!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=66!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap9d295dbb5daeae3f.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__vs_const_fold.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=66!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=19!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capc666688e22d77614.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__vs_const_fold.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=19!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=0e5cc953182a×37)"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_constcolor.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=9!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap227faf2a55d48775.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_constcolor.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=9!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=58!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_varying_val.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=58!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=12!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap9583856c23ad78b7.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_varying_val.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=12!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_tex2d.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=36!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap88d315617342ff46.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_tex2d.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=36!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=65!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_tex2d_mul_diffuse.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=65!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=52!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap5c6f3760a89653c7.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_tex2d_mul_diffuse.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=52!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_two_samplers.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=54!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap6943adb4b3c84290.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_two_samplers.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=54!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:duplicate-content(sha=0e5cc953182a×37)"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_tex2d_constuv.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=33!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capd1f290142ec942f8.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_tex2d_constuv.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=33!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=58!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_minmax_abs_neg.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=58!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=26!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capb58829e81bdfad7a.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_minmax_abs_neg.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=26!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=58!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_mix_step_smoothstep.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=58!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=29!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capf0893d4948db9b3b.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_mix_step_smoothstep.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=29!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=58!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_med3_clamp.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=58!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=19!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap7751b452451589d1.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_med3_clamp.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=19!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=58!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capda16259c7bd12638.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/prog__fs_if_else.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=58!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=14!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap671bf0d35f84e901.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/prog__fs_if_else.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=14!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=302!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cape8a5a14310377d01.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__buffer-wireframe.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=302!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=34!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capd651b734b5035b1d.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__buffer-wireframe.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=34!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=302!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capd3b8fdcef0ed34c1.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__buffer-wireframe.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=302!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=34!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capd3717eca94a0363d.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__buffer-wireframe.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=34!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=218!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap63a4197e8fc5f1ea.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-height.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=218!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=179!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capaa177f85e51eec85.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-height.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=179!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=218!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capdfaeab54e15868a7.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-height.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=218!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=179!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capd7054c3c0b6ce624.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-height.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=179!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=243!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap178063f7cdee6b94.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-normals-tangent.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=243!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=178!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capaaabef3ca4f9a281.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-normals-tangent.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=178!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=243!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capb3c6d50fe049e8d5.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-normals-tangent.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=243!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=178!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap10b229972853c704.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-normals-tangent.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=178!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap90090845a7ca8dfc.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-normals.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=155!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap60f407e9e876f67c.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-normals.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=155!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=62!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capfa096a247a1bebc1.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-normals.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=62!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=171!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_cap31ab40b61308628d.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-normals.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=171!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=117!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_capf2e34b52a2854fa5.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-poly.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=117!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=98!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capf36a46eb2ac6f62e.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-poly.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=98!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=117!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap314a908b3ee6b665.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__bump-poly.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=117!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=98!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capc68fb2c3d366300e.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__bump-poly.vert",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=98!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=73!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cape737a627706c6628.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__conditionals.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=73!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true
+   },
+   "status": "UNUSABLE",
+   "reasons": [
+    "ingest-UNUSABLE:empty,bin-missing:?"
+   ],
+   "file": "_unusable/oracle_batch_0909_1752/FS_glmark2__conditionals.frag.bin",
+   "sha256": null,
+   "bytes": 0,
+   "id": "oracle_batch_0909_1752/FS/glmark2__conditionals.frag",
+   "stage": "FS",
+   "confidence_ingest": "UNUSABLE",
+   "flags_ingest": [
+    "empty",
+    "bin-missing:?"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=73!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cape737a627706c6628.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__conditionals.vert",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=73!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true
+   },
+   "status": "UNUSABLE",
+   "reasons": [
+    "ingest-UNUSABLE:empty,bin-missing:?"
+   ],
+   "file": "_unusable/oracle_batch_0909_1752/FS_glmark2__conditionals.vert.bin",
+   "sha256": null,
+   "bytes": 0,
+   "id": "oracle_batch_0909_1752/FS/glmark2__conditionals.vert",
+   "stage": "FS",
+   "confidence_ingest": "UNUSABLE",
+   "flags_ingest": [
+    "empty",
+    "bin-missing:?"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 53,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=61!=code-dwords=54"
+   ],
+   "file": "oracle_batch_0909_1752/VS_cap0829d44e237da2a7.bin",
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "bytes": 216,
+   "id": "oracle_batch_0909_1752/VS/glmark2__depth.frag",
+   "stage": "VS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=61!=code-dwords=54",
+    "duplicate-content(sha=0e5cc953182a×37)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 3,
+    "filename_oracle_key": "n/a(cap)",
+    "never_hits_oracle": true
+   },
+   "status": "SUSPECT",
+   "reasons": [
+    "ingest-confidence=SUSPECT:trailing-after-endpgm(clipped),extractor-endpgm_ok=false,declared-dwords=11!=code-dwords=4"
+   ],
+   "file": "oracle_batch_0909_1752/FS_capd7316227955e6604.bin",
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "bytes": 16,
+   "id": "oracle_batch_0909_1752/FS/glmark2__depth.frag",
+   "stage": "FS",
+   "confidence_ingest": "SUSPECT",
+   "flags_ingest": [
+    "trailing-after-endpgm(clipped)",
+    "extractor-endpgm_ok=false",
+    "declared-dwords=11!=code-dwords=4",
+    "duplicate-content(sha=75981a7c8f78×36)"
+   ]
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 33,
+    "filename_oracle_key": true
+   },
+   "status": "OK",
+   "reasons": [],
+   "file": "golden-closed_golden/VS_3e074e37ccc870f3.bin",
+   "sha256": "21cba6e2dfad6c99ff31ae4a64be24691153bee37d17b0c6669369d85bec9dc3",
+   "bytes": 136,
+   "id": "golden-closed_golden/VS/vs.bin",
+   "stage": "VS",
+   "confidence_ingest": "TRUSTED",
+   "flags_ingest": []
+  },
+  {
+   "checks": {
+    "file_present": true,
+    "nonempty": true,
+    "dword_aligned": true,
+    "size_ok": true,
+    "sha256": true,
+    "size_match": true,
+    "last_dw_endpgm": true,
+    "endpgm_offset": 45,
+    "filename_oracle_key": true
+   },
+   "status": "OK",
+   "reasons": [],
+   "file": "golden-closed_golden/FS_e9aebd2cec41bd8a.bin",
+   "sha256": "8a3f95f67f7fd3e55bc425ba76f19a34ed001e34c09d96372f026bccf1da17b1",
+   "bytes": 184,
+   "id": "golden-closed_golden/FS/fs.bin",
+   "stage": "FS",
+   "confidence_ingest": "TRUSTED",
+   "flags_ingest": []
+  }
+ ],
+ "content_collapse": [
+  {
+   "sha256": "0e5cc953182a37c3edb224b799ac355ba1f5f1b5005774ed24600e0c92577afe",
+   "n": 37,
+   "distinct_src_fnv": 21,
+   "names": [
+    "glmark2__buffer-wireframe.frag",
+    "glmark2__buffer-wireframe.vert",
+    "glmark2__bump-height.frag",
+    "glmark2__bump-height.vert",
+    "glmark2__bump-normals-tangent.frag",
+    "glmark2__bump-normals-tangent.vert",
+    "glmark2__bump-normals.frag",
+    "glmark2__bump-normals.vert"
+   ]
+  },
+  {
+   "sha256": "75981a7c8f78d73c110bcb0753f951d5c927ef2465068144901e8cea3e2682ef",
+   "n": 36,
+   "distinct_src_fnv": 26,
+   "names": [
+    "glmark2__buffer-wireframe.frag",
+    "glmark2__buffer-wireframe.vert",
+    "glmark2__bump-height.frag",
+    "glmark2__bump-height.vert",
+    "glmark2__bump-normals-tangent.frag",
+    "glmark2__bump-normals-tangent.vert",
+    "glmark2__bump-normals.frag",
+    "glmark2__bump-normals.vert"
+   ]
+  }
+ ],
+ "capture_key_conflicts": [],
+ "oracle_key_conflicts": [],
+ "wildcard_checks": [
+  {
+   "key": "golden-closed_golden/FS",
+   "file": "golden-closed_golden/FS.bin",
+   "exists": true,
+   "written": true,
+   "reason": "consensus",
+   "entry_consistent": true
+  },
+  {
+   "key": "golden-closed_golden/VS",
+   "file": "golden-closed_golden/VS.bin",
+   "exists": true,
+   "written": true,
+   "reason": "consensus",
+   "entry_consistent": true
+  },
+  {
+   "key": "oracle_batch_0909_1752/FS",
+   "file": "oracle_batch_0909_1752/FS.bin",
+   "exists": false,
+   "written": false,
+   "reason": "ambiguous(36 programs / 1 distinct contents)",
+   "entry_consistent": null
+  },
+  {
+   "key": "oracle_batch_0909_1752/VS",
+   "file": "oracle_batch_0909_1752/VS.bin",
+   "exists": false,
+   "written": false,
+   "reason": "ambiguous(37 programs / 1 distinct contents)",
+   "entry_consistent": null
+  }
+ ],
+ "warnings": [
+  "content-collapse: sha=0e5cc953182a 被 37 个不同源码 FNV 的条目共用（VA 复用/读错 BO？）",
+  "content-collapse: sha=75981a7c8f78 被 36 个不同源码 FNV 的条目共用（VA 复用/读错 BO？）"
+ ]
+}

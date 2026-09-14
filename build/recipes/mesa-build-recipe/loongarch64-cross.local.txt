@@ -1,0 +1,20 @@
+# 2026-09-14 重组：与原 loongarch64-cross.txt 逐行相同，只把 sys_root/pkg_config_libdir
+# 从旧区 <RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/sysroot 改为工作区内 build/env/sysroot
+[binaries]
+c = 'loongarch64-linux-gnu-gcc-16'
+cpp = 'loongarch64-linux-gnu-g++-16'
+ar = 'loongarch64-linux-gnu-ar'
+strip = 'loongarch64-linux-gnu-strip'
+ld = 'loongarch64-linux-gnu-ld'
+pkg-config = 'pkg-config'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'loongarch64'
+cpu = 'loongarch64'
+endian = 'little'
+
+[properties]
+sys_root = '/home/lionude/lg110-dev/build/env/sysroot'
+pkg_config_libdir = '/home/lionude/lg110-dev/build/env/sysroot/usr/lib/loongarch64-linux-gnu/pkgconfig:/home/lionude/lg110-dev/build/env/sysroot/usr/share/pkgconfig'
+needs_exe_wrapper = true

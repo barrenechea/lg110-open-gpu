@@ -1,0 +1,93 @@
+cc -std=c11 -Wall -Wextra -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DHAVE_ENDIAN_H -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/auxiliary -I../../../refs/mesa-modern/src/gallium -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/src/util -I../../../refs/mesa-modern/src/util/format -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/build-lg1xx/include -o test_fb_clear test_fb_clear.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.c
+In file included from ../../../refs/mesa-modern/src/util/u_debug.h:49,
+                 from ../../../refs/mesa-modern/src/compiler/shader_enums.h:32,
+                 from ../../../refs/mesa-modern/src/gallium/include/pipe/p_defines.h:36,
+                 from test_fb_clear.c:40:
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_test_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:228:4: note: in expansion of macro ‘BITSET_MASK’
+  228 |    BITSET_MASK((e) - (b) + 1)) : \
+      |    ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:231:5: note: in expansion of macro ‘BITSET_GET_RANGE_INSIDE_WORD’
+  231 |    (BITSET_GET_RANGE_INSIDE_WORD(x, b, e) == (mask))
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:248:12: note: in expansion of macro ‘BITSET_TEST_RANGE_INSIDE_WORD’
+  248 |       if (!BITSET_TEST_RANGE_INSIDE_WORD(r, start, start + size - 1u, 0))
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_set_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:234:31: note: in expansion of macro ‘BITSET_RANGE’
+  234 |    ((x)[BITSET_BITWORD(b)] |= BITSET_RANGE(b, e)) : \
+      |                               ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:267:7: note: in expansion of macro ‘BITSET_SET_RANGE_INSIDE_WORD’
+  267 |       BITSET_SET_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h: In function ‘__bitset_clear_range’:
+../../../refs/mesa-modern/src/util/bitset.h:81:56: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘unsigned int’ due to unsignedness of other operand [-Wsign-compare]
+   81 | #define BITSET_MASK(b) (((b) % BITSET_WORDBITS == 0) ? ~0 : BITSET_BIT(b) - 1)
+      |                                                        ^~
+../../../refs/mesa-modern/src/util/bitset.h:82:30: note: in expansion of macro ‘BITSET_MASK’
+   82 | #define BITSET_RANGE(b, e) ((BITSET_MASK((e) + 1)) & ~(BITSET_BIT(b) - 1))
+      |                              ^~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:238:32: note: in expansion of macro ‘BITSET_RANGE’
+  238 |    ((x)[BITSET_BITWORD(b)] &= ~BITSET_RANGE(b, e)) : \
+      |                                ^~~~~~~~~~~~
+../../../refs/mesa-modern/src/util/bitset.h:282:7: note: in expansion of macro ‘BITSET_CLEAR_RANGE_INSIDE_WORD’
+  282 |       BITSET_CLEAR_RANGE_INSIDE_WORD(r, start, start + size - 1u);
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from ../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h:39,
+                 from ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_context.h:24,
+                 from test_fb_clear.c:41:
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_debug_refcnt.h: In function ‘debug_reference’:
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_debug_refcnt.h:58:53: warning: unused parameter ‘p’ [-Wunused-parameter]
+   58 | debug_reference(UNUSED const struct pipe_reference* p,
+      |                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_debug_refcnt.h:59:51: warning: unused parameter ‘get_desc’ [-Wunused-parameter]
+   59 |                 UNUSED debug_reference_descriptor get_desc, UNUSED int change)
+      |                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_debug_refcnt.h:59:72: warning: unused parameter ‘change’ [-Wunused-parameter]
+   59 |                 UNUSED debug_reference_descriptor get_desc, UNUSED int change)
+      |                                                                    ~~~~^~~~~~
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h: In function ‘u_default_resource_release’:
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h:213:49: warning: unused parameter ‘pipe’ [-Wunused-parameter]
+  213 | u_default_resource_release(struct pipe_context *pipe, struct pipe_resource *pres)
+      |                            ~~~~~~~~~~~~~~~~~~~~~^~~~
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h: In function ‘u_default_sampler_view_release’:
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h:279:53: warning: unused parameter ‘pctx’ [-Wunused-parameter]
+  279 | u_default_sampler_view_release(struct pipe_context *pctx, struct pipe_sampler_view *view)
+      |                                ~~~~~~~~~~~~~~~~~~~~~^~~~
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h: In function ‘pipe_surface_reset’:
+../../../refs/mesa-modern/src/gallium/auxiliary/util/u_inlines.h:343:41: warning: unused parameter ‘ctx’ [-Wunused-parameter]
+  343 | pipe_surface_reset(struct pipe_context *ctx, struct pipe_surface* ps,
+      |                    ~~~~~~~~~~~~~~~~~~~~~^~~
+./test_fb_clear
+lg1xx P3 st-level FB-binding self-test
+
+[st_Clear short-circuit model]
+  OK   rb->texture==NULL  =>  clear_buffers==0 (pipe->clear skipped)
+  OK   rb->texture!=NULL  =>  clear_buffers==PIPE_CLEAR_COLOR0 (pipe->clear called)
+  OK   no GL_COLOR_BUFFER_BIT  =>  clear_buffers==0
+  OK   PIPE_CLEAR_COLOR0 is a subset of PIPE_CLEAR_COLOR
+[set_framebuffer_state recording]
+  OK   set_framebuffer_state records cbufs[0]->texture + 256x256
+  OK   set_framebuffer_state sets LG1XX_DIRTY_FRAMEBUFFER
+  OK   cbufs[0]->texture is refcounted (1 -> 2)
+  OK   X11 surface-mode predicate (nr_cbufs && cbufs[0].texture) is true
+[clear routing + clear DRAW emission]
+  OK   lg1xx_clear routing: buffers(0x4) & PIPE_CLEAR_COLOR fires
+  OK   clear emit_ib returns 144 dwords
+  OK   dw[2] DRAW header GSPKT(0x89,129)
+  OK   clear colour -> slots 100..103 = {0,0,1,1}
+  OK   CB SRD slot50/51 = {0x05010000,0x00c60001} -> cbufs[0]
+  OK   X11 inline surface slot20 == 0x30800000
+  OK   X11 slot31 == 0xc3000000
+  OK   viewport 116..119 = {256,256,128,128} from cbufs[0]
+
+ALL P3 SELF-TESTS PASSED

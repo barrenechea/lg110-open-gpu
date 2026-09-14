@@ -1,0 +1,19 @@
+./test_compiler_ra
+  OK   fs_constcolor .bin (20 bytes) byte-for-byte match
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fs_constcolor config[10] == closed-source sample
+  OK   fs_constcolor counts vgpr=2 sgpr=0 scratch=0
+  OK   vs_passthrough .bin (20 bytes) byte-for-byte match
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   vs_passthrough config[10] == closed-source sample
+  OK   vs_passthrough counts vgpr=2 sgpr=0 scratch=0
+  OK   fs_interp .bin (28 bytes) byte-for-byte match
+  OK   fs_interp (7 dwords, byte-for-byte match)
+  OK   fs_interp config[10] == closed-source sample
+  OK   fs_interp counts vgpr=3 sgpr=0 scratch=0
+  OK   fs_fadd (7 dwords, byte-for-byte match)
+  OK   fs_fadd config[10] == closed-source sample
+  OK   fs_fadd counts vgpr=3 sgpr=0 scratch=0
+  OK   fs_spill -> rc=-1, stderr has "spill unsupported"
+
+=== B4 register allocation + config self-test PASSED ===

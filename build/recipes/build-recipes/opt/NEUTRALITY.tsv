@@ -1,0 +1,26 @@
+check	item	base	new	verdict	source
+OPT1	lg1xx_tile_addr	4adb6cb71427c225064f14e96d9248783a1162d977af6a1d25727198879c1d1b	4adb6cb71427c225064f14e96d9248783a1162d977af6a1d25727198879c1d1b	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	lg1xx_tile_perm	56568fb2e63099bae9602f42adddeb376a873be3fde2c851ee6983f1e61f09a6	56568fb2e63099bae9602f42adddeb376a873be3fde2c851ee6983f1e61f09a6	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	lg1xx_tile_perm_linear	585e4e5baa78d662f6eb1ec7a28ca681ef9009bf8563d410b4d7726441d6e509	585e4e5baa78d662f6eb1ec7a28ca681ef9009bf8563d410b4d7726441d6e509	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	lg1xx_tile_unify	ca6c09d6f473fad4ce3c9f1a3ba9bb250c989a7c2ad58e3d4aae00f9ff38e65a	ca6c09d6f473fad4ce3c9f1a3ba9bb250c989a7c2ad58e3d4aae00f9ff38e65a	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	lg1xx_tile_xy_swap	a7635202729e9203ce2264e9a5dc688d1c0c9140ac28ac5171507d428de2fa00	a7635202729e9203ce2264e9a5dc688d1c0c9140ac28ac5171507d428de2fa00	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	lg1xx_tile_macro_swap	a7635202729e9203ce2264e9a5dc688d1c0c9140ac28ac5171507d428de2fa00	a7635202729e9203ce2264e9a5dc688d1c0c9140ac28ac5171507d428de2fa00	IDENTICAL	GATE-OFF-EVIDENCE.txt §1
+OPT1	gateoff-verbatim-17	-	VERBATIM_17=17/17	YES	GATE-OFF-EVIDENCE.txt §2
+OPT2	lg1xx_pipe_fence_finish	81218b14ad29b0ffc0980584da5db91494a032383a83538ac4dbc35049c648ad	81218b14ad29b0ffc0980584da5db91494a032383a83538ac4dbc35049c648ad	IDENTICAL	GATE-OFF-EVIDENCE.txt §3
+nm	combined-nm-D-defined	-	102	BASELINE	evidence/nm-D-names-combined.txt
+undef	combined-nm-D-undefined	-	309	SAME_AS_COMBINED	evidence/nm-D-undef-names-combined.txt
+reloc	combined-reloc-types	-	5	SAME_AS_COMBINED	evidence/reloctypes-combined.txt
+call36	combined-R_LARCH_CALL36	-	0	OK	evidence/combined-relocs.txt
+nm	opt12-nm-D-defined	-	102	SAME_AS_COMBINED	evidence/nm-D-names-opt12.txt
+undef	opt12-nm-D-undefined	-	309	SAME_AS_COMBINED	evidence/nm-D-undef-names-opt12.txt
+reloc	opt12-reloc-types	-	5	SAME_AS_COMBINED	evidence/reloctypes-opt12.txt
+call36	opt12-R_LARCH_CALL36	-	0	OK	evidence/opt12-relocs.txt
+nm	full-nm-D-defined	-	102	SAME_AS_COMBINED	evidence/nm-D-names-full.txt
+undef	full-nm-D-undefined	-	309	SAME_AS_COMBINED	evidence/nm-D-undef-names-full.txt
+reloc	full-reloc-types	-	5	SAME_AS_COMBINED	evidence/reloctypes-full.txt
+call36	full-R_LARCH_CALL36	-	0	OK	evidence/full-relocs.txt
+artifact	combined	-	91dcbd64ebd3ebd6809ad93d484e053cdfc25ffa1600a4ff2f79bc851d42539b	libgallium-26.3.0-devel.inservice-combined-91dcbd64ebd3ebd6809ad93d484e053cdfc25ffa1600a4ff2f79bc851d42539b.so	inservice
+artifact	opt12	-	598d3426699bb201e886c5dae8e31796cdd8af9b3e4466d34d586772bfa2d483	text=684dfd87201bb2db7bddf1171b72180c1d83a8ea5be3e65d6835212b3892fd83 size=109805712	libgallium-26.3.0-devel.inservice-opt12-598d3426699bb201e886c5dae8e31796cdd8af9b3e4466d34d586772bfa2d483.so
+artifact	full	-	14d1d787ed11d1685e1679a1e7258e313546f733bbbe4425fd46d2bc5b429ffb	text=b8ee51eec06e5fd4d451f93c7d89f90fa0048df283fe97adf4e71a2c60ac4fe0 size=109818248	libgallium-26.3.0-devel.inservice-vafix6-v0fix-opt12-14d1d787ed11d1685e1679a1e7258e313546f733bbbe4425fd46d2bc5b429ffb.so
+buildid	opt12	-	eada50e3e8553e9001ca6f876017665148726370	-	-
+buildid	full	-	6a7e57698503b0a724de5b1a211aaaeb27023a93	-	-

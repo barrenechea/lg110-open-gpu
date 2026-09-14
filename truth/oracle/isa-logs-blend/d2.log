@@ -1,0 +1,32 @@
+./test_readback
+[cb-read] 全帧 非零=65536/65536 (t=0ms)
+[cb-read] px0=0xffffffff bytes=[255,255,255,255]
+  ok   (a) seq==0 + settled CB -> cb_read returns true
+  ok   (a) seq==0 fence is immediately signalled
+  ok   (a) seq==0 fence issues no WAIT_CS ioctl
+  ok   (a) readback still scans (seq==0 only skips the WAIT_CS)
+[cb-read] 全帧 非零=65536/65536 (t=0ms)
+[cb-read] px0=0xffffffff bytes=[255,255,255,255]
+  ok   (b) non-zero seq issues exactly one WAIT_CS
+  ok   (b) deadline converted relative->absolute (now + 15s)
+  ok   (b) fence_ok / settled reflect a completed full frame
+[cb-read] 全帧 非零=0/65536 (t=1000ms)
+[cb-read] px0=0x00000000 bytes=[0,0,0,0]
+  ok   (c) 5 full-frame scans for deadline 1000ms / poll 200ms
+  ok   (c) 5 poll sleeps for deadline 1000ms / poll 200ms
+  ok   (c) mock clock advanced exactly deadline_ms
+  ok   (c) elapsed_ms == deadline_ms on timeout
+  ok   (c) result.total reports the scan width 65536
+[cb-read] 全帧 非零=0/65536 (t=500ms)
+[cb-read] px0=0x00000000 bytes=[0,0,0,0]
+  ok   (d) fence completed + all-zero CB -> NOT settled (真丢帧 no false positive)
+  ok   (e) [cb-read] format verbatim: 12345/65536 (t=400ms)
+  ok   (e) partial frame -> settle flag false (caller would resubmit)
+  ok   (e) [cb-read] format verbatim: 65536/65536 (t=0ms)
+  ok   (e) full frame -> settle flag true (no resubmit)
+[cb-read] 全帧 非零=0/65536 (t=100ms)
+[cb-read] px0=0x00000000 bytes=[0,0,0,0]
+[cb-read] 全帧 非零=65536/65536 (t=0ms)
+[cb-read] px0=0xffffffff bytes=[255,255,255,255]
+  ok   (e) resubmit-once semantics: attempt 2 converges after one retry
+D2 readback self-test PASSED

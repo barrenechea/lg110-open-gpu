@@ -1,0 +1,33 @@
+# LG110 shader binary: fs_interp_p1p2  (P4)
+# FS, interp.p1(0xDC) 读重心坐标 I + interp.p2(0xDD) 采 attribute（两段式插值）
+# .text = 44 bytes (11 words)
+#
+# GCN gfx700 两段式插值（P0 + I*P10 + J*P20）：
+#   v_interp_p1_f32 dst, I, attr.chan : dst = P0 + I*P10   (0xDC)
+#   v_interp_p2_f32 dst, J, attr.chan : dst = dst + J*P20  (0xDD，dst 兼累加器)
+# v0 = 重心坐标 I、v1 = 重心坐标 J（GCN 约定，透视 barycentric 落前两个 FS 输入 VGPR）。
+# m0 = s9（interp 参数/prim mask；闭源 FS1 h14 同款，slot 109=0）。
+#
+## Assembly (LG1xx 助记符)
+    s_mov_b32 m0, s9
+    v_interp_p1_f32 v2, v0, attr0.x        ; 0xDC000002
+    v_interp_p2_f32 v2, v1, attr0.x        ; 0xDD000102
+    v_interp_p1_f32 v3, v0, attr0.y        ; 0xDC010003
+    v_interp_p2_f32 v3, v1, attr0.y        ; 0xDD010103
+    v_interp_p1_f32 v4, v0, attr0.z        ; 0xDC020004
+    v_interp_p2_f32 v4, v1, attr0.z        ; 0xDD020104
+    v_mov_b32_e32 v5, 1.0                  ; alpha
+    exp mrt0 v2, v3, v4, v5                ; tgt=0 done=1 vm=1
+    s_endpgm
+
+  [ 0] d400097c
+  [ 1] dc000002
+  [ 2] dd000102
+  [ 3] dc010003
+  [ 4] dd010103
+  [ 5] dc020004
+  [ 6] dd020104
+  [ 7] d801f205
+  [ 8] f000180f
+  [ 9] 05040302
+  [10] e0000001

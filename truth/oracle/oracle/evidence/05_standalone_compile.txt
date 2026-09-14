@@ -1,0 +1,8 @@
+# 05 standalone compile of the modified/new driver sources with build-tree flags, 2026-09-09T17:40:00+08:00
+#    (flags from refs/mesa-modern/build-lg1xx/compile_commands.json; no build-tree write)
+--- lg1xx_context.c : cc rc=0
+    (clean: rc=0, no warnings/errors)
+--- lg1xx_compiler.c : cc rc=0
+    (clean: rc=0, no warnings/errors)
+--- lg1xx_oracle.c : cc rc=0
+    (clean: rc=0, no warnings/errors)

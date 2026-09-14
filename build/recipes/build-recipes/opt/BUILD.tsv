@@ -1,0 +1,51 @@
+section	field	value
+meta	toolchain	loongarch64-linux-gnu-gcc-16 -- loongarch64-linux-gnu-gcc-16 (Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]
+meta	opt1_patch	8c0b63a3f29ed175df3e1167a2026b30b2f0d920170890795b38b741026fdeca
+meta	opt2_patch	8897ace4a09a17970590124b984a767cafad433090cc576cce2b947d7c440f82
+meta	p2_patch_superseded	d615073bc2735eff58f90f6c828420fc1a04b1c801b965d4626b4ac6e937f204
+meta	p9_patch	536cef11004bdd2e57c9e258e905e3fae062470ac3e173cb5d56e48c7da4d5e6
+meta	p10_patch	6e2018fb5eeadd0fe872fd392ac1db90724f9b4054520353dd0b47cb7965342f
+meta	note	P2 backed out before OPT-2 (OPT-2 supersedes it); see CONFLICT.md
+meta	step_string_opt12	P1,P3,P4,P5,P6,P7,P8 (P2 backed out) -> OPT-1 -> OPT-2
+meta	step_string_full	P1,P3,P4,P5,P6,P7,P8 -> OPT-1 -> OPT-2 -> P9 -> P10 (build order; hunks are disjoint/commutative)
+meta	toolchain_note	loongarch64-linux-gnu-gcc-16 (tree build.ninja default); in-service combined .comment is GCC 16.0.1 too
+meta	combined_comment	(Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]
+meta	opt12_comment	(Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]
+meta	full_comment	(Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]
+repro	base_sha	fe18b7b1bcb1cbe8702f49533aa122931c5e49535da8c08d9084b3b5f21a961d
+repro	base_size	109763584
+repro	base_text	f7a4293e4f8991b63a6fc9387620a3ff899c9d5ee6bdc40150dff72f5b995038
+repro	base_build_id	033c89644d498ec718d0caf8403b8c43b450bbd4
+repro	combined_sha	91dcbd64ebd3ebd6809ad93d484e053cdfc25ffa1600a4ff2f79bc851d42539b
+repro	combined_size	109799432
+repro	combined_text	7f054e09524f192469a00d0f8f8b36f7ffa954d8b206d3400f0b299eb4c27920
+repro	combined_build_id	a5f65973514fab3e7d3bcb0d62fea87200fc4b3a
+repro	combined_repro_byte_identical	YES
+opt12_piece	step_opt1_sha	7817ee1177a46dc44a3540364b541a20edfdc9d23c9f9609093522660c9388d8
+opt12_piece	step_opt1_size	109800160
+opt12_piece	step_opt1_text	f6708e06b5c801b007ef27f55ad7edef45ccbf3f0d0be57342898b8ec2b0f944
+opt12_piece	step_opt1_build_id	b442a5d0d16a8c1912b8987c6155a4eb2fc217c7
+opt12_piece	final_sha	598d3426699bb201e886c5dae8e31796cdd8af9b3e4466d34d586772bfa2d483
+opt12_piece	final_size	109805712
+opt12_piece	final_text	684dfd87201bb2db7bddf1171b72180c1d83a8ea5be3e65d6835212b3892fd83
+opt12_piece	final_build_id	eada50e3e8553e9001ca6f876017665148726370
+opt12_piece	artifact	<RETIRED-OLD-WORKSPACE>/lg110-work/runs/scratch/orch-buildopt/out/libgallium-26.3.0-devel.inservice-opt12-598d3426699bb201e886c5dae8e31796cdd8af9b3e4466d34d586772bfa2d483.so
+opt12_piece	obj_diff_vs_combined	5
+opt12_piece	unexpected	0
+full_piece	step_p9_sha	e430ff6fe0964e0cd4b6090d9736d1ae6282ef90d1fdd1f5e490251ce6c11371
+full_piece	step_p9_size	109806704
+full_piece	step_p9_text	42062b2c2c19c9dc2024d5ea27daed857e4ecab7383195f4701983d8204439e5
+full_piece	step_p9_build_id	38120d80b7e43022a94c5c0f9ddb4d28de685f8d
+full_piece	final_sha	14d1d787ed11d1685e1679a1e7258e313546f733bbbe4425fd46d2bc5b429ffb
+full_piece	final_size	109818248
+full_piece	final_text	b8ee51eec06e5fd4d451f93c7d89f90fa0048df283fe97adf4e71a2c60ac4fe0
+full_piece	final_build_id	6a7e57698503b0a724de5b1a211aaaeb27023a93
+full_piece	artifact	<RETIRED-OLD-WORKSPACE>/lg110-work/runs/scratch/orch-buildopt/out/libgallium-26.3.0-devel.inservice-vafix6-v0fix-opt12-14d1d787ed11d1685e1679a1e7258e313546f733bbbe4425fd46d2bc5b429ffb.so
+full_piece	obj_diff_vs_opt12	4
+full_piece	obj_diff_vs_combined	8
+full_piece	unexpected_vs_opt12	0
+full_piece	unexpected_vs_combined	0
+gates	LG1XX_TILE_PERM_CACHE_default	ON (unset/empty=on; 0/off/no/false=off)
+gates	LG1XX_PIPE_FENCE_TIMEOUT_MS_default	0=legacy (recommended run value 1000)
+evidence	gate_off	GATE-OFF-EVIDENCE.txt
+evidence	obj_diff	OBJ-DIFF.tsv

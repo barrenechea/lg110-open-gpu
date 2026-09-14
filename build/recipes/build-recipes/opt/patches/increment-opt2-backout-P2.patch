@@ -1,0 +1,94 @@
+--- a/src/gallium/drivers/lg1xx/lg1xx_screen.c
++++ b/src/gallium/drivers/lg1xx/lg1xx_screen.c
+@@ -1566,52 +1566,12 @@
+    lg1xx_fence_reference((struct lg1xx_fence **)ptr, (struct lg1xx_fence *)fence);
+ }
+ 
+-/* LG1XX_PIPE_FENCE_TIMEOUT_MS=<n> (default 0/absent/junk = legacy,
+- * byte-identical): cap an OS_TIMEOUT_INFINITE fence_finish at n milliseconds
+- * (hard sanity bound 1 h).  A finite caller timeout is left untouched.
+- * LG1XX_FENCE_TRACE=1 logs the unbounded (OS_TIMEOUT_INFINITE) calls WITHOUT
+- * changing any timing; LG1XX_FENCE_TRACE=all logs every call.  Rationale
+- * (runs/scratch/orch-freeze/H-DMABUF.md §1): the infinite timeout is converted to
+- * UINT64_MAX, which the kernel turns into MAX_SCHEDULE_TIMEOUT -- the only
+- * unbounded wait in this fence chain and the one point that can produce a
+- * 0-fault/0-reset freeze.  When the cap fires we report a *named* line on
+- * stderr (kwin journal / Xorg log) instead of freezing silently. */
+-static unsigned
+-lg1xx_pipe_fence_timeout_ms(void)
+-{
+-   const char *v = getenv("LG1XX_PIPE_FENCE_TIMEOUT_MS");
+-   long ms;
+-
+-   if (!v || !v[0])
+-      return 0;
+-   ms = strtol(v, NULL, 10);
+-   return (ms > 0 && ms <= 3600000) ? (unsigned)ms : 0;
+-}
+-
+-static bool
+-lg1xx_pipe_fence_trace(void)
+-{
+-   const char *v = getenv("LG1XX_FENCE_TRACE");
+-   return v && v[0] && v[0] != '0';
+-}
+-
+-static bool
+-lg1xx_pipe_fence_trace_all(void)
+-{
+-   const char *v = getenv("LG1XX_FENCE_TRACE");
+-   return v && !strcmp(v, "all");
+-}
+-
+ static bool
+ lg1xx_pipe_fence_finish(struct pipe_screen *pscreen,
+                         struct pipe_context *ctx,
+                         struct pipe_fence_handle *fence,
+                         uint64_t timeout)
+ {
+-   uint64_t deadline, t0 = 0;
+-   unsigned cap_ms;
+-   bool infinite, capped = false, trace, want_print, ok;
+-
+    if (!fence)
+       return true;
+ 
+@@ -1622,36 +1582,8 @@
+     * return "still busy" immediately) and OS_TIMEOUT_INFINITE is not collapsed
+     * into fence_wait's 0 = "default 3s" branch. A seq==0 fence (never
+     * submitted) is already signalled inside lg1xx_fence_wait. */
+-   deadline = (uint64_t)os_time_get_absolute_timeout(timeout);
+-
+-   infinite = (timeout == OS_TIMEOUT_INFINITE);
+-   trace = lg1xx_pipe_fence_trace();
+-   want_print = trace && (infinite || lg1xx_pipe_fence_trace_all());
+-
+-   cap_ms = lg1xx_pipe_fence_timeout_ms();
+-   if (cap_ms && infinite) {
+-      deadline = os_time_get_nano() + (uint64_t)cap_ms * 1000000ull;
+-      capped = true;
+-   }
+-
+-   if (capped || want_print)
+-      t0 = os_time_get_nano();
+-   ok = lg1xx_fence_wait((struct lg1xx_fence *)fence, deadline);
+-
+-   if (want_print || (capped && !ok))
+-      fprintf(stderr,
+-              "[lg1xx-fence] call=lg1xx_pipe_fence_finish seq=%llu "
+-              "timeout=%s cap_ms=%u took_ms=%llu status=%s\n",
+-              (unsigned long long)lg1xx_fence_get_seq(
+-                 (struct lg1xx_fence *)fence),
+-              infinite ? "INFINITE" : "finite", cap_ms,
+-              (unsigned long long)((os_time_get_nano() - t0) / 1000000ull),
+-              ok ? "signalled" : "timeout");
+-
+-   /* Timeout => false (= not signalled), exactly the finite-timeout contract
+-    * of pipe_screen::fence_finish.  An intended-infinite caller thus gets a
+-    * bounded, reportable failure instead of an unbounded block. */
+-   return ok;
++   return lg1xx_fence_wait((struct lg1xx_fence *)fence,
++                           (uint64_t)os_time_get_absolute_timeout(timeout));
+ }
+ 
+ /* D3: pipe_screen::fence_get_fd — export a fence as a native sync_file fd.

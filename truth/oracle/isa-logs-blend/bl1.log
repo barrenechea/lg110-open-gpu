@@ -1,0 +1,8 @@
+./test_blend
+BL1 blend wiring self-test (lg1xx_fill_blend + apply_blend 护栏)
+
+  ok  default ctx (blend_enable=0) → guard: slot 36/37 未触碰
+  ok  SRC_ALPHA/INV_SRC_ALPHA → fill 搬运正确 + 只写 36/37
+  ok  ONE/ZERO 恒等 → guard: slot 36/37 未触碰
+
+BL1 blend wiring self-test PASSED

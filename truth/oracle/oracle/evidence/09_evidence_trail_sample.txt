@@ -1,0 +1,97 @@
+# 09 evidence trail sample produced by the unit test (), 2026-09-09T17:41:25+08:00
+$ ls -R /tmp/lg1xx-oracle-unittest | head -30
+/tmp/lg1xx-oracle-unittest:
+FS_1d0e13a584719c49
+FS_c7eae9cf97c476b5
+index.tsv
+VS_01e0c5ee00b62760
+VS_118051ed0f1f81a9
+VS_1b128bdbd8089602
+VS_5cab6e42bcf5f3e2
+
+/tmp/lg1xx-oracle-unittest/FS_1d0e13a584719c49:
+meta.txt
+request.nir
+shader.bin
+shader.txt
+
+/tmp/lg1xx-oracle-unittest/FS_c7eae9cf97c476b5:
+meta.txt
+request.nir
+
+/tmp/lg1xx-oracle-unittest/VS_01e0c5ee00b62760:
+meta.txt
+request.nir
+shader.bin
+shader.txt
+
+/tmp/lg1xx-oracle-unittest/VS_118051ed0f1f81a9:
+meta.txt
+request.nir
+shader.bin
+shader.txt
+
+$ cat /tmp/lg1xx-oracle-unittest/index.tsv
+2026-09-09T17:34:53	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:34:53	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:34:53	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:34:53	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:34:53	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:34:54	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:35:03	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:35:03	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:35:03	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:35:03	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:35:03	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:35:04	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:35:34	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:35:34	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:35:34	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:35:34	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:35:34	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:35:36	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:37:50	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:37:50	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:37:50	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:37:50	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:37:50	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:37:52	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:38:00	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:38:00	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:38:00	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:38:00	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:38:00	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:38:01	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:40:04	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:40:04	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:40:04	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:40:04	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:40:05	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:40:06	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+2026-09-09T17:41:16	VS	118051ed0f1f81a9	edb098f1	store:vs.bin	06a3bad42a3cd557	ok
+2026-09-09T17:41:16	FS	1d0e13a584719c49	a401b4e3	store:fs.bin	7b0432a59da6c9d0	ok
+2026-09-09T17:41:16	VS	01e0c5ee00b62760	edb098f1	store:vs.bin	ac9c71e26d55b0cb	ok
+2026-09-09T17:41:16	FS	c7eae9cf97c476b5	-	error	ffa63583dfa6706b	RuntimeError:no-oracle-entry
+2026-09-09T17:41:16	VS	5cab6e42bcf5f3e2	-	error	3a3127f5ea0269b5	RuntimeError:no-oracle-entry
+2026-09-09T17:41:17	VS	1b128bdbd8089602	7cffdcca	map:*	cacde9915a852fb7	ok
+
+$ cat /tmp/lg1xx-oracle-unittest/VS_118051ed0f1f81a9/meta.txt
+stage=VS
+key=118051ed0f1f81a9
+protocol=1
+time=2026-09-09T17:41:16
+nfmts=3
+fmts=00000038,0000002b,0000002b
+nir_bytes=11
+nir_sha256=06a3bad42a3cd5570c9c54a331a871092dd73508182079501fc58c3c42707b55
+backend_origin=store:vs.bin
+ndw=34
+code_bytes=136
+sha8=edb098f1
+sha256=21cba6e2dfad6c99ff31ae4a64be24691153bee37d17b0c6669369d85bec9dc3
+
+$ head -4 /tmp/lg1xx-oracle-unittest/VS_118051ed0f1f81a9/shader.txt
+# lg1xx shader-oracle product
+stage=VS
+key=118051ed0f1f81a9
+protocol=1

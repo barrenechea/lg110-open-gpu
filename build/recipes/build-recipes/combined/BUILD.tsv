@@ -1,0 +1,48 @@
+field	base	in_service_allfix2	combined	note
+so_sha256	fe18b7b1bcb1cbe8702f49533aa122931c5e49535da8c08d9084b3b5f21a961d	c9af4340aa91edfb (STEP6 build)	91dcbd64ebd3ebd6809ad93d484e053cdfc25ffa1600a4ff2f79bc851d42539b	combined artifact
+so_size	109763584	109787680 (STEP6 build)	109799432	
+build_id	033c89644d498ec718d0caf8403b8c43b450bbd4	(STEP6 build) a5f65973514fab3e7d3bcb0d62fea87200fc4b3a (combined)	a5f65973514fab3e7d3bcb0d62fea87200fc4b3a	
+text_sha256	f7a4293e4f8991b63a6fc9387620a3ff899c9d5ee6bdc40150dff72f5b995038	4dee69db5aabf70ff8a19999220111bcbe3e138668432fea4f86237e09da1e53	7f054e09524f192469a00d0f8f8b36f7ffa954d8b206d3400f0b299eb4c27920	STEP6 .text == node in-service fdcee15d .text exactly
+text_size	10039828	10030712	10031008	combined = fdcee15d + 296 B
+nm_D_defined	102	102	102	no dynamic-export change
+needed	-	16	16 total / 0 not found	all NEEDED resolvable in cross sysroot
+gates	-	9/10	10/10	
+gate_list	-	-	LG1XX_ECANCELED_RETIRE LG1XX_SRD_PITCH_FROM_BO LG1XX_SRD_LAYOUT_TRACE LG1XX_SRD_TILED_FORCE LG1XX_PIPE_FENCE_TIMEOUT_MS LG1XX_FENCE_TRACE LG1XX_ACO_FLT_BRANCH LG1XX_ACO_DERIV_DEGRADE LG1XX_ACO_TRACE_REJECT LG1XX_REAL_IBO	
+extra_gates	-	-	LG1XX_VA_UNMAP_TRACE LG1XX_ACO_MASK	pre-existing
+obj_diff_count	-	-	4	UNEXPECTED=0
+obj_diff_list	-	-	lg1xx_aco_isel.cpp.o lg1xx_context.c.o lg1xx_screen.c.o lg1xx_winsys.c.o	
+step_texts	-	-	STEP1 0e6a8557 STEP2 78d80421 STEP3 2055a968 STEP4 00e01eab STEP5 e9702f09 STEP6 4dee69db STEP7 c6e40f3c STEP8 7f054e09	
+restore_after_revert	-	-	text=f7a4293e isel=a78edd38…	RESTORE_ISEL_OK / RESTORE_TEXT_OK
+local_golden_repro	-	-	slt/sge/seq/sne REJECT(base) -> ACCEPT(combined, 17 dwords)	evidence/opcover-slt-ab.tsv
+artifact	-	-	runs/scratch/orch-build-combined/out/libgallium-26.3.0-devel.inservice-combined-91dcbd64….so	
+
+# ---- lincb stage (run-lincb.sh / run-lincb-diag.sh / run-lincb-c.sh) ----
+field	value	note
+lincb_artifact	libgallium-26.3.0-devel.inservice-lincb-14ada12ddf954a8a6031ca82f2975d0204aa68ac3e9178f371b11d93717509d4.so	out/ + staging root
+lincb_sha256	14ada12ddf954a8a6031ca82f2975d0204aa68ac3e9178f371b11d93717509d4	
+lincb_size	109799776	
+lincb_build_id	1a97aed93606004bffe62135454fa94171b4eb38	
+lincb_text_sha256	8ffe7ff1910ffdcd4f2479ffbd12a20b886acde17443344087868ecc778188c4	10031128 B (+120 vs combined)
+combined_text_sha256	7f054e09524f192469a00d0f8f8b36f7ffa954d8b206d3400f0b299eb4c27920	10031008 B
+gateoff_variantA_text	02e7414e0237991c2d4e57d59314c4cecb10740ea788fe0888f403271ff63e92	10031376 B; hardcoded return false (method specified in the order)
+gateoff_variantB_text	63a5f62069b41303c0cec633806096c5b49b8cdbed472ad335fc97292b4e40b5	10031472 B; A + dropped 0x30800000 fallback store
+gateoff_variantC_text	2ccdc2918e4c5774917541f3cb6e047bb355a7d657d9247145c6b56a1481471e	10031472 B; B + short-circuit reorder
+gateoff_byte_identical	no	A/B/C all differ from combined -> the requested .text equality proof FAILS
+lincb_obj_diff	2	lg1xx_state_map.c.o + lg1xx_context.c.o; UNEXPECTED=0
+lincb_gates	11/11	includes LG1XX_CB_DISPLAY_LINEAR
+lincb_needed	16 total / 0 not found	
+lincb_nm_D	102 defined / 412 total	unchanged vs combined
+compile_ok	yes	lg1xx_cbuf_is_offscreen = static uint32_t in the SAME TU (lg1xx_context.c:2097), used at :4890/:7195; state_map.c has its own gate copy and does not call it
+
+# ---- v2 stage (run-v2.sh): additive gate blocks, original path untouched ----
+field	value	note
+v2_patch	evidence/proposed-cb-display-linear-v2.patch	applied to merged tree (no patch-9)
+v2_official_artifact	libgallium-26.3.0-devel.inservice-lincb-v2-474bdc45cf3296caf8d7d15c2ab49393eddedcc7df29490cb5ed0308686212cd.so	**recommended**
+v2_official_sha256	474bdc45cf3296caf8d7d15c2ab49393eddedcc7df29490cb5ed0308686212cd	
+v2_official_size	109800016	
+v2_official_build_id	06f9d958d66f277a903dbc9fde9a91d067c454e7	
+v2_official_text	9d4de4156d2dd283aa3f6530b744196a9dd352cbe8d076a36dff45f83724af1a	
+v2_gateoff_text	7f054e09524f192469a00d0f8f8b36f7ffa954d8b206d3400f0b299eb4c27920	== merged .text
+v2_gateoff_byte_identity	PASS	v2 gate-off BYTE_IDENTICAL to merged
+v2_gateoff_sha	(e6eff2adef17c874c250e1ede565996d4a40f9eaedfed2bc8119dffd16855d9a, gateoff .so size 109799528)	
+v2_why	low-cost structure: gate-first if blocks appended as tail; original slot20/layout/detile path untouched; no redundant 0x30800000 write	=> hardcoded-false folds to the exact merged instruction stream

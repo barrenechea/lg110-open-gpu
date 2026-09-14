@@ -1,0 +1,57 @@
+./test_submit
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   A: winsys_create succeeds
+  ok   A: ctx_create succeeds
+  ok   A: ctx owns one fence BO (16K) + two ring BOs (192K each)
+  ok   A: cs_create succeeds
+  ok   A: flush #1 returns seq 1
+  ok   A: flush #2 returns seq 2
+  ok   A: two flushes CREATE the shared bo_list exactly once
+  ok   A: two flushes UPDATE the shared bo_list once per submit
+  ok   A: no BO_LIST DESTROY between flushes
+  ok   A: two CS submissions recorded
+  ok   A: both flushes reuse the SAME shared fence BO handle
+  ok   A: GFX fence chunk offset == 0
+  ok   A: both flushes reuse the SAME dedicated ring VA
+  ok   A: GFX ring VA == M0b recipe ring1 (0x101060000)
+  ok   A: both flushes target the GFX ring
+  ok   A: both flushes submit with the same shared bo_list handle
+  ok   A: teardown is leak-free
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   B: submit_create succeeds
+  ok   B: shared BOs identified
+  ok   B: submit_gfx #1 returns seq 1
+  ok   B: submit_gfx #2 returns seq 2
+  ok   B: last_seq tracks the most recent submit
+  ok   B: two submit_gfx CREATE the shared bo_list exactly once
+  ok   B: two submit_gfx UPDATE the shared bo_list once per submit
+  ok   B: shared fence BO reused across submit_gfx
+  ok   B: submit_gfx fence offset == 0 (M0b CS#2 recipe)
+  ok   B: submit_gfx uses the dedicated GFX ring VA (0x101060000)
+  ok   B: submit_gfx ip_type == GFX
+  ok   B: submit_xdma returns seq 3 (shared seq stream)
+  ok   B: submit_xdma recorded one CS
+  ok   B: submit_xdma ip_type == DMA (M0b CS#1)
+  ok   B: submit_xdma fence offset == 16 (M0b CS#1 recipe)
+  ok   B: submit_xdma uses the dedicated DMA ring VA (0x101090000)
+  ok   B: submit_xdma shares the SAME fence BO (DMA off16)
+  ok   B: submit_xdma IB bytes == 64 (16 dw)
+  ok   B: submit_xdma also UPDATEs the shared bo_list
+  ok   B: last_seq == 3 after submit_xdma
+  ok   B: read_fence(GFX) reads offset 0 (unwritten -> 0)
+  ok   B: read_fence(DMA) reads offset 16 (unwritten -> 0)
+  ok   B: teardown is leak-free
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   C: re-reserve ring1 VA is rejected (already reserved)
+  ok   C: re-reserve ring2 VA is rejected (already reserved)
+  ok   C: overlapping ring1/ring2 VA is rejected
+  ok   C: a fresh va_alloc succeeds
+  ok   C: fresh va_alloc does NOT overlap the reserved ring range
+  ok   C: ring BOs mapped at fixed VAs 0x101060000 / 0x101090000
+  ok   C: teardown is leak-free
+[c1] final live_allocs = 0 (base 0)
+C1 submit-container self-test PASSED

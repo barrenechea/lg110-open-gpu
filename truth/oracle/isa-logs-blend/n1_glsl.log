@@ -1,0 +1,3 @@
+./run_cases.sh
+make: ./run_cases.sh: 没有那个文件或目录
+make: *** [Makefile:134：test] 错误 127

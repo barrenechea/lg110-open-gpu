@@ -1,0 +1,66 @@
+./test_m3g8
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+lg1xx: SYNCOBJ_FD_TO_HANDLE failed: Operation not supported
+[m3g8] M3 G8 driver-side self-test (fence_server_sync / CB_RETRY / KMS)
+  ok   CB_RETRY unset -> 2 attempts (1 retry, default unchanged)
+  ok   CB_RETRY=1 -> 2 attempts (1 retry)
+  ok   CB_RETRY=0 -> 1 attempt (0 retries, single-attempt)
+  ok   CB_RETRY=3 -> 4 attempts (3 retries)
+  ok   CB_RETRY=5 -> 6 attempts (5 retries)
+  ok   CB_RETRY=-1 -> 1 attempt (negative clamps to disable)
+  ok   CB_RETRY loop iteration count == max_attempts
+  ok   CB_RETRY loop iteration count == max_attempts
+  ok   CB_RETRY loop iteration count == max_attempts
+  ok   CB_RETRY loop iteration count == max_attempts
+  ok   CB_RETRY=3 settles at attempt 2 -> loop exits after 2 iters
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   winsys_create succeeds against the mock
+  ok   ctx_create succeeds against the mock
+  ok   submit_create succeeds against the mock
+  ok   bo_create succeeds against the mock
+  ok   KMS export returns true
+  ok   KMS handle == bo GEM handle
+  ok   KMS stride == 1024
+  ok   KMS modifier == DRM_FORMAT_MOD_LINEAR
+  ok   KMS size == bo allocation size
+  ok   (sync) server_sync sets has_pending_syncobj
+  ok   (sync) FENCE_TO_HANDLE issued exactly once
+  ok   (sync) FENCE_TO_HANDLE what == GET_SYNCOBJ
+  ok   (sync) FENCE_TO_HANDLE carries seq_no == 5
+  ok   (sync) submit returns the mock seq
+  ok   (sync) CS carries 3 chunks (IB+FENCE+SYNCOBJ_IN)
+  ok   (sync) chunk[2] == SYNCOBJ_IN
+  ok   (sync) SYNCOBJ_IN length_dw == 1 sem
+  ok   (sync) SYNCOBJ_IN handle == exported fence syncobj
+  ok   (sync) submit cleared pending_syncobj
+  ok   (seq0) no pending wait registered
+  ok   (seq0) FENCE_TO_HANDLE never issued
+  ok   (seq0) submit still returns a seq
+  ok   (seq0) CS carries exactly 2 chunks (IB+FENCE, no SYNCOBJ)
+  ok   (import) import sets has_pending_syncobj
+  ok   (import) SYNCOBJ_FD_TO_HANDLE issued once
+  ok   (import) FD_TO_HANDLE carries the fd
+  ok   (import) FD_TO_HANDLE flags == IMPORT_SYNC_FILE
+  ok   (import) main path does NOT poll
+  ok   (import) submit returns the mock seq
+  ok   (import) chunk[2] == SYNCOBJ_IN
+  ok   (import) SYNCOBJ_IN handle == imported syncobj
+  ok   (fallback) no pending wait on import failure
+  ok   (fallback) SYNCOBJ_FD_TO_HANDLE still attempted once
+  ok   (fallback) CPU poll invoked exactly once
+  ok   (fallback) poll waits on the sync_file fd
+  ok   (fallback) poll events == POLLIN
+  ok   (badfd) no pending state
+  ok   (badfd) no ioctl / no poll traffic
+  ok   (signal) server_signal sets has_pending_signal
+  ok   (signal) SYNCOBJ_CREATE issued once
+  ok   (signal) syncobj created unsignalled (flags == 0)
+  ok   (signal) submit returns the mock seq
+  ok   (signal) CS carries 3 chunks (IB+FENCE+SYNCOBJ_OUT)
+  ok   (signal) chunk[2] == SYNCOBJ_OUT
+  ok   (signal) SYNCOBJ_OUT handle == new syncobj
+  ok   (signal) submit cleared pending_signal
+  ok   full fence/syncobj/KMS cycle is leak-free
+[m3g8] final live_allocs = 0 (base 0)
+M3/G8 driver-side self-test PASSED

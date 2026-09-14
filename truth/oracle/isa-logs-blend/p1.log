@@ -1,0 +1,34 @@
+./test_p1
+[level offset: 2D RGBA8 8x8, 4 levels]
+  OK   offset(L0)=0
+  OK   offset(L1)=256
+  OK   offset(L2)=320
+  OK   offset(L3)=336
+[level offset: 2D array (array_size=2)]
+  OK   offset(L0)=0
+  OK   offset(L1)=512
+  OK   offset(L2)=640
+[level offset: cube (6 slices)]
+  OK   offset(L0)=0
+  OK   offset(L1)=1536
+  OK   offset(L2)=1920
+[level offset: 3D (depth0=4)]
+  OK   offset(L0)=0
+  OK   offset(L1)=1024
+  OK   offset(L2)=1152
+[mip 2x2 box downscale]
+  OK   2x2 avg -> (127,127,127,255)
+[depth/stencil 打包]
+  OK   Z16 depth=1.0 -> 0xffff
+  OK   Z16 depth=0.0 -> 0x0000
+  OK   Z24S8 depth=1.0 s=0xAB -> 0xabffffff
+  OK   S8 s=0x5A -> 0x5a
+[depth clear fill]
+  OK   Z16 2x2 clear depth=1.0 -> all 0xffff
+  OK   Z16 2x2 clear depth=0.0 -> all 0x0000
+  OK   Z16 子矩形 (1,1) 1x1 clear -> 仅 p[3]=0xffff
+[depth clear at mip level 1]
+  OK   L0 (offset 0..31) 不被触碰 (p[0]=p[15]=0xcccc)
+  OK   L1 (offset 32..39) 全 0xffff
+
+ALL P1 SELF-TESTS PASSED

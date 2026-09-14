@@ -1,0 +1,9 @@
+cc -std=c11 -Wall -O0 -g -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DHAVE_ENDIAN_H -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -Wno-unused-variable -ffunction-sections -fdata-sections -I../../../refs/mesa-modern/src/gallium/drivers/lg1xx -I../../../refs/mesa-modern/src/gallium/winsys/lg1xx/drm -I../../../refs/mesa-modern/include -I../../../refs/mesa-modern/src -I../../../refs/mesa-modern/src/util -I../../../refs/mesa-modern/src/gallium/include -I../../../refs/mesa-modern/src/gallium/auxiliary -I../../../refs/mesa-modern/src/gallium -I../../../refs/mesa-modern/src/gallium/winsys -I../../../refs/mesa-modern/src/util/format -I../../../refs/mesa-modern/build-lg1xx/src -I../../../refs/mesa-modern/build-lg1xx/include -I/usr/include/libdrm -o test_blend test_blend.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state_map.c ../../../refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_state.c -Wl,--gc-sections
+./test_blend
+BL1 blend wiring self-test (lg1xx_fill_blend + apply_blend 护栏)
+
+  ok  default ctx (blend_enable=0) → guard: slot 36/37 未触碰
+  ok  SRC_ALPHA/INV_SRC_ALPHA → fill 搬运正确 + 只写 36/37
+  ok  ONE/ZERO 恒等 → guard: slot 36/37 未触碰
+
+BL1 blend wiring self-test PASSED

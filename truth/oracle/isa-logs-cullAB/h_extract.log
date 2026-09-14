@@ -1,0 +1,16 @@
+./test_h_extract
+[h_extract] C-side authoritative machine-word checks
+  OK   and_lo16 (s_mov 0xffff + v_and_b32_e64 v3,v1,s0) (4 dwords, byte-for-byte)
+  OK   bfe_u32 (v_bfe_u32 v0,v0,8,8) (2 dwords, byte-for-byte)
+  OK   lshr_hi16 (v_lshrrev_b32_e64 v0,16,v0) (2 dwords, byte-for-byte)
+  OK   double_shift (v_lshlrev 16 + v_lshrrev 16) (4 dwords, byte-for-byte)
+
+=== h_extract C self-test PASSED ===
+python3 test_h_extract.py
+[h_extract] py-side authoritative machine-word checks
+  OK   and_lo16 (s_mov 0xffff + v_and_b32_e64 v3,v1,s0)
+  OK   bfe_u32 (v_bfe_u32 v0,v0,8,8)
+  OK   lshr_hi16 (v_lshrrev_b32_e64 v0,16,v0)
+  OK   double_shift (v_lshlrev 16 + v_lshrrev 16)
+
+=== h_extract py self-test PASSED ===

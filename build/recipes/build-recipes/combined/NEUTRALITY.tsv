@@ -1,0 +1,23 @@
+id	check	base	combined	verdict	note
+E1	baseline = private tree that produced in-service 914e7c68 (src-driver + tiling)	d26bea85 lg1xx_screen.c; encoder 37ee5cb4; assembler 38f34340; isel a78edd38	-	OK	guard re-checked in run-combined.sh before build
+E2	base .text == documented lineage base	f7a4293e4f8991b63a6fc9387620a3ff899c9d5ee6bdc40150dff72f5b995038	==	OK	BASE_TEXT_OK (evidence/build-combined.log:1156)
+E3	base + patches1-6 (allfix2) .text == node in-service fdcee15d .text	f7a4293e…	4dee69db5aabf70ff8a19999220111bcbe3e138668432fea4f86237e09da1e53	OK	exactly equals fdcee15d .text (10030712 B); my patches1-6 reproduce the installed allfix2
+E4	object diff vs base (939 .o)	-	4	OK	lg1xx_aco_isel.cpp.o + lg1xx_context.c.o + lg1xx_screen.c.o + lg1xx_winsys.c.o; UNEXPECTED=0 (evidence/obj-DIFF-INS-BASE-INS-COMBINED.tsv)
+E5	combined = allfix2 + opcover + ibo (delta)	-	.text +296 B vs fdcee15d	OK	STEP7 (opcover) c6e40f3c, STEP8 (ibo) 7f054e09; only the 2 intended additions
+E6	opcover slt/sge/seq/sne minimal NIR repro	REJECT (base harness)	ACCEPT 17 dwords (combined harness, isel=fe1bfbdf)	OK	evidence/opcover-slt-ab.tsv; combined harness isel sha == in-.so isel sha
+E7	gates present as strings (required 9+1)	-	10/10	OK	ECANCELED_RETIRE SRD_PITCH_FROM_BO SRD_LAYOUT_TRACE SRD_TILED_FORCE PIPE_FENCE_TIMEOUT_MS FENCE_TRACE ACO_FLT_BRANCH ACO_DERIV_DEGRADE ACO_TRACE_REJECT REAL_IBO (all strings count=1)
+E8	gate defaults	-	allfix2 defaults unchanged; LG1XX_REAL_IBO default OFF	OK	ibo gate = os_get_option && v[0] && v[0]!='0'; ECANCELED_RETIRE stays default-ON as in the installed allfix2; opcover has no gate
+E9	NEEDED resolvable	-	16 total / 0 not found	OK	all in /home/lionude/lg110-cross/accept/hardoff/sysroot/usr/lib/loongarch64-linux-gnu
+E10	revert all 8 patches -> base restored	f7a4293e… / isel a78edd38…	RESTORE_TEXT_OK / RESTORE_ISEL_OK	OK	revert + ninja; .text and isel sha return to base exactly
+E11	dynamic ABI surface	102 defined / 412 total	102 defined / 412 total	OK	nm -D identical counts; no new/removed exports
+E12	section-level (base vs combined, 39 sections)	-	20 SAME / 19 DIFF	OK	only .text (+/-)/.rodata/.debug_*/.eh_frame and relocation-layout sections change; .dynstr .dynamic .gnu.hash .gnu.version* .got .plt .init_array SAME (see evidence/SECTIONS-BASE-vs-COMBINED.tsv)
+L1	lincb patch -p1 on merged tree	clean	2 TU	OK	lg1xx_state_map.c + lg1xx_context.c
+L2	compile	-	rc 0	OK	lg1xx_cbuf_is_offscreen static in-TU (context.c:2097); gate has a per-TU static copy
+L3	gate strings	10	11	OK	+ LG1XX_CB_DISPLAY_LINEAR (count=1)
+L4	object diff merged -> lincb	-	2	OK	state_map.c.o + context.c.o; UNEXPECTED=0
+L5_gateoff_byte_identity	**gate-off .text == merged .text (patch-9 as written)**	merged 7f054e09…	A 02e7414e / B 63a5f620 / C 2ccdc291	**FAIL**	运行时 env 门 + 结构重排 ⇒ 编译器无法复原未打补丁的指令流；门关分支仍多一次冗余 slot20 写 + 一次 env 读取调用
+L5'_gateoff_behavior_neutral	gate-off behavior neutral (source-level)	-	display path = historical	INFERRED(source-level)	① 门关时 slot20 最终值 = 0x30800000（x11_patches 预置，同 today）；② res->layout 最终 = PRESENT_LINEAR_CB?LINEAR:TILED4 ⇒ 默认 TILED4（同 today）；③ 去瓦片照跑（gate-off 不触发 skip，落回原路径）；冗余 slot20 写幂等无害：keep 从既有 slot20 取 cull 位，写入 0x30800000|keep == 预置值 ⇒ 幂等；is_offscreen() 仅读 env/bind，无副作用
+L5''_v2_gateoff_byte_identity	**v2 gate-off .text == merged .text**	merged 7f054e09…	v2-gateoff 7f054e09…	**PASS**	BYTE_IDENTICAL；v2 = additive tail blocks（原路径一字不动、无冗余写、gate-first 短路），见 evidence/proposed-cb-display-linear-v2.patch + build-v2.log:118
+L6_v2_artifact	v2 official (default ON) artifact	merged 7f054e09…	474bdc45… / 109800016 B / .text 9d4de415… / id 06f9d958…	OK	**recommended** preset；gate-off 字节等同，回退可走 env 门
+L7	NEEDED / nm -D (both lincb and v2)	16 / 102-412	0-not-found / 102-412	OK	no ABI change
+L8	lincb patch-9 official (default ON)	7f054e09…	8ffe7ff1… / 14ada12d…	NOTE	+120 B；门关不字节等同，仅作对照件（不推荐装）

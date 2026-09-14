@@ -1,0 +1,18 @@
+./test_vintrp_mimg
+  OK   interp_mov[0] (1 words)
+  OK   interp_mov[1] (1 words)
+  OK   interp_mov[2] (1 words)
+  OK   interp_mov[3] (1 words)
+  OK   interp_mov[4] (1 words)
+  OK   interp_p1[0] (1 words)
+  OK   interp_p2[1] (1 words)
+  OK   interp_p1[2] (1 words)
+  OK   interp_p2[3] (1 words)
+  OK   mimg[0] (2 words)
+  OK   mimg[1] (2 words)
+
+=== 11/11 cases passed, 13 words ===
+ALL VINTRP/MIMG SELF-TESTS PASSED (match rate 100%)
+=== cross-check: t4_c_vintrp.bin vs t4_py_vintrp.bin ===
+cmp t4_c_vintrp.bin t4_py_vintrp.bin && echo "C encoder == Python encoder (byte-for-byte) OK"
+C encoder == Python encoder (byte-for-byte) OK

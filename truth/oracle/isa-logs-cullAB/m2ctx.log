@@ -1,0 +1,5 @@
+./test_m2ctx
+M2 multi-context fixed-VA self-test (offline, zero GPU)
+  negative control: pre-fix layout rejected 36 MAP(s) as expected
+  fixed layout: 4 contexts x 12 BOs = 48 MAPs, 0 rejected
+ALL M2CTX SELF-TESTS PASSED

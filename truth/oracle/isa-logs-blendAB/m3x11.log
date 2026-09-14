@@ -1,0 +1,24 @@
+./test_m3x11
+lg1xx m3x11 state_map headless/X11 状态值统一 self-test
+
+full-IB dual: DRAW#2 state-value slots (headless 路径)
+  ok: DRAW#1 slot50/51 = 0x05010000/0x00c60001, DRAW#2 同
+  ok: slot[ 20] headless == X11 == 0x30800000
+  ok: slot[ 24] headless == X11 == 0x01000000
+  ok: slot[ 25] headless == X11 == 0x01000000
+  ok: slot[ 31] headless == X11 == 0xc3000000
+  ok: slot[ 38] headless == X11 == 0x01000000
+  ok: slot[ 40] headless == X11 == 0x78000000
+  ok: slot[ 49] headless == X11 == 0x01000100
+  ok: slot[ 51] headless == X11 == 0x00c60001
+  ok: slot[116] headless == X11 == 0x43800000
+  ok: slot[117] headless == X11 == 0x43800000
+  ok: slot[118] headless == X11 == 0x43000000
+  ok: slot[119] headless == X11 == 0x43000000
+  ok: slot[120] headless == X11 == 0xbf800000
+  ok: slot[121] headless == X11 == 0xbf800000
+  ok: slot[122] headless == X11 == 0x3c000000
+  ok: slot[123] headless == X11 == 0x3c000000
+  ok: slot[ 50] headless == X11 == 0x020d0000 (cb_va lo)
+
+ALL m3x11 SELF-TESTS PASSED

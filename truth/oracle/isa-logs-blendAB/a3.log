@@ -1,0 +1,27 @@
+./test_state_map ../../../tools/drm/capture
+lg1xx A3 slot-mapper self-test
+capture dir: ../../../tools/drm/capture
+
+  ok: headless — 128 slots byte-identical
+  ok: x11-draw2 — 128 slots byte-identical
+  ok: vbo_srd — {0x020d0000,0x00080001,0x00000018,0x0005f22c} == §15.3
+  ok: cb_srd — {0x020d0000,0x00c60001} == §19.2/§20
+  ok: viewport_floats — 256x256 => {256,256,128,128}
+  ok: dsa/rast disabled guard — slot 34/66/67/26/28 全 0, slot20 基值保留
+  ok: cull bits — BACK|0x100 / FRONT|0x80 OR 进 slot20 基值, 26/28 恒 0
+  ok: cull_AB 三档 — slot20 = base|bit8(BACK) / base|bit7(FRONT) (3/3 档对拍)
+  ok: dsa LEQUAL — slot34=0x0f, slot66/67={0x02328000,0x25000001}
+  ok: nodepth (dsa disabled + zbuf bound) — slot34=0, slot66/67 已写
+  ok: dsa enabled + zbuf NULL — slot34=0x0f, slot66/67=0
+  ok: depth_AB 三档 — slot34 随 enable/write 变, slot66/67 随附件绑定恒非零 (3/3 档对拍)
+  ok: zbuf_srd — {0x02328000,0x25000001} == 深度槽位-离线解码
+  ok: blendalpha (only slot40) — 128 slots untouched (除预期槽)
+  ok: blend slot40 — noblend/alpha/one/mask = 0x78000000/0x7cc62631/0x78420211/0x44c62631
+  ok: blend NULL — 128 slots untouched (全部)
+  ok: blend guard — NULL 不写 / 关时只重建掩码 / 恒等不置 enable / 未捕获组回落恒等
+  ok: blend_AB 四档 — slot40 逐字节对拍 (4/4)
+  ok: blend identity helper — ONE/ZERO+ADD 判恒等, logicop/func 破坏恒等
+  ok: consts[0] → slot80/81 = arena+0x2880（no-consts 回归 0）
+  ok: fill_const user_buffer 回退 (buffer==NULL → user_buffer 拷贝到 +0x2880)
+
+ALL A3 SELF-TESTS PASSED

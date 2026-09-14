@@ -1,0 +1,37 @@
+./test_sync
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+[lg1xx] winsys ctx7 ring: gfx=0x101060000 dma=0x101090000 (fixed)
+lg1xx: FENCE_TO_HANDLE(GET_SYNC_FILE_FD) failed: Invalid argument
+lg1xx: PRIME_HANDLE_TO_FD failed: No such file or directory
+[d3] base live_allocs = 0
+[lg1xx] DEV_INFO VA: low off=0x100000 max=0x0 | high off=0x100000000 max=0x200000000 align=16384
+  ok   winsys_create succeeds against the mock
+  ok   ctx_create succeeds against the mock
+  ok   fence_export_sync_file(seq=3) returns the mock fd (55)
+  ok   exported sync_file fd is non-negative
+  ok   FENCE_TO_HANDLE issued exactly once
+  ok   FENCE_TO_HANDLE carries ctx_id
+  ok   FENCE_TO_HANDLE carries ip_type = GFX (fence default)
+  ok   FENCE_TO_HANDLE carries ip_instance = 0
+  ok   FENCE_TO_HANDLE carries ring = 0
+  ok   FENCE_TO_HANDLE carries seq_no == 3
+  ok   FENCE_TO_HANDLE what == GET_SYNC_FILE_FD
+  ok   ip_type=DMA fence exports with ip_type == DMA
+  ok   FENCE_TO_HANDLE failure returns -1
+  ok   seq==0 fence export returns a non-negative fd
+  ok   seq==0 export issues NO FENCE_TO_HANDLE ioctl
+  ok   signalled fallback uses exactly one eventfd
+  ok   signalled eventfd is created with EFD_CLOEXEC
+  ok   signalled fd is immediately POLLIN-readable (poll)
+  ok   signalled fd carries counter == 1 (signalled write)
+  ok   export_signalled_sync_file(ws) returns a non-negative fd
+  ok   bo_create succeeds against the mock
+  ok   bo_export_fd returns the mock dmabuf fd
+  ok   exported dmabuf fd is non-negative
+  ok   PRIME_HANDLE_TO_FD issued exactly once
+  ok   PRIME_HANDLE_TO_FD carries the BO's GEM handle
+  ok   PRIME_HANDLE_TO_FD flags == DRM_CLOEXEC
+  ok   PRIME_HANDLE_TO_FD failure returns -1
+  ok   full export/teardown cycle is leak-free
+[d3] final live_allocs = 0 (base 0)
+D3 sync/prime self-test PASSED

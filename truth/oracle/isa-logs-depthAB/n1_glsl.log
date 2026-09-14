@@ -1,0 +1,41 @@
+python3 gen_min_cases.py > /dev/null
+python3 gen_cases.py > /dev/null 2>&1 || echo "（glmark2 shader 目录缺失，跳过 gm_* 用例）"
+./run_cases.sh
+CASE                               STAGE  VERDICT  DWORDS FIRST-UNSUPPORTED/REASON
+gm_conditionals_if.vert            vert   REJECT   0      unsupported: intrinsics=0 (-) alu=3 (ffract) instr=0 (-)
+gm_conditionals_simple.vert        vert   REJECT   0      unsupported: intrinsics=0 (-) alu=2 (ffract) instr=0 (-)
+gm_function_call.vert              vert   REJECT   0      unsupported: intrinsics=0 (-) alu=3 (ffract) instr=0 (-)
+gm_function_simple.vert            vert   REJECT   0      unsupported: intrinsics=0 (-) alu=2 (ffract) instr=0 (-)
+gm_loop_for_const.vert             vert   REJECT   0      unsupported: intrinsics=0 (-) alu=2 (ffract) instr=2 (phi)
+gm_loop_for_uniform.vert           vert   REJECT   0      unsupported: intrinsics=0 (-) alu=2 (ffract) instr=2 (phi)
+gm_loop_simple.vert                vert   REJECT   0      unsupported: intrinsics=0 (-) alu=2 (ffract) instr=0 (-)
+min_clamp.vert                     vert   REJECT   0      unsupported: intrinsics=0 (-) alu=1 (fsat) instr=0 (-)
+min_do_while.vert                  vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+min_for_const.vert                 vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+min_for_uniform.vert               vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+min_func_early_return.vert         vert   ACCEPT   68     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=4  T1=26  T2=8]
+min_func_ret.vert                  vert   ACCEPT   58     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) [T1=24  T2=9]
+min_gm_cond_body.vert              vert   ACCEPT   71     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=2  T1=29  T2=9]
+min_if_assign_color.vert           vert   ACCEPT   56     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) [T1=24  T2=8]
+min_if_else.vert                   vert   ACCEPT   75     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=4  T1=30  T2=8]
+min_if_nested.vert                 vert   ACCEPT   87     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=8  T1=32  T2=8]
+min_int_addsub.vert                vert   ACCEPT   71     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) [T1=30  T2=10]
+min_int_bits.es3.vert              vert   ACCEPT   77     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=2  T1=28  T2=10  T3=3]
+min_int_cmp_if.vert                vert   ACCEPT   65     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=2  T1=27  T2=8]
+min_int_div.es3.vert               vert   REJECT   0      unsupported: intrinsics=0 (-) alu=4 (isign) instr=0 (-)
+min_int_mul.vert                   vert   ACCEPT   65     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) [T1=27  T2=9  T3=1]
+min_int_to_float.vert              vert   REJECT   0      unsupported: intrinsics=0 (-) alu=1 (ftrunc) instr=0 (-)
+min_loop_break.vert                vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+min_loop_continue.vert             vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+min_ternary.vert                   vert   ACCEPT   65     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=2  T1=27  T2=8]
+min_uint_cmp.es3.vert              vert   ACCEPT   65     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=2  T1=27  T2=8]
+min_uint_uniform.es3.vert          vert   ACCEPT   67     unsupported: intrinsics=0 (-) alu=0 (-) instr=0 (-) T0! [T0=1  T1=28  T2=9]
+min_while.vert                     vert   REJECT   0      unsupported: intrinsics=0 (-) alu=0 (-) instr=2 (phi)
+gm_ideas_logo.frag                 frag   REJECT   0      unsupported: intrinsics=0 (-) alu=10 (fdiv) instr=0 (-)
+gm_ideas_logo_shadow.frag          frag   REJECT   0      unsupported: intrinsics=1 (terminate_if) alu=1 (fdiv) instr=0 (-)
+gm_shading_cel.frag                frag   REJECT   0      unsupported: intrinsics=0 (-) alu=13 (fdot3) instr=0 (-)
+min_discard.frag                   frag   REJECT   0      unsupported: intrinsics=1 (terminate_if) alu=0 (-) instr=0 (-)
+min_discard_uniform.frag           frag   REJECT   0      unsupported: intrinsics=1 (terminate_if) alu=0 (-) instr=0 (-)
+---
+ACCEPT=13 REJECT=21
+n1_glsl: harness OK（真实 GLSL 前端链路可用；逐用例结果见 out/summary.txt）

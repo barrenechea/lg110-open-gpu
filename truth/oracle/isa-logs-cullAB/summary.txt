@@ -1,0 +1,64 @@
+
+==================================================================
+ tools/isa 单测回归（37 个目录，JOBS=1）
+==================================================================
+  [01/37]  PASS       a1         0.0s  ALL A1 SELF-TESTS PASSED
+  [02/37]  PASS       a2         0.0s  ALL A2 SELF-TESTS PASSED
+  [03/37]  PASS       a3         0.0s  ALL A3 SELF-TESTS PASSED
+  [04/37]  PASS       a4         0.0s  === A4 shader-loading wiring self-test PASSED ===
+  [05/37]  PASS       a5         0.0s  ALL A5 SELF-TESTS PASSED
+  [06/37]  PASS       b2         0.0s  === B2 compiler skeleton self-test PASSED ===
+  [07/37]  PASS       b3         0.0s  === B3 NIR walker self-test PASSED ===
+  [08/37]  PASS       b4         0.0s  === B4 register allocation + config self-test PASSED ===
+  [09/37]  PASS       barrier    0.0s  BARRIER SELF-TEST PASSED (dbar + msync(MS_SYNC) 上传屏障)
+  [10/37]  PASS       bl1        1.1s  BL1 blend wiring self-test PASSED
+  [11/37]  PASS       c1         0.0s  C1 submit-container self-test PASSED
+  [12/37]  PASS       c2         0.0s  ALL C2 SELF-TESTS PASSED
+  [13/37]  PASS       c3         0.0s  C3 VA-manager self-test PASSED
+  [14/37]  PASS       c3b        0.0s  C3b resource->VA wiring self-test PASSED
+  [15/37]  PASS       d1         0.0s  D1 fence self-test PASSED
+  [16/37]  PASS       d2         0.0s  D2 readback self-test PASSED
+  [17/37]  PASS       d3         0.0s  D3 sync/prime self-test PASSED
+  [18/37]  PASS       e7         3.0s  34/34 checks passed
+  [19/37]  PASS       g8         1.4s  G8 fence_server_sync/signal self-test PASSED
+  [20/37]  PASS       glsl2nir   0.1s  === glsl2nir self-test PASSED (真实 GLSL -> NIR 落盘) ===
+  [21/37]  PASS       h_extract  0.0s  === h_extract py self-test PASSED ===
+  [22/37]  FAIL       m2a        1.5s  make: *** [Makefile:70：test] 错误 1
+  [23/37]  PASS       m2b        0.1s  ALL M2B SELF-TESTS PASSED (byte-for-byte match with ACO golden)
+  [24/37]  PASS       m2c        2.6s  ALL M2C SELF-TESTS PASSED (RA + scheduler + special regs)
+  [25/37]  PASS       m2ctx      0.0s  ALL M2CTX SELF-TESTS PASSED
+  [26/37]  PASS       m2i        10.9s  === m2i ACO side: 8 compiled, 0 rejected (expected), 0 unexpected ==
+  [27/37]  PASS       m3e6       0.0s  M3/E6 present/syncobj self-test PASSED
+  [28/37]  PASS       m3g8       0.0s  M3/G8 driver-side self-test PASSED
+  [29/37]  PASS       m3x11      0.0s  ALL m3x11 SELF-TESTS PASSED
+  [30/37]  PASS       n1_glsl    0.4s  n1_glsl: harness OK（真实 GLSL 前端链路可用；逐用例结果见 out/summary.txt）
+  [31/37]  PASS       p0b        11.2s  ALL P0B SELF-TESTS PASSED
+  [32/37]  PASS       p1         0.0s  ALL P1 SELF-TESTS PASSED
+  [33/37]  PASS       p3         0.7s  ALL P3 SELF-TESTS PASSED
+  [34/37]  PASS       p4         0.0s  C encoder == Python encoder (byte-for-byte) OK
+  [35/37]  PASS       r4_opmap   0.1s  === r4_opmap py self-test PASSED (57 checks) ===
+  [36/37]  PASS       r5_opmap   0.0s  === r5_opmap py self-test PASSED (34 checks) ===
+  [37/37]  PASS       t4         0.0s  C encoder == Python encoder (byte-for-byte) OK
+------------------------------------------------------------------
+  PASS: 36    FAIL: 1    TOTAL: 37
+==================================================================
+
+失败目录日志摘录（末 15 行）：
+---- m2a (exit 2) ----
+FAIL buffer_store_format_xy:
+  got(2): f8200005 80000000
+  exp(2): f8000005 80000000
+FAIL buffer_store_format_xyzw:
+  got(2): f8200007 80000000
+  exp(2): f8000007 80000000
+OK   buffer_store_dwordx2         (2 words)
+OK   buffer_store_dwordx4         (2 words)
+OK   exp_param0                   (2 words)
+OK   exp_mrt0                     (2 words)
+OK   pipeline_glue(fs)            (4 words)
+
+=== 20/26 cases passed ===
+6 case(s) FAILED
+make: *** [Makefile:70：test] 错误 1
+
+完整日志见: /home/lionude/tmp/7a2000/refs/isa_logs_cullAB

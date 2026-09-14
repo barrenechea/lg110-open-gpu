@@ -1,0 +1,7 @@
+./test_compiler
+  OK   vs_passthrough (5 dwords, byte-for-byte match)
+  OK   vs_passthrough config (40 B) == lg1xx_shader_config
+  OK   fs_constcolor (5 dwords, byte-for-byte match)
+  OK   fs_constcolor config (40 B) == lg1xx_shader_config
+
+=== B2 compiler skeleton self-test PASSED ===

@@ -1,0 +1,326 @@
+The Meson build system
+Version: 1.12.0
+Source dir: <RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/mesa-src
+Build dir: <RETIRED-OLD-WORKSPACE>/lg110-work/runs/scratch/build-recipe/build-hardon
+Build type: cross build
+DEPRECATION: Option "glvnd" value 'false' is replaced by 'disabled'
+Project name: mesa
+Project version: 26.3.0-devel
+C compiler for the host machine: loongarch64-linux-gnu-gcc-16 (gcc 16.0.1 "loongarch64-linux-gnu-gcc-16 (Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]")
+C linker for the host machine: loongarch64-linux-gnu-gcc-16 ld.bfd 2.46
+C++ compiler for the host machine: loongarch64-linux-gnu-g++-16 (gcc 16.0.1 "loongarch64-linux-gnu-g++-16 (Ubuntu 16-20260322-1ubuntu1) 16.0.1 20260322 (experimental) [trunk r16-8246-g569ace1fa50]")
+C++ linker for the host machine: loongarch64-linux-gnu-g++-16 ld.bfd 2.46
+C compiler for the build machine: cc (gcc 15.2.0 "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0")
+C linker for the build machine: cc ld.bfd 2.46
+C++ compiler for the build machine: c++ (gcc 15.2.0 "c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0")
+C++ linker for the build machine: c++ ld.bfd 2.46
+Build machine cpu family: x86_64
+Build machine cpu: x86_64
+Host machine cpu family: loongarch64
+Host machine cpu: loongarch64
+Target machine cpu family: loongarch64
+Target machine cpu: loongarch64
+Checking for size of "void*" : 8 
+runs/cross-accept/hardoff/mesa-src/meson.build:648: WARNING: cannot auto-detect -mtls-dialect when cross-compiling, using compiler default
+Dependency libglvnd for host machine skipped: feature glvnd disabled
+Program glslangValidator found: NO
+Found pkg-config: YES (/usr/bin/pkg-config) 2.5.1
+Run-time dependency libdrm found: YES 2.4.124
+Dependency libva for host machine skipped: feature gallium-va disabled
+Program python3.16 found: NO
+Program python3.15 found: NO
+Program python3.14 found: YES 3.14.4 3.14.4 (/usr/bin/python3.14)
+Fetching value of define "ETIME" : 62 
+Compiler for C supports arguments -gsplit-dwarf: YES 
+Compiler for C supports link arguments -Wl,--gdb-index: NO 
+Checking for function "bswap32" : YES 
+Checking for function "bswap64" : YES 
+Checking for function "clz" : YES 
+Checking for function "clzll" : YES 
+Checking for function "ctz" : YES 
+Checking for function "expect" : YES 
+Checking for function "ffs" : YES 
+Checking for function "ffsll" : YES 
+Checking for function "popcount" : YES 
+Checking for function "popcountll" : YES 
+Checking for function "unreachable" : YES 
+Checking for function "types_compatible_p" : YES 
+Checking for function "__builtin_add_overflow" : YES 
+Checking for function "__builtin_add_overflow_p" : YES 
+Checking for function "__builtin_sub_overflow_p" : YES 
+Checking for function "__builtin_arm_get_fpscr" : NO 
+Checking for function "__builtin_arm_set_fpscr" : NO 
+Checking for function "__builtin_aarch64_get_fpcr" : NO 
+Checking for function "__builtin_aarch64_set_fpcr" : NO 
+Compiler for C supports function attribute const: YES 
+Compiler for C supports function attribute flatten: YES 
+Compiler for C supports function attribute malloc: YES 
+Compiler for C supports function attribute pure: YES 
+Compiler for C supports function attribute unused: YES 
+Compiler for C supports function attribute warn_unused_result: YES 
+Compiler for C supports function attribute weak: YES 
+Compiler for C supports function attribute format: YES 
+Compiler for C supports function attribute packed: YES 
+Compiler for C supports function attribute returns_nonnull: YES 
+Compiler for C supports function attribute alias: YES 
+Compiler for C supports function attribute noreturn: YES 
+Compiler for C supports function attribute optimize: YES 
+Compiler for C supports function attribute cold: YES 
+Compiler for C supports function attribute visibility:hidden: YES 
+Checking if "__uint128_t" compiles: YES 
+Checking for function "reallocarray" : YES 
+Checking for function "fmemopen" : YES 
+Checking if "gc-sections" links: YES 
+Compiler for C supports arguments -Werror=implicit-function-declaration: YES 
+Compiler for C supports arguments -Werror=missing-prototypes: YES 
+Compiler for C supports arguments -Werror=return-type: YES 
+Compiler for C supports arguments -Werror=empty-body: YES 
+Compiler for C supports arguments -Werror=incompatible-pointer-types: YES 
+Compiler for C supports arguments -Werror=int-conversion: YES 
+Compiler for C supports arguments -Wimplicit-fallthrough: YES 
+Compiler for C supports arguments -Wmisleading-indentation: YES 
+Compiler for C supports arguments -Wno-error=maybe-uninitialized: YES 
+Compiler for C supports arguments -Wno-missing-field-initializers: YES 
+Compiler for C supports arguments -Wno-format-truncation: YES 
+Compiler for C supports arguments -Wno-nonnull-compare: YES 
+Compiler for C supports arguments -fno-math-errno: YES 
+Compiler for C supports arguments -fno-trapping-math: YES 
+Compiler for C supports arguments -Qunused-arguments: NO 
+Compiler for C supports arguments -fno-common: YES 
+Compiler for C supports arguments -Wno-unknown-pragmas: YES 
+Compiler for C supports arguments -Wno-microsoft-enum-value: NO 
+Compiler for C supports arguments -Wno-unused-function: YES 
+Compiler for C supports arguments -Werror=format: YES 
+Compiler for C supports arguments -Wformat-security: YES 
+Compiler for C supports arguments -Werror=thread-safety: NO 
+Compiler for C supports arguments -ffunction-sections: YES 
+Compiler for C supports arguments -fdata-sections: YES 
+Compiler for C++ supports arguments -Werror=return-type: YES 
+Compiler for C++ supports arguments -Werror=empty-body: YES 
+Compiler for C++ supports arguments -Wmisleading-indentation: YES 
+Compiler for C++ supports arguments -Wno-error=maybe-uninitialized: YES 
+Compiler for C++ supports arguments -Wno-non-virtual-dtor: YES 
+Compiler for C++ supports arguments -Wno-missing-field-initializers: YES 
+Compiler for C++ supports arguments -Wno-format-truncation: YES 
+Compiler for C++ supports arguments -fno-math-errno: YES 
+Compiler for C++ supports arguments -fno-trapping-math: YES 
+Compiler for C++ supports arguments -Qunused-arguments: NO 
+Compiler for C++ supports arguments -flifetime-dse=1: YES 
+Compiler for C++ supports arguments -Wno-unknown-pragmas: YES 
+Compiler for C++ supports arguments -Wno-microsoft-enum-value: NO 
+Compiler for C++ supports arguments -Werror=format: YES 
+Compiler for C++ supports arguments -Wformat-security: YES 
+Compiler for C++ supports arguments -ffunction-sections: YES 
+Compiler for C++ supports arguments -fdata-sections: YES 
+Compiler for C supports arguments -Wno-override-init: YES 
+Compiler for C supports arguments -Wno-initializer-overrides: NO 
+Compiler for C supports arguments -Werror=pointer-arith: YES 
+Compiler for C supports arguments -Werror=vla: YES 
+Compiler for C supports arguments -Werror=gnu-empty-initializer: NO 
+Compiler for C supports arguments -Wgnu-pointer-arith: NO 
+Compiler for C++ supports arguments -Werror=pointer-arith: YES 
+Compiler for C++ supports arguments -Werror=vla: YES 
+Compiler for C++ supports arguments -Werror=gnu-empty-initializer: NO 
+Compiler for C++ supports arguments -Wgnu-pointer-arith: NO 
+Compiler for C supports arguments -Werror=date-time: YES 
+Compiler for C supports arguments -Werror=gnu-alignof-expression: NO 
+Compiler for C supports arguments -Werror=ignored-qualifiers: YES 
+Compiler for C supports arguments -Werror=implicit-fallthrough: YES 
+Compiler for C supports arguments -Werror=int-conversion: YES (cached)
+Compiler for C supports arguments -Werror=missing-prototypes: YES (cached)
+Compiler for C supports arguments -Werror=pragma-pack: NO 
+Compiler for C supports arguments -Werror=pragma-pack-suspicious-include: NO 
+Compiler for C supports arguments -Werror=sizeof-array-div: YES 
+Compiler for C supports arguments -Werror=string-plus-int: NO 
+Compiler for C supports arguments -Werror=unreachable-code-loop-increment: NO 
+Compiler for C++ supports arguments -D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS: YES 
+Compiler for C++ supports arguments -Werror=date-time: YES 
+Compiler for C++ supports arguments -Werror=gnu-alignof-expression: NO 
+Compiler for C++ supports arguments -Werror=ignored-qualifiers: YES 
+Compiler for C++ supports arguments -Werror=implicit-fallthrough: YES 
+Compiler for C++ supports arguments -Werror=pragma-pack: NO 
+Compiler for C++ supports arguments -Werror=pragma-pack-suspicious-include: NO 
+Compiler for C++ supports arguments -Werror=sizeof-array-div: YES 
+Compiler for C++ supports arguments -Werror=string-plus-int: NO 
+Compiler for C++ supports arguments -Werror=unreachable-code-loop-increment: NO 
+Compiler for C++ supports arguments -Werror=missing-declarations: YES 
+Checking for function "__builtin_ia32_clflushopt" : NO 
+Checking if "GCC atomic builtins" compiles: YES 
+Checking if "GCC atomic builtins required -latomic" links: YES 
+Checking if "GCC 64bit atomics" with dependency  links: YES 
+Library ws2_32 found: NO
+Header "sys/sysmacros.h" has symbol "major" : YES 
+Header "sys/sysmacros.h" has symbol "minor" : YES 
+Header "sys/sysmacros.h" has symbol "makedev" : YES 
+Header "sys/mkdev.h" has symbol "major" : NO 
+Check usable header "sched.h" : YES 
+Checking for function "sched_getaffinity" : YES 
+Check usable header "xlocale.h" : NO 
+Check usable header "linux/futex.h" : YES 
+Check usable header "endian.h" : YES 
+Check usable header "dlfcn.h" : YES 
+Check usable header "sys/shm.h" : YES 
+Check usable header "cet.h" : NO 
+Check usable header "pthread_np.h" : NO 
+Check usable header "poll.h" : YES 
+Check usable header "sys/inotify.h" : YES 
+Check usable header "linux/udmabuf.h" : YES 
+Checking for function "strtof" : YES 
+Checking for function "mkostemp" : YES 
+Checking for function "memfd_create" : YES 
+Checking for function "random_r" : YES 
+Checking for function "flock" : YES 
+Checking for function "strtok_r" : YES 
+Checking for function "getrandom" : YES 
+Checking for function "qsort_s" : NO 
+Checking for function "posix_fallocate" : YES 
+Checking for function "secure_getenv" : YES 
+Checking for function "sysconf" : YES 
+Checking if "GNU qsort_r" links: YES 
+Header "time.h" has symbol "struct timespec" : YES 
+Checking for function "thrd_create" : YES 
+Header "errno.h" has symbol "program_invocation_name" : YES 
+Header "math.h" has symbol "issignaling" : YES 
+Checking for function "posix_memalign" : YES 
+Checking whether type "struct dirent" has member "d_type" : YES 
+Checking if "strtod has locale support" links: YES 
+Checking if "Bsymbolic" links: YES 
+Checking if "version-script" links: YES 
+Checking if "dynamic-list" links: YES 
+Compiler for C supports link arguments -Wl,--build-id=sha1: YES 
+Checking for function "dlopen" : YES 
+Checking for function "dladdr" with dependency : YES 
+Checking for function "dl_iterate_phdr" : YES 
+Checking for function "clock_gettime" : YES 
+Run-time dependency zlib found: YES 1.3.1
+Found CMake: NO
+Run-time dependency libdisplay-info found: NO  (tried pkg-config and cmake)
+Run-time dependency libzstd found: YES 1.5.7
+Run-time dependency threads found: YES
+Checking for function "pthread_setaffinity_np" with dependency threads: YES 
+Run-time dependency expat found: YES 2.7.1
+Library m found: YES
+Run-time dependency libudev found: YES 257
+Dependency llvm(modules: bitwriter, engine, mcdisassembler, mcjit, core, executionengine, scalaropts, transformutils, instcombine) for host machine skipped: feature llvm disabled
+Run-time dependency spirv-tools found: NO  (tried pkg-config and cmake)
+Run-time dependency lua54 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua5.4 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua-5.4 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua53 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua5.3 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua-5.3 found: NO  (tried pkg-config and cmake)
+Run-time dependency lua found: NO  (tried pkg-config and cmake)
+Run-time dependency libelf found: YES 0.192
+Run-time dependency valgrind found: NO  (tried pkg-config)
+Program bison found: YES (<RETIRED-OLD-WORKSPACE>/lg110-work/build/x86-build-tools/sysroot/usr/bin/bison)
+Program bison found: YES 3.8.2 3.8.2 (<RETIRED-OLD-WORKSPACE>/lg110-work/build/x86-build-tools/sysroot/usr/bin/bison)
+Program flex found: YES (<RETIRED-OLD-WORKSPACE>/lg110-work/build/x86-build-tools/sysroot/usr/bin/flex)
+Program ln found: YES (/usr/bin/ln)
+Run-time dependency libunwind found: NO  (tried pkg-config and cmake)
+Run-time dependency xcb found: YES 1.17.0
+Run-time dependency xcb-randr found: YES 1.17.0
+Run-time dependency x11 found: YES 1.8.12
+Run-time dependency xext found: YES 1.3.4
+Run-time dependency xcb-glx found: YES 1.17.0
+Run-time dependency xcb-shm found: YES 1.17.0
+Dependency xcb for host machine found: YES 1.17.0 (cached)
+Run-time dependency xcb-keysyms found: NO  (tried pkg-config and cmake)
+Run-time dependency x11-xcb found: YES 1.8.12
+Run-time dependency xcb-dri3 found: YES 1.17.0
+Run-time dependency xcb-present found: YES 1.17.0
+Dependency xcb-shm for host machine found: YES 1.17.0 (cached)
+Run-time dependency xcb-sync found: YES 1.17.0
+Run-time dependency xshmfence found: YES 1.3.3
+Run-time dependency glproto found: YES 1.4.17
+Run-time dependency xxf86vm found: YES 1.1.4
+Run-time dependency xcb-xfixes found: YES 1.17.0
+Dependency xcb-randr for host machine found: YES 1.17.0 (cached)
+Run-time dependency xrandr found: YES 1.5.4
+Library sensors found: NO
+Program nm found: YES (/usr/bin/nm)
+Program symbols-check.py found: YES (/usr/bin/python3 <RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/mesa-src/bin/symbols-check.py)
+Program install_megadrivers.py found: YES (/usr/bin/python3 <RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/mesa-src/bin/install_megadrivers.py)
+Compiler for C supports arguments -Wno-error: YES 
+Compiler for C supports arguments -Wno-misleading-indentation: YES 
+Program decode.py found: YES (<RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/mesa-src/src/compiler/isaspec/decode.py)
+Program encode.py found: YES (<RETIRED-OLD-WORKSPACE>/lg110-work/runs/cross-accept/hardoff/mesa-src/src/compiler/isaspec/encode.py)
+Found pkg-config: YES (/usr/bin/pkg-config) 2.5.1
+Compiler for C supports link arguments -Wl,--default-symver: YES 
+Configuring dri.sym using configuration
+Checking for function "mincore" : YES 
+Configuring dri.sym using configuration
+Program sphinx-build skipped: feature html-docs disabled
+Build targets in project: 166
+NOTICE: Future-deprecated features used:
+ * 1.12.0: {'"shared_library" keyword argument "name_prefix" of type list'}
+
+mesa 26.3.0-devel
+
+  Directories
+    prefix         : /usr/local
+    libdir         : lib
+    includedir     : include
+
+  Common C and C++ arguments
+    c_cpp_args     :
+
+  OpenGL
+    OpenGL         : YES
+    ES1            : YES
+    ES2            : YES
+    GLVND          : NO
+
+  DRI
+    Platform       : drm
+    Driver dir     : /usr/local/lib/dri
+
+  GLX
+    Enabled        : YES
+    Provider       : dri
+
+  EGL
+    Enabled        : YES
+    Drivers        : builtin:egl_dri2 builtin:egl_dri3
+    Platforms      : x11 surfaceless drm xcb
+    Native platform: x11
+
+  GBM
+    Enabled        : YES
+    External libgbm: NO
+    Backends path  : /usr/local/lib/gbm
+
+  Vulkan
+    Drivers        : NO
+
+  Video
+    Codecs         : all_free av1dec av1enc vp9dec mpeg12dec jpegdec
+    APIs           : NO
+    Encoding       : YES
+
+  LLVM
+    Required       : disabled
+
+  Gallium
+    Enabled        : YES
+    Drivers        : lg1xx softpipe
+    Platforms      : x11 surfaceless drm xcb
+    Frontends      : mesa
+    HUD lm-sensors : NO
+    GFX/Compute    : YES
+
+  Perfetto
+    Enabled        : NO
+
+  Teflon (TensorFlow Lite delegate)
+    Enabled        : NO
+
+  User defined options
+    Cross files    : runs/scratch/build-recipe/loongarch64-cross.txt
+    gallium-drivers: lg1xx,softpipe
+    gallium-va     : disabled
+    glvnd          : false
+    llvm           : disabled
+    platforms      : x11
+    vulkan-drivers : 
+
+Found ninja-1.13.2.git.kitware.jobserver-pipe-1 at /home/lionude/lg110-dev/build/env/x86-tools/bin/ninja

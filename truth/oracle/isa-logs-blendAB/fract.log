@@ -1,0 +1,11 @@
+python3 probe_gpucomp.py fract trunc ceil floor exp2 log2 rcp rsq sqrt > out.txt 2>&1
+  OK   gpucomp 实证 e815b001
+  OK   gpucomp 实证 e815c001
+  OK   gpucomp 实证 e815d001
+  OK   gpucomp 实证 e815f001
+  OK   gpucomp 实证 e8160001
+  OK   gpucomp 实证 e8161001
+  OK   gpucomp 实证 e8162001
+  OK   gpucomp 实证 e8164001
+  OK   gpucomp 实证 e8167001
+=== gpucomp VOP1 浮点族实证 PASSED (9/9 opcode) ===

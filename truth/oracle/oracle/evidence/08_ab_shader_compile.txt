@@ -1,0 +1,33 @@
+# 08 A/B disassembly of the shader-compile entry (expected DIFFERS: the oracle attempt was added), 2026-09-09T17:40:28+08:00
+#    purpose: locate the change; combined with test_oracle ① (env off -> no-op) it bounds the delta.
+  lg1xx_shader_compile.constprop.0  234 insn  DIFFERS    (19e3fc1113da vs e147b7424654)
+2a3
+> lNptr.w     	$tN, $N, N
+3a5,8
+> pNlNuNi   	$tN, N
+> Ni.N      	$tN, $tN, N
+> pNlNuNi   	$sN, N
+> Ni.N      	$sN, $sN, N
+5a11,13
+> st.N        	$sN, $sp, N
+> mNskNqz     	$sN, $sN, $N
+> mNsknNz     	$tN, $tN, $N
+8c16,24
+< Ni.N      	$sN, $sp, N
+---
+> st.N        	$zNro, $sp, N
+> li.w        	$tN, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+> st.N        	$zNro, $sp, N
+12,19c28,35
+< st.N        	$zNro, $sN, N
+< st.N        	$zNro, $sN, N
+< st.N        	$zNro, $sN, N
+< st.N        	$zNro, $sN, N
+< st.N        	$zNro, $sN, N
+< st.N        	$zNro, $sN, N
