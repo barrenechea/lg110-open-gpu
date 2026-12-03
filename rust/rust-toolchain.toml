@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["loongarch64-unknown-linux-gnu"]
+profile = "minimal"

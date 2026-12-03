@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+description = "Build, lint and ABI checks for the lg110-open-gpu Rust workspace"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+lg1xx-uapi = { path = "../lg1xx-uapi" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

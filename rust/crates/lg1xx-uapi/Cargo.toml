@@ -1,0 +1,15 @@
+[package]
+name = "lg1xx-uapi"
+version = "0.1.0"
+description = "Rust mirror of the gsgpu kernel uAPI (gsgpu_drm.h) for the LG110 GPU"
+publish = false
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true

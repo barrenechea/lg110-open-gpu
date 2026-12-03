@@ -12,12 +12,13 @@ The repository is an export of an intermediate research state. Real GPU submissi
 |---|---|
 | `src/kernel/` | Open-source gsgpu kernel driver source in `tree-stride2/` (**in-service attributable source**) and `patches-upstream-adapt/` |
 | `src/userspace/mesa-lg1xx/` | Mesa lg1xx GL driver + winsys + `lg1xx_aco` instruction compiler source |
-| `src/userspace/mesa-integration-patch/` | Full integration patch (dirty-state diff of the Mesa tree, needed to rebuild the Mesa integration) |
+| `src/userspace/mesa-integration-patch/` | Historical full diff of the Mesa tree (2026-09-13). `setup.sh` does not use it: the build comes from `src/userspace/mesa-lg1xx/` |
 | `truth/isa/` | **ISA truth tables** (3669 InstBits entries, reproducible) |
 | `truth/oracle/` | Golden targets (closed-source stack comparison baseline, ISA logs, r5/p4 recorder source) |
 | `truth/rules/` + `truth/knowledge/` | Reproducible gate scripts + knowledge documents (topics/findings) |
 | `bridge/ddx/` | DDX `xf86-video-loongson` (public MIT) + playbook scripts |
 | `bridge/libdrm-gsgpu/` | libdrm + gsgpu API (glue layer, includes patch `0001-add-gsgpu-API-for-libdrm-2.4.134.patch`) |
+| `rust/` | Rust port workspace: `lg1xx-uapi` (gsgpu uAPI, checked against the kernel header) and `xtask` ([README](rust/README.md)) |
 | `build/recipes/` | Build recipes, the dev environment script and a command archive |
 | `firmware/` | `lg100_cp.bin` (in-service version) + license text |
 | `demos/` | Real-hardware verification tools: `GLSHIM.c` · `CORNER.c` · `SHOW.c` + evidence images ([manual](https://github.com/barrenechea/lg110-open-gpu/wiki/Demos)) |
@@ -47,6 +48,7 @@ The narrative documents live in the wiki:
 | Mesa lg1xx / lg1xx_aco (src/userspace) | MIT |
 | Kernel gsgpu (src/kernel, vendor/kernel-gpl) | GPL-2.0 |
 | DDX xf86-video-loongson (bridge/ddx) | Public MIT |
+| Rust workspace (rust/) | MIT |
 | lg100_cp.bin (firmware/) | Loongson EULA (Linux Exception allows unmodified redistribution, see `firmware/LOONGGPU-firmware-EULA.txt`) |
 
 ## Acknowledgements
