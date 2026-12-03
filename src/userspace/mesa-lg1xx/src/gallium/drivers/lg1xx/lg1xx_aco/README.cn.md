@@ -1,5 +1,7 @@
 # lg1xx_aco — ACO 骨架（LG1xx 编码层替换）
 
+[English](README.md) | 简体中文
+
 M2a 交付：把 `src/amd/compiler/`（ACO）的「NIR→GCN SSA/指令选择/调度/RA」语义层
 结构复刻到 LG1xx 驱动内，编码层整块换成 `lg1xx_encoder`。
 

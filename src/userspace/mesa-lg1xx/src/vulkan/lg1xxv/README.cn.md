@@ -1,5 +1,7 @@
 # lg1xxv — LG110 (7A2000) Vulkan ICD（V1.0 + V1.1 + V1.0 结构铺陈增量）
 
+[English](README.md) | 简体中文
+
 这是 Loongson 7A2000 集成 GPU（LG110）开源驱动项目「硬超越」方向的最小 Vulkan
 loader 驱动。目标分两步：
 

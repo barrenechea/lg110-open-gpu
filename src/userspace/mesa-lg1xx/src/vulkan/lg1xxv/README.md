@@ -1,6 +1,6 @@
 # lg1xxv: LG110 (7A2000) Vulkan ICD (V1.0 + V1.1 + V1.0 structural layout increment)
 
-> English translation of [README.cn.md](README.cn.md), the Chinese original. If they differ, the original wins.
+English | [简体中文](README.cn.md)
 
 This is the minimal Vulkan loader driver for the "hard surpass" direction of the open-source driver project for the Loongson 7A2000 integrated GPU (LG110).
 The goal comes in two steps:

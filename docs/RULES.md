@@ -1,5 +1,5 @@
 # RULES.md: development discipline (9 rules | violation = failure)
-> English translation of [RULES.cn.md](RULES.cn.md), the Chinese original. If they differ, the original wins.
+English | [简体中文](RULES.cn.md)
 
 > Every rule comes from a real incident. The full incident narratives of the old 14-rule version were not part of the public export.
 

@@ -1,6 +1,6 @@
 # lg1xx_aco: ACO skeleton (LG1xx encoding layer replacement)
 
-> English translation of [README.cn.md](README.cn.md), the Chinese original. If they differ, the original wins.
+English | [简体中文](README.cn.md)
 
 M2a deliverable: structurally replicate the "NIR→GCN SSA / instruction selection / scheduling / RA" semantic layer of `src/amd/compiler/` (ACO)
 inside the LG1xx driver, and swap out the whole encoding layer for `lg1xx_encoder`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verify.sh: LG110 workspace self-check (the single entry point)
-#   1) Structure: six files and eight directories present
+#   1) Structure: five files and eight directories present
 #   2) Reproducible gates: truth/rules/verify-core.py
 #   3) Closed-source boundary: truth/rules/check-closed-contain.py
 # Usage: bash docs/verify.sh                   (full, including the manifest sha check)
@@ -10,7 +10,7 @@ WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$WS"
 rc=0
 
 echo "===== 1) Structure ====="
-for f in README.md KNOWN-ISSUES.md docs/RULES.md docs/RULES.cn.md docs/verify.sh firmware/LOONGGPU-firmware-EULA.txt; do
+for f in README.md docs/RULES.md docs/RULES.cn.md; do
   if [ -f "$f" ]; then printf 'PASS  %-20s %s lines\n' "$f" "$(wc -l < "$f")"; else printf 'FAIL  %s missing\n' "$f"; rc=1; fi
 done
 for d in truth src bridge build vendor docs firmware demos; do

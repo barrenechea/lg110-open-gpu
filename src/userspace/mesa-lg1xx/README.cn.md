@@ -1,5 +1,7 @@
 # driver-src/ · lg1xx 驱动源码快照（保护性 vendoring）
 
+[English](README.md) | 简体中文
+
 > **为什么存在这个目录**：`lg1xx` 驱动源码原本只存在于 `refs/mesa-modern/`，而
 > `refs/` 被外层仓库 `.gitignore` 忽略；更关键的是 **`refs/mesa-modern` 本身是一个
 > 独立的嵌套 git 仓库**（upstream mesa 的 `blob:none` 部分克隆），外层仓库

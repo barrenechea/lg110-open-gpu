@@ -1,6 +1,6 @@
 # driver-src/ · lg1xx driver source snapshot (protective vendoring)
 
-> English translation of [README.cn.md](README.cn.md), the Chinese original. If they differ, the original wins.
+English | [简体中文](README.cn.md)
 
 > **Why this directory exists**: the `lg1xx` driver source originally lived only in `refs/mesa-modern/`, and
 > `refs/` is ignored by the outer repository's `.gitignore`. More importantly, **`refs/mesa-modern` is itself an
