@@ -5,7 +5,7 @@ meta	opt2_patch	8897ace4a09a17970590124b984a767cafad433090cc576cce2b947d7c440f82
 meta	p2_patch_superseded	d615073bc2735eff58f90f6c828420fc1a04b1c801b965d4626b4ac6e937f204
 meta	p9_patch	536cef11004bdd2e57c9e258e905e3fae062470ac3e173cb5d56e48c7da4d5e6
 meta	p10_patch	6e2018fb5eeadd0fe872fd392ac1db90724f9b4054520353dd0b47cb7965342f
-meta	note	P2 backed out before OPT-2 (OPT-2 supersedes it); see CONFLICT.md
+meta	note	P2 backed out before OPT-2 (OPT-2 supersedes it); see CONFLICT.cn.md
 meta	step_string_opt12	P1,P3,P4,P5,P6,P7,P8 (P2 backed out) -> OPT-1 -> OPT-2
 meta	step_string_full	P1,P3,P4,P5,P6,P7,P8 -> OPT-1 -> OPT-2 -> P9 -> P10 (build order; hunks are disjoint/commutative)
 meta	toolchain_note	loongarch64-linux-gnu-gcc-16 (tree build.ninja default); in-service combined .comment is GCC 16.0.1 too

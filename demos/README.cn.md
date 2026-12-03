@@ -99,11 +99,11 @@ B GL(0,0)=(200,50,50)   ← FBO 正确
 
 ## 文档
 
-- `RESULT-T0.md` — T0 任务三行式结论文档（离屏真提交 + 146 首轮结论）
-- `SHOW-GLMARK2.md` — glmark2 硬件真跑全证据（时间线、146 归因、X 判定、sha 清单）
+- `RESULT-T0.cn.md` — T0 任务三行式结论文档（离屏真提交 + 146 首轮结论）
+- `SHOW-GLMARK2.cn.md` — glmark2 硬件真跑全证据（时间线、146 归因、X 判定、sha 清单）
 
 ## 环境要求（跑 GLSHIM）
 
 - LG110/7A2000，内核带开源 gsgpu
-- lg1xx 前缀库就绪（`LD_LIBRARY_PATH`+`__EGL_VENDOR_LIBRARY_DIRS`+`MESA_LOADER_DRIVER_OVERRIDE=gsgpu` 等，参照 `RESULT-T0.md` 的复算命令）
+- lg1xx 前缀库就绪（`LD_LIBRARY_PATH`+`__EGL_VENDOR_LIBRARY_DIRS`+`MESA_LOADER_DRIVER_OVERRIDE=gsgpu` 等，参照 `RESULT-T0.cn.md` 的复算命令）
 - 任何 X 桌面（回填窗口用；X 本身用什么驱动无关紧要）

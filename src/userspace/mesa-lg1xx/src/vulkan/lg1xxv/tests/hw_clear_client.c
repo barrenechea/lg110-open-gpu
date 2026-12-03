@@ -43,7 +43,7 @@
  * Build & run:
  *   make hw_clear_client            (builds build/hw_clear_client)
  *   make check                      (builds + runs it OFFLINE, no /dev/dri)
- *   # real machine (see RUNBOOK.md §4):
+ *   # real machine (see RUNBOOK.cn.md §4):
  *   LG1XXV_HW=1 ./build/hw_clear_client ./libvulkan_lg1xx.so 2>&1 | tee /tmp/hw-clear.log
  */
 #include <stdio.h>

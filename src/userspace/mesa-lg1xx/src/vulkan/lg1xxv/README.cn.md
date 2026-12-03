@@ -8,7 +8,7 @@ loader 驱动。目标分两步：
 2. **V1.0 增量（本目录本轮）**：把「graphics clear 到离屏」里程碑的**结构**铺陈出来 ——
    device/queue 族/内存类型/image/command pool 的完整对象图，把「复用 DRAW#1 清屏」
    设计成 `lg1xxv_clear.{h,c}` 接口（winsys 依赖最小 C 接口 + 桩 + V1.2 注释），并写下
-   `V1.0-to-V1.2-接线清单.md`。**仍然零 GPU、零 `/dev/dri`、零 commit。**
+   `V1.0-to-V1.2-WIRING-CHECKLIST.cn.md`。**仍然零 GPU、零 `/dev/dri`、零 commit。**
 
 对应设计文档 `驱动/M5-vulkan/Vulkan可行性设计与路线.md` §5.1 的 V1.0 / V1.1 / V1.2 里程碑。
 
@@ -41,7 +41,7 @@ src/vulkan/lg1xxv/
 ├── lg1xxv_icd.loongarch64.json  # （make 生成，含绝对路径，gitignore）
 ├── Makefile                  # 独立构建（gcc，无需 meson）
 ├── meson.build               # 独立 meson 项目（可选，等价构建）
-├── V1.0-to-V1.2-接线清单.md  # V1.0→V1.2 逐条接线（winsys / DRAW#1 / 内存 / 构建）
+├── V1.0-to-V1.2-WIRING-CHECKLIST.cn.md  # V1.0→V1.2 逐条接线（winsys / DRAW#1 / 内存 / 构建）
 ├── tests/smoke_test.c        # 离线自测：dlopen + 入口点 + 对象创建 + clear 到离屏读回
 ├── tests/clear_selftest.c    # 离线字节级自测：CB SRD / h13-h14 / BGRA8 金样
 └── README.md
@@ -186,11 +186,11 @@ vulkaninfo 2>&1 | grep -i lg1xx
 | `vkCreateCommandPool` / `vkDestroyCommandPool` / `vkAllocateCommandBuffers` / `vkFreeCommandBuffers` / `vkBeginCommandBuffer` / `vkEndCommandBuffer` | ✅ |
 | `vkCmdClearColorImage` / `vkQueueSubmit` / `vkQueueWaitIdle` / `vkDeviceWaitIdle` | ✅（**V1.0 主机模拟 clear**；V1.2 换 `lg1xxv_clear_submit` DRAW#1） |
 | **clear 路径接口** `lg1xxv_clear.{h,c}` + `lg1xxv_winsys.{h,c}` | ✅（h13/h14 字节 + CB SRD 编码 + 桩提交，全部标注「V1.2 接 lg1xx winsys」） |
-| **V1.0→V1.2 接线清单** | ✅（`V1.0-to-V1.2-接线清单.md`，逐条 file:line） |
+| **V1.0→V1.2 接线清单** | ✅（`V1.0-to-V1.2-WIRING-CHECKLIST.cn.md`，逐条 file:line） |
 
 ### 待办（下一里程碑）
 
-> 逐条接线点（winsys/DRAW#1/内存/构建）已收敛到 `V1.0-to-V1.2-接线清单.md`；下表是里程碑级摘要。
+> 逐条接线点（winsys/DRAW#1/内存/构建）已收敛到 `V1.0-to-V1.2-WIRING-CHECKLIST.cn.md`；下表是里程碑级摘要。
 
 | 项 | 里程碑 | 说明 |
 |---|---|---|

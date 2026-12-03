@@ -96,7 +96,7 @@
 
 **方法**：GLSHIM 在每次 `XPutImage → XFlush` 后立即 `XGetImage` 逐像素回读比对（800×600=47.0 万像素/帧）。
 
-**结果**：`gm2v7b.stderr`（脱敏后 `demos/SHOW-GLMARK2.md` 所引）中 **147 条 XVERIFY 全部 `diffs=0`、bad=0** —— X 服务器对发出的字节 1:1 无损显示。
+**结果**：`gm2v7b.stderr`（脱敏后 `demos/SHOW-GLMARK2.cn.md` 所引）中 **147 条 XVERIFY 全部 `diffs=0`、bad=0** —— X 服务器对发出的字节 1:1 无损显示。
 
 **推论**：镜像/黑带/全黑/纹理错误全部存在于「发给 X 之前的 GPU 输出像素」里；黑带与全黑亦在 sent-*.ppm 原始字节中确认。桌面合成器全程正常。
 

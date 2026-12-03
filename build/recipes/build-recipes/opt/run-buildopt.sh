@@ -7,7 +7,7 @@
 #   P2 (proposed-pipe-fence-timeout.patch) paints the capped logic *inside*
 #   lg1xx_pipe_fence_finish; OPT-2 supersedes it (same gate/impl, but bounded impl in a
 #   NEW function and gate-select install, so gate-off is byte-identical to baseline).
-#   P2 is therefore backed out before OPT-2 is applied -- see CONFLICT.md.
+#   P2 is therefore backed out before OPT-2 is applied -- see CONFLICT.cn.md.
 #
 # Writes ONLY under runs/scratch/orch-buildopt/.  Shared build tree is reverted to BASE
 # and RESTORE_*_OK evidence is emitted (same discipline as orch-buildv0/run-buildv0.sh).
@@ -191,7 +191,7 @@ loongarch64-linux-gnu-readelf -rW "$ART" > "$E/combined-relocs.txt"
 snap INS-COMBINED
 saveobjs INS-COMBINED
 
-log "=== back out P2 (OPT-2 supersedes it; see CONFLICT.md) ==="
+log "=== back out P2 (OPT-2 supersedes it; see CONFLICT.cn.md) ==="
 cp -a "$SCREEN" "$E/screen-postP8.c"
 rev "$NB/proposed-pipe-fence-timeout.patch" "$MS"
 cp -a "$SCREEN" "$E/screen-postP8-minusP2.c"
@@ -440,7 +440,7 @@ restore_base
   printf 'meta\tp2_patch_superseded\t%s\n' "$(sha "$NB/proposed-pipe-fence-timeout.patch")"
   printf 'meta\tp9_patch\t%s\n' "$(sha "$V/proposed-vafix6.patch")"
   printf 'meta\tp10_patch\t%s\n' "$(sha "$V0/proposed-v0-clobber-fix.patch")"
-  printf 'meta\tnote\tP2 backed out before OPT-2 (OPT-2 supersedes it); see CONFLICT.md\n'
+  printf 'meta\tnote\tP2 backed out before OPT-2 (OPT-2 supersedes it); see CONFLICT.cn.md\n'
   printf 'meta\tstep_string_opt12\tP1,P3,P4,P5,P6,P7,P8 (P2 backed out) -> OPT-1 -> OPT-2\n'
   printf 'meta\tstep_string_full\tP1,P3,P4,P5,P6,P7,P8 -> OPT-1 -> OPT-2 -> P9 -> P10 (build order; hunks are disjoint/commutative)\n'
   printf 'meta\ttoolchain_note\tloongarch64-linux-gnu-gcc-16 (tree build.ninja default); in-service combined .comment is GCC 16.0.1 too\n'

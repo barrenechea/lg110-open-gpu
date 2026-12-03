@@ -13,7 +13,7 @@ M2a 交付：把 `src/amd/compiler/`（ACO）的「NIR→GCN SSA/指令选择/�
 | `lg1xx_aco_ra.*` | `aco_register_allocation.cpp` | 寄存器分配（现为恒等分配） |
 | `lg1xx_aco_assembler.*` | `aco_assembler.cpp` | **编码层：语义 op → `lg1xx_enc_*()`** |
 | `lg1xx_aco_pipeline.*` | `aco_interface.cpp` | 管线胶水：isel→sched→ra→assemble |
-| `接口切分说明.md` | — | 可复用/必换/编码器接口三清单 |
+| `INTERFACE-SPLIT.cn.md` | — | 可复用/必换/编码器接口三清单 |
 
 ## 边界
 

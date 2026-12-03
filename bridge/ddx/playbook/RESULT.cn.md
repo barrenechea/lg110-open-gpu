@@ -15,7 +15,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `PLAYBOOK-DESKTOP-X.md` | **可照跑清单**：DDX 选择 + 最小 `xorg.conf.d` + 闭源 DDX 逐条排除论证 + 有序启停（S0–S5，逐步判据/停手点/禁止项）+ DRI3/PRIME 十条验收（含假绿识别）+ 两条拓扑 A/B + 一页纸命令序列 |
+| `PLAYBOOK-DESKTOP-X.cn.md` | **可照跑清单**：DDX 选择 + 最小 `xorg.conf.d` + 闭源 DDX 逐条排除论证 + 有序启停（S0–S5，逐步判据/停手点/禁止项）+ DRI3/PRIME 十条验收（含假绿识别）+ 两条拓扑 A/B + 一页纸命令序列 |
 | `acceptance.sh` | **验收闸**：`--preflight`（能力探测）/`--verify --topology A\|B` /`--all`/`--selftest`；幂等、只读、零节点写入；ssh **一律 `-F /dev/null`**；产物 `accept/<UTC>/{raw/**,REPORT.md,VERDICT.txt}` |
 | `stub-node.sh` | `acceptance.sh --selftest` 用的离线假节点（与 `desktop-route-a/stub-node.sh` 同件，逐字节相同 sha `7c17b201…`） |
 | `SELFTEST-OUTPUT-acceptance.txt` | 自证原文（`bash -n` ×2 + 11 项断言） |
@@ -116,7 +116,7 @@ libdrm 直读 CRTC/connector、`/proc/<kwin>/maps` 的**在役 sha**、dmesg 锁
 | 2. 有序启停（`stop sddm → 验退净/卡释放 → insmod → 起 X`） | `PLAYBOOK §2` S1–S4（判据/期望/停手点）+ §2.2 禁止项 8 条 |
 | 3. DRI3/PRIME 验收（`xdpyinfo`/`glxinfo -B`/`xrandr --listproviders`/`DRI_PRIME`） | `PLAYBOOK §3` V1–V10 + §3.4 假绿 6 条；`acceptance.sh --verify` 自动跑 |
 | 4. 与 lsdc 的关系：两条拓扑 A/B + 各自配置与判据 | `PLAYBOOK §4.1/§4.2/§4.3`（含 `PrimaryGPU` 判据表） |
-| 交付 `PLAYBOOK-DESKTOP-X.md` / `acceptance.sh`（幂等、`--selftest` 过、ssh 一律 `-F /dev/null`）/ `RESULT.md` | ✅ 三件 + `stub-node.sh` + `SELFTEST-OUTPUT-acceptance.txt` |
+| 交付 `PLAYBOOK-DESKTOP-X.cn.md` / `acceptance.sh`（幂等、`--selftest` 过、ssh 一律 `-F /dev/null`）/ `RESULT.md` | ✅ 三件 + `stub-node.sh` + `SELFTEST-OUTPUT-acceptance.txt` |
 | ⛔ 离线：不 ssh 节点 / 不改 `refs/**` / 不改 `dispatch.md` / 不 push | ✅（本轮**零 ssh**；只读文件） |
 
 ---

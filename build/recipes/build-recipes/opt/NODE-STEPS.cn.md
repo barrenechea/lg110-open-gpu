@@ -1,4 +1,4 @@
-# NODE-STEPS.md — orch-buildopt 阶段二优化件（节点装件 + A/B 矩阵）
+# NODE-STEPS.cn.md — orch-buildopt 阶段二优化件（节点装件 + A/B 矩阵）
 
 > ⛔⛔ **前置铁律：阶段一（fault 家族 / ZERO-ERROR）未达成前，本件（opt12 / full）不得作为验收件。**
 > OPT-1/OPT-2 是**性能 / 可恢复性**项：阶段一未达成时桌面仍可能 fault、黑屏、ring timeout，
@@ -12,7 +12,7 @@
   | `opt12` | **纯性能件**：P1..P8(-P2) + OPT-1 + OPT-2 | `598d3426699bb201e886c5dae8e31796cdd8af9b3e4466d34d586772bfa2d483` | `109805712` | `684dfd87201bb2db7bddf1171b72180c1d83a8ea5be3e65d6835212b3892fd83` | `eada50e3e8553e9001ca6f876017665148726370` |
   | `full`  | **全合件**：上面 + P9(VAFIX-6) + P10(FS v0 修复) | `14d1d787ed11d1685e1679a1e7258e313546f733bbbe4425fd46d2bc5b429ffb` | `109818248` | `b8ee51eec06e5fd4d451f93c7d89f90fa0048df283fe97adf4e71a2c60ac4fe0` | `6a7e57698503b0a724de5b1a211aaaeb27023a93` |
 - 路径：`runs/scratch/orch-buildopt/out/libgallium-26.3.0-devel.inservice-{opt12-<sha>,vafix6-v0fix-opt12-<sha>}.so`
-- **P2 已被 OPT-2 取代**（同一门、逐字实现；门关时安装基线函数本体）——见 `CONFLICT.md §C1`。
+- **P2 已被 OPT-2 取代**（同一门、逐字实现；门关时安装基线函数本体）——见 `CONFLICT.cn.md §C1`。
 
 ---
 

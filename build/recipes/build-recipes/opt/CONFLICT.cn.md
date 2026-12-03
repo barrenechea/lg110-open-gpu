@@ -1,4 +1,4 @@
-# CONFLICT.md — orch-buildopt 合并冲突登记与处置（P2 vs OPT-2、基线 drift、工具链）
+# CONFLICT.cn.md — orch-buildopt 合并冲突登记与处置（P2 vs OPT-2、基线 drift、工具链）
 
 本文件记录把 `orch-optpatch` 的两份阶段二优化补丁并进**合并件**（P1..P8）时实际遇到的三处冲突，
 以及各自的处置与可复现证据。所有结论均在本构建树（`runs/scratch/orch-build-combined/work/acobuild`）上取得。

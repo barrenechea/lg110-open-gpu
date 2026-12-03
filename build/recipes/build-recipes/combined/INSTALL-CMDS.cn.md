@@ -1,4 +1,4 @@
-# INSTALL-CMDS.md — node install / rollback for the combined .so
+# INSTALL-CMDS.cn.md — node install / rollback for the combined .so
 
 ## ⚠ 风险（置顶，必读）
 
