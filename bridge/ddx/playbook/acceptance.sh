@@ -28,6 +28,7 @@ ROOT="${ROOT:-$REPO/runs/scratch/ddx-route-a}"
 NODE="${NODE:-lionude@<testbed-node>}"
 PREFIX="${PREFIX:-/home/lionude/.local/opt/lg1xx/lib/loongarch64-linux-gnu}"
 INS_SHA="${INS_SHA:-636705d0835f0e1662b6181659c28383eb7436ba47db78467d082dccce083ed6}"
+LIBGALLIUM="${LIBGALLIUM:-libgallium-26.3.0-devel}"
 INS_SIZE="${INS_SIZE:-110233032}"
 # 我方驱动 renderer 名（唯一权威"我方被选用"字符串；来自 lg1xx 的 screen name）
 OUR_RENDERER_RE="${OUR_RENDERER_RE:-Loongson LG110}"
@@ -71,7 +72,7 @@ ck(){ # id status detail
 if [ "$SELFTEST" = 1 ]; then
   rc=0; bash -n "$0" || rc=1
   echo "SELFTEST bash_n=$( [ $rc = 0 ] && echo rc0 || echo FAIL )"
-  STMP="$(mktemp -d /tmp/ddxacc.XXXXXX)"; trap 'rm -rf "$STMP"' EXIT
+  STMP="$(mktemp -d /tmp/ddxacc.XXXXXX)"; trap 'rm -rf "${STMP:?}"' EXIT
   cat > "$STMP/stubssh" <<'STUB'
 #!/usr/bin/env bash
 # 剥掉 ssh 选项，末位实参 = 远端命令
@@ -94,7 +95,7 @@ STUB
     printf 'Providers: number : 1\nProvider 0: id: 0x45 cap: 0x9, Source Output, Sink Offload crtcs: 2 outputs: 2 associated providers: 1 name:modesetting\n' > "$d/state/canned/providers"
     printf 'OpenGL renderer string: llvmpipe (LLVM 17.0.6, 128 bits)\nOpenGL version string: 4.5 (Compatibility Profile) Mesa 25.0.7\n' > "$d/state/canned/glx_plain"
     printf 'OpenGL renderer string: Loongson LG110 (7A2000 gsgpu)\nOpenGL version string: 4.5 (Compatibility Profile) Mesa 26.3.0-devel\n' > "$d/state/canned/glx_prefix"
-    printf 'kwin_our_libgallium=1\nplasma_our_libgallium=1\nkwin_system_mesa=0\nkwin_our_sha=%s\n' "$INS_SHA" > "$d/state/canned/comp"
+    printf 'kwin_our_libgallium=1\nplasma_our_libgallium=1\nkwin_system_mesa=0\nkwin_our_map=7f00-7f10\n' > "$d/state/canned/comp"
     printf '' > "$d/state/canned/dmesg_added"
     printf 'modesetting=TearFree ShadowFB PageFlip kmsdev DRI AccelMethod PrimaryGPU\n' > "$d/state/canned/ddx_opts"
     printf 'tool_glxinfo=yes\ntool_xrandr=yes\ntool_xdpyinfo=yes\n' > "$d/state/canned/tools"
@@ -261,7 +262,7 @@ for d in (\"/dev/dri/card0\",\"/dev/dri/card1\"):
   printf '%s\n' "$dr2" > "$OUT/raw/drmres-after.txt"
   ck C4_drm_resources "$(printf '%s' "$dr2" | grep -qE 'card[0-9] crtcs=[1-9]' && echo PASS || echo FAIL)" "至少一张卡有 CRTC+connector（见 raw）"
 
-  cp2="$(n_can comp 'K=$(pgrep -x kwin_x11 | head -1); P=$(pgrep -x plasmashell | head -1); echo "kwin_our_libgallium=$(grep -c libgallium-26.3.0-devel /proc/$K/maps 2>/dev/null || echo 0)"; echo "plasma_our_libgallium=$(grep -c libgallium-26.3.0-devel /proc/$P/maps 2>/dev/null || echo 0)"; echo "kwin_system_mesa=$(grep -c "libgallium-25.0.7" /proc/$K/maps 2>/dev/null || echo 0)"; echo "kwin_our_sha=$(awk "/libgallium-26.3.0-devel/{print \$1; exit}" /proc/$K/maps 2>/dev/null | head -1)"')"
+  cp2="$(n_can comp 'K=$(pgrep -x kwin_x11 | head -1); P=$(pgrep -x plasmashell | head -1); echo "kwin_our_libgallium=$(grep -cF '"$(printf %q "$LIBGALLIUM")"' /proc/$K/maps 2>/dev/null || true)"; echo "plasma_our_libgallium=$(grep -cF '"$(printf %q "$LIBGALLIUM")"' /proc/$P/maps 2>/dev/null || true)"; echo "kwin_system_mesa=$(grep -c "libgallium-25.0.7" /proc/$K/maps 2>/dev/null || true)"; echo "kwin_our_map=$(awk -v lib='"$(printf %q "$LIBGALLIUM")"' "index(\$0, lib){print \$1; exit}" /proc/$K/maps 2>/dev/null | head -1)"')"
   printf '%s\n' "$cp2" > "$OUT/raw/compositor.txt"; printf '%s\n' "$cp2" | sed 's/^/  /'
   ck C10_compositor_our_mesa "$(printf '%s' "$cp2" | grep -qE 'kwin_our_libgallium=[1-9]' && printf '%s' "$cp2" | grep -q 'kwin_system_mesa=0' && echo PASS || echo FAIL)" "kwin 映射我方 libgallium ∧ 不映射系统 25.0.7"
 

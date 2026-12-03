@@ -19,14 +19,15 @@
 # SOFTWARE.
 
 
-libdrm_nouveau = shared_library(
+libdrm_nouveau = library(
   'drm_nouveau',
   [files( 'nouveau.c', 'pushbuf.c', 'bufctx.c', 'abi16.c'), config_file],
   c_args : libdrm_c_args,
+  gnu_symbol_visibility : 'hidden',
   include_directories : [inc_root, inc_drm],
   link_with : libdrm,
   dependencies : [dep_threads, dep_atomic_ops],
-  version : '2.0.0',
+  version : '2.@0@.0'.format(patch_ver),
   install : true,
 )
 
@@ -34,6 +35,8 @@ ext_libdrm_nouveau = declare_dependency(
   link_with : [libdrm, libdrm_nouveau],
   include_directories : [inc_drm, include_directories('.')],
 )
+
+meson.override_dependency('libdrm_nouveau', ext_libdrm_nouveau)
 
 install_headers('nouveau.h', subdir : 'libdrm/nouveau')
 install_headers(
@@ -43,17 +46,18 @@ install_headers(
 )
 
 pkg.generate(
+  libdrm_nouveau,
   name : 'libdrm_nouveau',
-  libraries : libdrm_nouveau,
   subdirs : ['.', 'libdrm', 'libdrm/nouveau'],
-  version : meson.project_version(),
-  requires_private : 'libdrm',
   description : 'Userspace interface to nouveau kernel DRM services',
 )
 
 test(
-  'nouveau-symbol-check',
-  prog_bash,
-  env : env_test,
-  args : [files('nouveau-symbol-check'), libdrm_nouveau]
+  'nouveau-symbols-check',
+  symbols_check,
+  args : [
+    '--lib', libdrm_nouveau,
+    '--symbols-file', files('nouveau-symbols.txt'),
+    '--nm', prog_nm.full_path(),
+  ],
 )

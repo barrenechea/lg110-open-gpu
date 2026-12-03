@@ -1,57 +1,24 @@
-# driver-src/ · lg1xx driver source snapshot (protective vendoring)
+# `src/userspace/mesa-lg1xx/` · the lg1xx Mesa overlay
 
 English | [简体中文](README.cn.md)
 
-> **Why this directory exists**: the `lg1xx` driver source originally lived only in `refs/mesa-modern/`, and
-> `refs/` is ignored by the outer repository's `.gitignore`. More importantly, **`refs/mesa-modern` is itself an
-> independent nested git repository** (a `blob:none` partial clone of upstream mesa), so running
-> `git add` from the outer repository on any single file inside it is a **silent no-op**. Measured:
-> `git add --dry-run refs/mesa-modern/src/gallium/drivers/lg1xx/lg1xx_context.c`
-> produces no output, and inside the nested repository these paths are also `??` untracked.
-> Conclusion: leave `.gitignore` alone (changing it would not help, and it would risk `git add -A` pulling the whole 208 MB
-> nested repository in as a gitlink). Instead, **vendor a snapshot of the source into the outer repository**.
->
-> Also, **0 of the `patches/*.patch` patches contain `new file mode`** ⇒ the patch set can only be applied when the base
-> exists and **cannot rebuild the driver from scratch**. So this "base snapshot + patch set" pair needs both halves.
+The lg1xx driver as an overlay on upstream Mesa: the files it adds, plus `plumbing.patch` for the upstream files it changes. It is not a full Mesa tree.
 
 ## Contents
 
 | Path | Description |
 |---|---|
-| `base-commit.txt` | The upstream mesa commit this snapshot corresponds to: `86158b8c7467cadcd24f8a8cf02aa3bc748f7e3f` (nested repository `refs/mesa-modern`, branch `main`) |
-| `src/gallium/drivers/lg1xx/` | Gallium driver body, 39 files (including the `lg1xx_aco/` subdirectory) |
-| `src/gallium/winsys/lg1xx/drm/` | winsys backend, 6 files + `.gitignore` |
-| `src/vulkan/lg1xxv/` | Experimental standalone Vulkan driver (**not covered by any patch**), 44 source files. `build/` and `*.so`/`*.o` removed |
-| `include/drm-uapi/loonggpu_drm.h` | Kernel uapi header (33106 B). In the nested repository it is a **new untracked** file, with no other copy |
-| `plumbing.patch` | Local changes to upstream tracked files: 8 files / +34 −2 (meson wiring, drm_helper, pipe-loader, etc.) |
-| `MANIFEST.sha256` | sha256 list of every file in this directory |
+| `base-commit.txt` | The upstream mesa commit the overlay builds on (Mesa 26.3.1, gate G9 checks the dev env tree is at it). The hardware results in [Known Issues](https://github.com/barrenechea/lg110-open-gpu/wiki/Known-Issues) and [Demos](https://github.com/barrenechea/lg110-open-gpu/wiki/Demos) were measured on the earlier base `86158b8c7467cadcd24f8a8cf02aa3bc748f7e3f` (branch `main`, 26.3.0-devel) |
+| `src/gallium/drivers/lg1xx/` | Gallium driver body (including the `lg1xx_aco/` subdirectory) |
+| `src/gallium/winsys/lg1xx/drm/` | winsys backend |
+| `src/vulkan/lg1xxv/` | Experimental standalone Vulkan driver. Source only: it is not built (`vulkan-drivers` stays empty, gate C3). `build/` and `*.so`/`*.o` removed |
+| `include/drm-uapi/loonggpu_drm.h` | Mesa's copy of the gsgpu kernel uAPI under `LOONGGPU` names, with extra ioctls. The kernel header `src/kernel/tree-stride2/kernel-staging/include/uapi/drm/gsgpu_drm.h` is the owner. Only `GEM_CREATE` is cross-checked against it today (the Mesa Rust probe) |
+| `plumbing.patch` | Local changes to upstream tracked files (meson wiring, drm_helper, pipe-loader, the dril entry point, etc.) |
 
 ## How to restore
 
-The base (the upstream part) first needs a mesa source tree, then:
+`build/recipes/dev-env/setup.sh` assembles the tree in `assemble_mesa`. It checks out `base-commit.txt` from upstream Mesa, copies the files of `src/` and `include/` that git does not ignore over it and applies `plumbing.patch`. Gate G9 in `truth/rules/verify-core.py` checks the result.
 
-```bash
-# 1) Get the upstream base (aligned with this snapshot's base commit)
-BASE=$(cat driver-src/base-commit.txt)
-git clone https://gitlab.freedesktop.org/mesa/mesa.git mesa-modern && cd mesa-modern
-git checkout "$BASE"
+## Notes
 
-# 2) Overlay the vendored driver source
-cp -a /path/to/driver-src/src/gallium/drivers/lg1xx   src/gallium/drivers/
-cp -a /path/to/driver-src/src/gallium/winsys/lg1xx   src/gallium/winsys/
-cp -a /path/to/driver-src/src/vulkan/lg1xxv          src/vulkan/
-cp -a /path/to/driver-src/include/drm-uapi/loonggpu_drm.h include/drm-uapi/
-
-# 3) Apply the wiring changes (meson / drm_helper / pipe-loader)
-git apply /path/to/driver-src/plumbing.patch
-
-# 4) Then stack patches/*.patch in the tiered order from patches/README.md
-```
-
-## Known deviations / notes
-
-- The snapshot is a copy from **one point in time**. `refs/mesa-modern/` is a **live working tree** (concurrent seats are editing it).
-  If the two disagree, `driver-src/` is **the committed copy** and `refs/` is **the in-progress copy**.
-- Relationship between `patches/` and `driver-src/`: `driver-src/` = the base (including `plumbing.patch`),
-  `patches/*.patch` = increments on top of the base. The patches **do not contain** `new file mode`, so without the base they cannot be applied.
-- Build artifacts (`*.o` / `*.so` / `build/`) are **not** committed. They can be rebuilt from source.
+- Build artifacts (`*.o` / `*.so` / `build/`) are **not** committed. `setup.sh` rebuilds them from source.

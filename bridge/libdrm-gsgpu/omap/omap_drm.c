@@ -27,8 +27,6 @@
  */
 
 #include <stdlib.h>
-#include <linux/stddef.h>
-#include <linux/types.h>
 #include <errno.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -41,10 +39,6 @@
 
 #include "omap_drm.h"
 #include "omap_drmif.h"
-
-#define __round_mask(x, y) ((__typeof__(x))((y)-1))
-#define round_up(x, y) ((((x)-1) | __round_mask(x, y))+1)
-#define PAGE_SIZE 4096
 
 static pthread_mutex_t table_lock = PTHREAD_MUTEX_INITIALIZER;
 static void * dev_table;
@@ -174,10 +168,7 @@ static struct omap_bo * bo_from_handle(struct omap_device *dev,
 {
 	struct omap_bo *bo = calloc(sizeof(*bo), 1);
 	if (!bo) {
-		struct drm_gem_close req = {
-				.handle = handle,
-		};
-		drmIoctl(dev->fd, DRM_IOCTL_GEM_CLOSE, &req);
+		drmCloseBufferHandle(dev->fd, handle);
 		return NULL;
 	}
 	bo->dev = omap_device_ref(dev);
@@ -210,12 +201,6 @@ static struct omap_bo * omap_bo_new_impl(struct omap_device *dev,
 	pthread_mutex_lock(&table_lock);
 	bo = bo_from_handle(dev, req.handle);
 	pthread_mutex_unlock(&table_lock);
-
-	if (flags & OMAP_BO_TILED) {
-		bo->size = round_up(size.tiled.width, PAGE_SIZE) * size.tiled.height;
-	} else {
-		bo->size = size.bytes;
-	}
 
 	return bo;
 
@@ -365,12 +350,9 @@ drm_public void omap_bo_del(struct omap_bo *bo)
 	}
 
 	if (bo->handle) {
-		struct drm_gem_close req = {
-				.handle = bo->handle,
-		};
 		pthread_mutex_lock(&table_lock);
 		drmHashDelete(bo->dev->handle_table, bo->handle);
-		drmIoctl(bo->dev->fd, DRM_IOCTL_GEM_CLOSE, &req);
+		drmCloseBufferHandle(bo->dev->fd, bo->handle);
 		pthread_mutex_unlock(&table_lock);
 	}
 
@@ -439,7 +421,7 @@ drm_public uint32_t omap_bo_size(struct omap_bo *bo)
 drm_public void *omap_bo_map(struct omap_bo *bo)
 {
 	if (!bo->map) {
-		if (!bo->offset) {
+		if (!bo->size || !bo->offset) {
 			get_buffer_info(bo);
 		}
 

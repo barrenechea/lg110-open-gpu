@@ -33,13 +33,16 @@ enum util_fill_pattern {
 	UTIL_PATTERN_PLAIN,
 	UTIL_PATTERN_SMPTE,
 	UTIL_PATTERN_GRADIENT,
+	UTIL_PATTERN_NOISE,
+	UTIL_PATTERN_NOISE_COLOR,
+	UTIL_PATTERN_BLACK_WHITE,
 };
 
 void util_fill_pattern(uint32_t format, enum util_fill_pattern pattern,
 		       void *planes[3], unsigned int width,
-		       unsigned int height, unsigned int stride);
+		       unsigned int height, unsigned int stride, unsigned long seed);
 
-void util_smpte_c8_gamma(unsigned size, struct drm_color_lut *lut);
+void util_smpte_fill_lut(unsigned int ncolors, struct drm_color_lut *lut);
 
 enum util_fill_pattern util_pattern_enum(const char *name);
 

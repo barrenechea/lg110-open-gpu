@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# verify.sh: LG110 workspace self-check (the single entry point)
-#   1) Structure: five files and eight directories present
-#   2) Reproducible gates: truth/rules/verify-core.py
-#   3) Closed-source boundary: truth/rules/check-closed-contain.py
-# Usage: bash docs/verify.sh                   (full, including the manifest sha check)
-#        SKIP_MANIFEST=1 bash docs/verify.sh   (skips the manifest check, faster)
-set -uo pipefail
+set -euo pipefail
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$WS"
 rc=0
 
@@ -26,5 +20,5 @@ echo "===== 3) Closed-source boundary ====="
 python3 truth/rules/check-closed-contain.py || rc=$?
 
 echo
-[ $rc -eq 0 ] && echo "==> RESULT: PASS" || echo "==> RESULT: FAIL (rc=$rc)"
-exit $rc
+[ "$rc" -eq 0 ] && echo "==> RESULT: PASS" || echo "==> RESULT: FAIL (rc=$rc)"
+exit "$rc"

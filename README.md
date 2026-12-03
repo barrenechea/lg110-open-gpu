@@ -17,7 +17,7 @@ The repository is an export of an intermediate research state. Real GPU submissi
 | `truth/oracle/` | Golden targets (closed-source stack comparison baseline, ISA logs, r5/p4 recorder source) |
 | `truth/rules/` + `truth/knowledge/` | Reproducible gate scripts + knowledge documents (topics/findings) |
 | `bridge/ddx/` | DDX `xf86-video-loongson` (public MIT) + playbook scripts |
-| `bridge/libdrm-gsgpu/` | libdrm + gsgpu API (glue layer, includes patch `0001-add-gsgpu-API-for-libdrm-2.4.99.patch`) |
+| `bridge/libdrm-gsgpu/` | libdrm + gsgpu API (glue layer, includes patch `0001-add-gsgpu-API-for-libdrm-2.4.134.patch`) |
 | `build/recipes/` | Build recipes, the dev environment script and a command archive |
 | `firmware/` | `lg100_cp.bin` (in-service version) + license text |
 | `demos/` | Real-hardware verification tools: `GLSHIM.c` · `CORNER.c` · `SHOW.c` + evidence images ([manual](https://github.com/barrenechea/lg110-open-gpu/wiki/Demos)) |
@@ -25,6 +25,8 @@ The repository is an export of an intermediate research state. Real GPU submissi
 | `docs/` | The internal tree's rules (`RULES.md`, `RULES.cn.md`) and the `verify.sh` gate script |
 
 ## Build and verify
+
+`setup.sh` needs passwordless `sudo`: it runs `sudo -n` to install host packages and to extract the Debian sysroot and toolchain.
 
 ```bash
 bash build/recipes/dev-env/setup.sh   # builds the C reference environment on Ubuntu 26.04

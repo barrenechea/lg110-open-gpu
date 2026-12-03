@@ -21,19 +21,18 @@
 inc_tests = include_directories('.')
 
 subdir('util')
-subdir('kms')
 subdir('modeprint')
 subdir('proptest')
 subdir('modetest')
 subdir('vbltest')
-if with_libkms
-  subdir('kmstest')
-endif
 if with_radeon
   subdir('radeon')
 endif
 if with_amdgpu
   subdir('amdgpu')
+endif
+if with_gsgpu
+  subdir('gsgpu')
 endif
 if with_exynos
   subdir('exynos')
@@ -46,9 +45,6 @@ if with_etnaviv
 endif
 if with_nouveau
   subdir('nouveau')
-endif
-if with_gsgpu
-  subdir('gsgpu')
 endif
 
 drmsl = executable(
@@ -67,23 +63,15 @@ hash = executable(
   c_args : libdrm_c_args,
 )
 
-random = executable(
-  'random',
-  files('random.c'),
-  include_directories : [inc_root, inc_drm],
-  link_with : libdrm,
-  c_args : libdrm_c_args,
-)
-
 drmdevice = executable(
   'drmdevice',
   files('drmdevice.c'),
   include_directories : [inc_root, inc_drm],
   link_with : libdrm,
   c_args : libdrm_c_args,
+  install : with_install_tests,
 )
 
-test('random', random, timeout : 240)
 test('hash', hash)
 test('drmsl', drmsl)
 test('drmdevice', drmdevice)

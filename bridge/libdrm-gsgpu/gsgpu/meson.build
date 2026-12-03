@@ -21,7 +21,7 @@
 
 datadir_gsgpu = join_paths(get_option('prefix'), get_option('datadir'), 'libdrm')
 
-libdrm_gsgpu = shared_library(
+libdrm_gsgpu = library(
   'drm_gsgpu',
   [
     files(
@@ -32,12 +32,12 @@ libdrm_gsgpu = shared_library(
     config_file,
   ],
   c_args : [
-    warn_c_args,
+    libdrm_c_args,
     '-DGSGPU_ASIC_ID_TABLE="@0@"'.format(join_paths(datadir_gsgpu, 'gsgpu.ids')),
   ],
   include_directories : [inc_root, inc_drm],
   link_with : libdrm,
-  dependencies : dep_pthread_stubs,
+  dependencies : [dep_threads, dep_atomic_ops, dep_rt],
   version : '1.0.0',
   install : true,
 )
@@ -45,11 +45,9 @@ libdrm_gsgpu = shared_library(
 install_headers('gsgpu.h', subdir : 'libdrm')
 
 pkg.generate(
+  libdrm_gsgpu,
   name : 'libdrm_gsgpu',
-  libraries : libdrm_gsgpu,
   subdirs : ['.', 'libdrm'],
-  version : meson.project_version(),
-  requires_private : 'libdrm',
   description : 'Userspace interface to kernel DRM services for gsgpu',
 )
 
@@ -58,9 +56,14 @@ ext_libdrm_gsgpu = declare_dependency(
   include_directories : [inc_drm, include_directories('.')],
 )
 
+meson.override_dependency('libdrm_gsgpu', ext_libdrm_gsgpu)
+
 test(
-  'gsgpu-symbol-check',
-  prog_bash,
-  env : env_test,
-  args : [files('gsgpu-symbol-check'), libdrm_gsgpu]
+  'gsgpu-symbols-check',
+  symbols_check,
+  args : [
+    '--lib', libdrm_gsgpu,
+    '--symbols-file', files('gsgpu-symbols.txt'),
+    '--nm', prog_nm.full_path(),
+  ],
 )

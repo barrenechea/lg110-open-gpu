@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-# verify-core.py: the reproducible gates after the 2026-09-14 reorganisation.
-# Principle: keep only gates that really run and recompute. Judgement-based assets are archived and take part in no gate.
-# All paths live in PATHS, so a move only changes them there.
-import os, sys, csv, struct, hashlib, subprocess
+import os, sys, struct, hashlib, subprocess, filecmp, glob, json, shutil, tempfile, configparser
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_hashes import sha256, blob_entry
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 PATHS = {
     'isa':        'truth/isa',
-    'oracle':     'truth/oracle',
-    'knowledge':  'truth/knowledge',
-    'rules':      'truth/rules',
     'decompiled': 'truth/knowledge/decompiled/new',
     'mesa':       'src/userspace/mesa-lg1xx',
     'gal':        'src/userspace/mesa-lg1xx/src/gallium/drivers/lg1xx',
@@ -22,9 +18,12 @@ PATHS = {
     'tblgen':     'build/env/bin/llvm-tblgen',
     'tools':      'build/tools',
     'cross':      'build/trees/mesa-lg1xx-build',
+    'mesa_src':   'build/trees/mesa-lg1xx-src',
+    'cross_gcc':  'build/env/bin/loongarch64-linux-gnu-gcc',
+    'mesa_opts':  'build/recipes/dev-env/mesa-options.txt',
+    'libdrm':     'bridge/libdrm-gsgpu',
     'recipes':    'build/recipes/build-recipes',
     'ddx':        'bridge/ddx/vendor-src',
-    'prop':       'vendor/proprietary',
     'kgpl':       'vendor/kernel-gpl/loonggpu-1.0.2',
     'vmcomp':     'vendor/proprietary/libloong-gpucomp.so.1',
     'firmware':   'firmware',
@@ -34,12 +33,6 @@ P = {k: os.path.join(ROOT, v) for k, v in PATHS.items()}
 
 R = []
 def rec(i, v, d): R.append((i, v, d)); print(f"{v:6s} {i:27s} {d}")
-
-def sha256(p):
-    h = hashlib.sha256()
-    with open(p, 'rb') as f:
-        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
-    return h.hexdigest()
 
 def walkfiles(p):
     for r, _, fs in os.walk(p):
@@ -63,7 +56,6 @@ def elf_vaddr_to_off(path, vaddr, size):
                 f.seek(p_offset + (vaddr - p_vaddr)); return f.read(size)
     raise ValueError(f"vaddr {vaddr:#x} not in any PT_LOAD")
 
-# ---------- A/B: ISA truth (recomputable) ----------
 def load_instbits():
     rows = []
     with open(os.path.join(P['isa'], 'instbits.tsv'), encoding='utf-8', errors='replace') as f:
@@ -138,7 +130,6 @@ try:
 except Exception as e:
     rec('B3-bstrins-semantics', 'FAIL', repr(e))
 
-# ---------- C: our sources are present ----------
 try:
     ngal = sum(1 for _ in walkfiles(P['gal']))
     nwin = sum(1 for _ in walkfiles(P['winsys']))
@@ -153,11 +144,9 @@ except Exception as e:
     rec('C1-src-lg1xx', 'FAIL', repr(e))
 
 try:
-    import json as _j
     bo = os.path.join(P['cross'], 'meson-info', 'intro-buildoptions.json')
-    d = _j.load(open(bo))
+    d = json.load(open(bo))
     vk = next((o['value'] for o in d if o['name'] == 'vulkan-drivers'), 'NOT-FOUND')
-    # The lg1xxv sources are kept, but must not enter the build or the deliverables.
     rec('C3-vulkan-not-built', 'PASS' if vk == [] else 'FAIL',
         f"vulkan-drivers={vk} (lg1xxv sources present but not built)")
 except Exception as e:
@@ -170,7 +159,6 @@ try:
 except Exception as e:
     rec('C2-kernel-src', 'FAIL', repr(e))
 
-# ---------- D: environment (really runs) ----------
 try:
     r = subprocess.run([P['tblgen'], '--version'], capture_output=True, text=True, timeout=60)
     ok = '8.0.1' in (r.stdout or '')
@@ -182,22 +170,22 @@ try:
     incs = [d for d in ('usr/include', 'usr/include/loongarch64-linux-gnu') if os.path.isdir(os.path.join(P['sysroot'], d))]
     rec('D2-sysroot-shape', 'PASS' if incs else 'FAIL', f"found={incs}")
 
-    src = '/tmp/_smoke.c'; elf = '/tmp/_smoke.elf'
-    open(src, 'w').write('#include <stdio.h>\nint main(void){return 0;}\n')
-    r = subprocess.run(['loongarch64-linux-gnu-gcc', '--sysroot', P['sysroot'], '-O0', '-o', elf, src],
-                       capture_output=True, text=True, timeout=120)
+    with tempfile.TemporaryDirectory() as tmp:
+        src, elf = os.path.join(tmp, 'smoke.c'), os.path.join(tmp, 'smoke.elf')
+        open(src, 'w').write('#include <stdio.h>\nint main(void){return 0;}\n')
+        r = subprocess.run([P['cross_gcc'], '-O0', '-o', elf, src],
+                           capture_output=True, text=True, timeout=120)
+        info = subprocess.run(['file', elf], capture_output=True, text=True).stdout.strip() if r.returncode == 0 else ''
     if r.returncode == 0:
-        info = subprocess.run(['file', elf], capture_output=True, text=True).stdout.strip()
-        rec('D3-cross-smoke', 'PASS', info.split(':', 1)[-1].strip()[:70])
+        rec('D3-cross-smoke', 'PASS' if 'LoongArch' in info else 'FAIL', info.split(':', 1)[-1].strip()[:70])
     else:
         rec('D3-cross-smoke', 'FAIL', ((r.stderr or '').strip().splitlines() or [f'rc={r.returncode}'])[-1][:90])
 except Exception as e:
     rec('D3-cross-smoke', 'FAIL', repr(e))
 
-# ---------- G: build and development capability ----------
 try:
-    cands = [f for f in walkfiles(P['firmware']) if f.endswith('lg100_cp.bin')]
-    cp = next((c for c in cands if os.path.exists(c)), None)
+    cp = os.path.join(P['firmware'], 'lg100_cp.bin')
+    cp = cp if os.path.exists(cp) else None
     h = sha256(cp) if cp else None
     rec('G1-cp-firmware', 'PASS' if h == '026f8de8bf47e8d539b0e2b30b01186961c6d4cc24a49e264f240f61a003031a' else 'FAIL', f"lg100_cp.bin={(h or 'MISSING')[:16]}… path={os.path.relpath(cp, ROOT) if cp else '-'}")
 except Exception as e:
@@ -216,21 +204,15 @@ except Exception as e:
 
 try:
     ok = os.path.exists(os.path.join(P['cross'], 'build.ninja')) and os.path.exists(os.path.join(P['cross'], 'meson-private', 'coredata.dat'))
-    import json as _j
     ccj = os.path.join(P['cross'], 'compile_commands.json')
-    nlg = len([e for e in _j.load(open(ccj)) if 'drivers/lg1xx' in e.get('file', '')]) if os.path.exists(ccj) else 0
+    nlg = len([e for e in json.load(open(ccj)) if 'drivers/lg1xx' in e.get('file', '')]) if os.path.exists(ccj) else 0
     rec('G3-cross-buildtree', 'PASS' if ok and nlg else 'FAIL', f"configured={ok} lg1xx compile units={nlg}")
 except Exception as e:
     rec('G3-cross-buildtree', 'FAIL', repr(e))
 
 try:
     patches = sum(1 for _ in walkfiles(os.path.join(P['recipes'], 'opt', 'patches')))
-    import glob as _g, json as _j
-    built = _g.glob(os.path.join(P['cross'], 'src', 'gallium', 'targets', 'dri', 'libgallium-*.so'))
-    opts = {o['name']: o['value'] for o in _j.load(open(os.path.join(P['cross'], 'meson-info', 'intro-buildoptions.json')))}
-    recipe_ok = opts.get('gallium-drivers') == ['lg1xx', 'softpipe'] and opts.get('llvm') == 'disabled'
-    rec('G4-build-recipes', 'PASS' if patches and built and recipe_ok else 'FAIL',
-        f"OPT patches={patches} recipe options={recipe_ok} build output={os.path.relpath(built[0], ROOT) if built else 'MISSING'}")
+    rec('G4-build-recipes', 'PASS' if patches else 'FAIL', f"OPT patches={patches}")
 except Exception as e:
     rec('G4-build-recipes', 'FAIL', repr(e))
 
@@ -257,11 +239,141 @@ try:
 except Exception as e:
     rec('G7-vendor-kernel-gpl', 'FAIL', repr(e))
 
-# ---------- E: integrity ----------
+# Root tree id of `git rev-parse libdrm-2.4.134^{tree}` in https://gitlab.freedesktop.org/mesa/drm (commit e984d448).
+LIBDRM_2_4_134_TREE = '0baa2035715253d5dd38584266ae40b572f31fe4'
 try:
-    if os.environ.get('SKIP_MANIFEST') == '1':
-        rec('E1-manifest-integrity', 'SKIP', '--quick')
-    elif os.path.exists(P['manifest']):
+    def tree_id(entries):
+        subdirs, items = {}, []
+        for rel, entry in entries.items():
+            head, _, rest = rel.partition('/')
+            if rest: subdirs.setdefault(head, {})[rest] = entry
+            else: items.append((head, *entry))
+        items += [(name, '40000', tree_id(sub)) for name, sub in subdirs.items()]
+        items.sort(key=lambda it: it[0] + ('/' if it[1] == '40000' else ''))
+        body = b''.join(f'{mode} {name}'.encode() + b'\0' + bytes.fromhex(sha) for name, mode, sha in items)
+        return hashlib.sha1(b'tree %d\0' % len(body) + body).hexdigest()
+
+    def libdrm_problems(root, listed):
+        """Lists how the libdrm tree under root strays from libdrm-2.4.134 plus the gsgpu patch."""
+        libdrm = os.path.join(root, PATHS['libdrm'])
+        libdrm_patches = glob.glob(os.path.join(libdrm, '0001-*.patch'))
+        if len(libdrm_patches) != 1:
+            raise ValueError(f"expected exactly one 0001-*.patch in the libdrm tree, found {len(libdrm_patches)}")
+        libdrm_patch = libdrm_patches[0]
+        upstream = {}
+        for ln in open(os.path.join(libdrm, 'UPSTREAM.tree')):
+            mode, blob, rel = ln.rstrip('\n').split(' ', 2)
+            upstream[rel] = (mode, blob)
+        new_files, patched, new_modes, file_path, new_mode, unsupported = set(), set(), {}, None, None, False
+        for ln in open(libdrm_patch, encoding='utf-8', errors='replace'):
+            if ln.startswith('diff --git '): new_mode = None
+            elif ln.startswith('new file mode '): new_mode = ln.split()[-1]
+            elif ln.startswith(('rename from ', 'rename to ')) or ln.startswith('+++ /dev/null'):
+                unsupported = True
+            elif ln.startswith('--- '): file_path = ln[4:].strip()
+            elif ln.startswith('+++ b/'):
+                (new_files if file_path == '/dev/null' else patched).add(ln[6:].strip())
+                if file_path == '/dev/null': new_modes[ln[6:].strip()] = new_mode
+        tree = {os.path.relpath(rel, PATHS['libdrm']) for rel in listed if rel and os.path.lexists(os.path.join(root, rel))}
+        ours = {os.path.basename(libdrm_patch), 'UPSTREAM.tree'}
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in patched:
+                os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+                shutil.copy(os.path.join(libdrm, rel), os.path.join(tmp, rel))
+            unpatched = subprocess.run(['git', 'apply', '-R'] + [f'--include={rel}' for rel in sorted(patched)] + [libdrm_patch],
+                                       cwd=tmp, capture_output=True)
+            reverted = {rel: blob_entry(os.path.join(tmp, rel)) for rel in patched} if unpatched.returncode == 0 else {}
+            repatched = subprocess.run(['git', 'apply'] + [f'--include={rel}' for rel in sorted(patched)] + [libdrm_patch],
+                                       cwd=tmp, capture_output=True)
+            round_trip = unpatched.returncode == 0 and repatched.returncode == 0 and all(
+                filecmp.cmp(os.path.join(tmp, rel), os.path.join(libdrm, rel), shallow=False) for rel in patched)
+        applied = subprocess.run(['git', 'apply', '-R', '--check', '--directory=' + PATHS['libdrm'], libdrm_patch],
+                                 cwd=root, capture_output=True)
+        problems = {
+            'UPSTREAM.tree is not the libdrm-2.4.134 tag tree': [] if tree_id(upstream) == LIBDRM_2_4_134_TREE else ['UPSTREAM.tree'],
+            'differing from libdrm-2.4.134': sorted(
+                rel for rel, entry in upstream.items()
+                if (reverted.get(rel) if rel in patched else
+                    (blob_entry(os.path.join(libdrm, rel)) if os.path.lexists(os.path.join(libdrm, rel)) else None)) != entry),
+            'files outside upstream and patch': sorted(tree - set(upstream) - new_files - ours),
+            'patch new files missing': sorted(new_files - tree),
+            'new file modes off the patch': sorted(rel for rel in new_files & tree
+                                                   if blob_entry(os.path.join(libdrm, rel))[0] != new_modes[rel]),
+            'patch does not round-trip': [] if applied.returncode == 0 and round_trip else [os.path.basename(libdrm_patch)],
+            'patch has unsupported deletion or rename hunks': [] if not unsupported else [os.path.basename(libdrm_patch)],
+        }
+        return {name: paths[:3] for name, paths in problems.items() if paths}
+
+    def git_list(*args):
+        return [rel for rel in subprocess.run(['git', 'ls-files', '-z', *args, '--', PATHS['libdrm']], cwd=ROOT, check=True,
+                                              capture_output=True).stdout.decode().split('\0') if rel]
+
+    worktree = libdrm_problems(ROOT, git_list('--cached', '--others', '--exclude-standard'))
+    cached = git_list('--cached')
+    with tempfile.TemporaryDirectory() as export:
+        subprocess.run(['git', 'checkout-index', '-z', '--stdin', '--prefix=' + export + '/'], cwd=ROOT, check=True,
+                       input='\0'.join(cached).encode(), capture_output=True)
+        index = libdrm_problems(export, cached)
+    rec('G8-libdrm-patch-tree', 'PASS' if not worktree and not index else 'FAIL',
+        f"working tree={worktree or 'libdrm-2.4.134 plus the patch'} index={index or 'libdrm-2.4.134 plus the patch'}")
+except Exception as e:
+    rec('G8-libdrm-patch-tree', 'FAIL', repr(e))
+
+MESA_SRC_NOT_COPIES = ('.complete', '__pycache__')
+try:
+    built = glob.glob(os.path.join(P['cross'], 'src', 'gallium', 'targets', 'dri', 'libgallium-*.so'))
+    cmd_line = configparser.ConfigParser(interpolation=None)
+    cmd_line.optionxform = str
+    cmd_line.read(os.path.join(P['cross'], 'meson-private', 'cmd_line.txt'))
+    configured = [f"-D{name}={value}" for name, value in cmd_line['options'].items()]
+    options_match = sorted(configured) == sorted(open(P['mesa_opts']).read().splitlines())
+    assembled = os.path.getmtime(os.path.join(P['mesa_src'], '.complete'))
+    targets = json.load(open(os.path.join(P['cross'], 'meson-info', 'intro-targets.json')))
+    unbuilt = sorted(os.path.relpath(f, P['cross']) for t in targets if t['build_by_default'] for f in t['filename']
+                     if not os.path.exists(f) or os.path.getmtime(f) < assembled)
+    base = open(os.path.join(P['mesa'], 'base-commit.txt')).read().strip()
+    head = subprocess.run(['git', '-C', P['mesa_src'], 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+    overlay_tops = {'src', 'include', 'plumbing.patch', 'base-commit.txt', 'README.md', 'README.cn.md'}
+    overlay_entries = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                                     cwd=P['mesa'], check=True, capture_output=True).stdout.decode().split('\0')
+    unknown_tops = sorted({rel.split('/')[0] for rel in overlay_entries if rel and os.path.lexists(os.path.join(P['mesa'], rel))} - overlay_tops)
+    overlay = {rel for rel in subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'src', 'include'],
+                                             cwd=P['mesa'], check=True, capture_output=True).stdout.decode().split('\0')
+               if rel and os.path.lexists(os.path.join(P['mesa'], rel))}
+    setup_sh = open(os.path.join(ROOT, 'build', 'recipes', 'dev-env', 'setup.sh')).read()
+    excludes_as_setup = ' '.join(['git ls-files -z --others', *(f'--exclude={name}' for name in MESA_SRC_NOT_COPIES), '|']) in setup_sh
+    copied = set(filter(None, subprocess.run(['git', '-C', P['mesa_src'], 'ls-files', '-z', '--others',
+                                              *(f'--exclude={name}' for name in MESA_SRC_NOT_COPIES)],
+                                             check=True, capture_output=True).stdout.decode().split('\0')))
+    missing = sorted(overlay - copied)
+    leftover = sorted(copied - overlay)
+    stale = [rel for rel in sorted(overlay & copied)
+             if not filecmp.cmp(os.path.join(P['mesa'], rel), os.path.join(P['mesa_src'], rel), shallow=False)
+             or blob_entry(os.path.join(P['mesa'], rel))[0] != blob_entry(os.path.join(P['mesa_src'], rel))[0]]
+    def patch_id(diff): return subprocess.run(['git', 'patch-id', '--verbatim'], input=diff, capture_output=True).stdout.split()[:1]
+    applied_diff = subprocess.run(['git', '-C', P['mesa_src'], 'diff-index', '-p', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD'],
+                                  check=True, capture_output=True).stdout
+    wanted_id = patch_id(open(os.path.join(P['mesa'], 'plumbing.patch'), 'rb').read())
+    plumbed = bool(wanted_id) and patch_id(applied_diff) == wanted_id
+    ok = options_match and built and not unbuilt and head == base and not unknown_tops and not stale and not missing and not leftover and plumbed and excludes_as_setup
+    rec('G9-dev-env-mesa', 'PASS' if ok else 'FAIL',
+        f"options as recipe={options_match} default targets missing or older than the source={unbuilt[:3]} base={head[:12]} (want {base[:12]}) unknown overlay entries={unknown_tops} "
+        f"overlay copies stale={stale[:3]} missing={missing[:3]} left over={leftover[:3]} skip list as setup.sh={excludes_as_setup} "
+        f"plumbing applied={plumbed} build output={os.path.relpath(built[0], ROOT) if built else 'MISSING'}")
+except Exception as e:
+    rec('G9-dev-env-mesa', 'FAIL', repr(e))
+
+try:
+    digest = os.path.join(P['env'], '.setup.sha256')
+    recorded = [ln.split(None, 1) for ln in open(digest).read().splitlines()] if os.path.exists(digest) else []
+    changed = sorted(rel for h, rel in recorded if not os.path.exists(os.path.join(ROOT, rel)) or sha256(os.path.join(ROOT, rel)) != h)
+    rec('G10-dev-env-current', 'PASS' if recorded and not changed else 'FAIL',
+        f"build/env/.setup.sha256 present={bool(recorded)} files changed since the last setup.sh run={changed}")
+except Exception as e:
+    rec('G10-dev-env-current', 'FAIL', repr(e))
+
+try:
+    if os.path.exists(P['manifest']):
         n = okc = 0
         for ln in open(P['manifest'], encoding='utf-8', errors='replace'):
             ln = ln.strip()
@@ -271,7 +383,7 @@ try:
             if os.path.exists(fp) and sha256(fp) == h: okc += 1
         rec('E1-manifest-integrity', 'PASS' if n and n == okc else 'FAIL', f"{okc}/{n} sha256 match")
     else:
-        rec('E1-manifest-integrity', 'SKIP', 'manifests/MANIFEST.sha256 not generated yet')
+        rec('E1-manifest-integrity', 'SKIP', f"{PATHS['manifest']} not generated yet")
 except Exception as e:
     rec('E1-manifest-integrity', 'FAIL', repr(e))
 
@@ -282,4 +394,8 @@ for v in ('FAIL', 'BLOCKED', 'SKIP', 'WARN'):
 print("PASS:", len([x for x in R if x[1] == 'PASS']))
 fail = [x for x in R if x[1] == 'FAIL']
 print("RESULT:", "ALL-GREEN" if not fail else "HAS-FAIL")
+required = set(sys.argv[1:])
+if required:
+    passed = {x[0].split('-')[0] for x in R if x[1] == 'PASS'}
+    sys.exit(0 if required <= passed else f"required gates not passing: {sorted(required - passed)}")
 sys.exit(1 if fail else 0)

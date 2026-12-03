@@ -18,17 +18,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-if dep_cunit.found()
-  amdgpu_test = executable(
-    'amdgpu_test',
-    files(
-      'amdgpu_test.c', 'basic_tests.c', 'bo_tests.c', 'cs_tests.c',
-      'vce_tests.c', 'uvd_enc_tests.c', 'vcn_tests.c', 'deadlock_tests.c',
-      'vm_tests.c', 'ras_tests.c', 'syncobj_tests.c',
-    ),
-    dependencies : [dep_cunit, dep_threads],
-    include_directories : [inc_root, inc_drm, include_directories('../../amdgpu')],
-    link_with : [libdrm, libdrm_amdgpu],
-    install : with_install_tests,
-  )
-endif
+amdgpu_stress = executable(
+  'amdgpu_stress',
+  files(
+    'amdgpu_stress.c'
+  ),
+  dependencies : [dep_threads, dep_atomic_ops],
+  include_directories : [inc_root, inc_drm, include_directories('../../amdgpu')],
+  link_with : [libdrm, libdrm_amdgpu],
+  install : with_install_tests,
+)

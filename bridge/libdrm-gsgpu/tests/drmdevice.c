@@ -98,6 +98,12 @@ print_device_info(drmDevicePtr device, int i, bool print_revision)
             printf("                    %s\n", *compatible);
             compatible++;
         }
+    } else if (device->bustype == DRM_BUS_FAUX) {
+        printf("|   +-> faux\n");
+
+        printf("+-> businfo\n");
+        printf("    +-> faux\n");
+        printf("        +-> name  %s\n", device->businfo.faux->name);
     } else {
         printf("Unknown/unhandled bustype\n");
     }
@@ -142,7 +148,7 @@ main(void)
         for (int j = 0; j < DRM_NODE_MAX; j++) {
             if (devices[i]->available_nodes & 1 << j) {
                 printf("--- Opening device node %s ---\n", devices[i]->nodes[j]);
-                fd = open(devices[i]->nodes[j], O_RDONLY | O_CLOEXEC, 0);
+                fd = open(devices[i]->nodes[j], O_RDONLY | O_CLOEXEC);
                 if (fd < 0) {
                     printf("Failed - %s (%d)\n", strerror(errno), errno);
                     continue;

@@ -18,6 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+dep_cunit = dependency('cunit', version : '>= 2.1', required : false)
+
 if dep_cunit.found()
   gsgpu_test = executable(
     'gsgpu_test',

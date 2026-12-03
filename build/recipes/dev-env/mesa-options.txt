@@ -1,0 +1,6 @@
+-Dgallium-drivers=lg1xx,softpipe
+-Dllvm=disabled
+-Dglvnd=disabled
+-Dplatforms=x11
+-Dgallium-va=disabled
+-Dvulkan-drivers=

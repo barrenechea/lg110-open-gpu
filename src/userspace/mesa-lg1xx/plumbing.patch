@@ -1,5 +1,5 @@
 diff --git a/meson.build b/meson.build
-index 683cbba..6e0fab4 100644
+index 59d30c8..3f57237 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -223,6 +223,7 @@ with_gallium_vc4 = gallium_drivers.contains('vc4')
@@ -19,7 +19,7 @@ index 683cbba..6e0fab4 100644
    with_gallium_lima,
    with_gallium_panfrost,
 diff --git a/meson.options b/meson.options
-index 93a60e3..a084530 100644
+index beb2837..99cc5f8 100644
 --- a/meson.options
 +++ b/meson.options
 @@ -86,7 +86,7 @@ option(
@@ -44,10 +44,10 @@ index dc631b4..455d87f 100644
     &ethosu_driver_descriptor,
     &tegra_driver_descriptor,
 diff --git a/src/gallium/auxiliary/target-helpers/drm_helper.h b/src/gallium/auxiliary/target-helpers/drm_helper.h
-index 867cba3..da66f41 100644
+index e53b7ed..5b7300d 100644
 --- a/src/gallium/auxiliary/target-helpers/drm_helper.h
 +++ b/src/gallium/auxiliary/target-helpers/drm_helper.h
-@@ -375,6 +375,26 @@ DRM_DRIVER_DESCRIPTOR(etnaviv, NULL, 0)
+@@ -378,6 +378,26 @@ DRM_DRIVER_DESCRIPTOR(etnaviv, NULL, 0)
  DRM_DRIVER_DESCRIPTOR_STUB(etnaviv)
  #endif
  
@@ -63,7 +63,7 @@ index 867cba3..da66f41 100644
 +   return screen ? debug_screen_wrap(screen) : NULL;
 +}
 +/* The descriptor is named "gsgpu" to match the kernel DRM driver name
-+ * (drmGetVersion returns "gsgpu" on 7A2000); the loader matches by
++ * (drmGetVersion returns "gsgpu" on 7A2000). The loader matches by
 + * strcmp in pipe_loader_drm.c. */
 +DRM_DRIVER_DESCRIPTOR(gsgpu, NULL, 0)
 +
@@ -87,7 +87,7 @@ index fe0e122..cb1b8ac 100644
  extern const struct drm_driver_descriptor rocket_driver_descriptor;
  extern const struct drm_driver_descriptor ethosu_driver_descriptor;
 diff --git a/src/gallium/meson.build b/src/gallium/meson.build
-index 67011f5..be84297 100644
+index 25e9511..8f53fc6 100644
 --- a/src/gallium/meson.build
 +++ b/src/gallium/meson.build
 @@ -125,6 +125,12 @@ if with_gallium_etnaviv
@@ -117,6 +117,15 @@ index c526ffe..ef78deb 100644
    ],
    install : true,
    name_suffix : libname_suffix,
+diff --git a/src/gallium/targets/dril/dril_target.c b/src/gallium/targets/dril/dril_target.c
+index b5ba518..75d593b 100644
+--- a/src/gallium/targets/dril/dril_target.c
++++ b/src/gallium/targets/dril/dril_target.c
+@@ -687,3 +687,4 @@ DEFINE_LOADER_DRM_ENTRYPOINT(zynqmp_dpsub)
+ DEFINE_LOADER_DRM_ENTRYPOINT(lima)
+ DEFINE_LOADER_DRM_ENTRYPOINT(d3d12)
+ DEFINE_LOADER_DRM_ENTRYPOINT(zink)
++DEFINE_LOADER_DRM_ENTRYPOINT(gsgpu)
 diff --git a/src/gallium/targets/dril/meson.build b/src/gallium/targets/dril/meson.build
 index 55f10dc..1e14966 100644
 --- a/src/gallium/targets/dril/meson.build
