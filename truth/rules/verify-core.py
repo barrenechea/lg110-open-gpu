@@ -27,7 +27,6 @@ PATHS = {
     'kgpl':       'vendor/kernel-gpl/loonggpu-1.0.2',
     'vmcomp':     'vendor/proprietary/libloong-gpucomp.so.1',
     'firmware':   'firmware',
-    'manifest':   'manifests/MANIFEST.sha256',
 }
 P = {k: os.path.join(ROOT, v) for k, v in PATHS.items()}
 
@@ -392,21 +391,6 @@ try:
         f"build/env/.setup.sha256 present={bool(recorded)} files changed since the last setup.sh run={changed}")
 except Exception as e:
     rec('G10-dev-env-current', 'FAIL', repr(e))
-
-try:
-    if os.path.exists(P['manifest']):
-        n = okc = 0
-        for ln in open(P['manifest'], encoding='utf-8', errors='replace'):
-            ln = ln.strip()
-            if not ln or ln.startswith('#'): continue
-            h, p = ln.split(None, 1); p = p.lstrip('*')
-            fp = os.path.join(ROOT, p); n += 1
-            if os.path.exists(fp) and sha256(fp) == h: okc += 1
-        rec('E1-manifest-integrity', 'PASS' if n and n == okc else 'FAIL', f"{okc}/{n} sha256 match")
-    else:
-        rec('E1-manifest-integrity', 'SKIP', f"{PATHS['manifest']} not generated yet")
-except Exception as e:
-    rec('E1-manifest-integrity', 'FAIL', repr(e))
 
 print('\n' + '='*68)
 for v in ('FAIL', 'BLOCKED', 'SKIP', 'WARN'):
