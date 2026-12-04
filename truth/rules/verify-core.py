@@ -183,11 +183,32 @@ try:
 except Exception as e:
     rec('D3-cross-smoke', 'FAIL', repr(e))
 
+# Loongson's firmware-loongson-graphics 1.0.2-lnd25.1 loong64 package, sha256 a04f0166df9d9849917b0281b88b90439cf64d7c2e2a5949b45ac46106253453.
+FIRMWARE_PACKAGE = {
+    'lg100_cp.bin': '026f8de8bf47e8d539b0e2b30b01186961c6d4cc24a49e264f240f61a003031a',
+    'lg200_cp.bin': 'cd48796484ae3ff2f31c858eb16191b2df414b21e2898cb0a2dab3b504a00ad5',
+    'LOONGGPU-firmware-EULA.txt': '67c75fec135d107170b6f0b798d908a9c356c803f77f9e79465df50d9b4eb26a',
+    'changelog.Debian.gz': 'b7cbcff1f4e2fd6e142f4fda25439c832dec5cc7ffdfc106be49b6798ec56857',
+}
 try:
-    cp = os.path.join(P['firmware'], 'lg100_cp.bin')
-    cp = cp if os.path.exists(cp) else None
-    h = sha256(cp) if cp else None
-    rec('G1-cp-firmware', 'PASS' if h == '026f8de8bf47e8d539b0e2b30b01186961c6d4cc24a49e264f240f61a003031a' else 'FAIL', f"lg100_cp.bin={(h or 'MISSING')[:16]}… path={os.path.relpath(cp, ROOT) if cp else '-'}")
+    def git_firmware(*args):
+        return subprocess.run(['git', *args], cwd=P['firmware'], check=True, capture_output=True).stdout
+
+    def firmware_off(entries):
+        return sorted(f for f in entries.keys() | FIRMWARE_PACKAGE.keys() if entries.get(f) != ('100644', FIRMWARE_PACKAGE.get(f)))
+
+    worktree = {}
+    for rel in filter(None, git_firmware('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.').decode().split('\0')):
+        path = os.path.join(P['firmware'], rel)
+        worktree[rel] = (blob_entry(path)[0], sha256(path)) if os.path.lexists(path) else None
+    index = {}
+    for entry in filter(None, git_firmware('ls-files', '-z', '--stage', '--', '.').decode().split('\0')):
+        info, rel = entry.split('\t', 1)
+        mode, oid = info.split()[:2]
+        index[rel] = (mode, hashlib.sha256(git_firmware('cat-file', 'blob', oid)).hexdigest())
+    off_tree, off_index = firmware_off(worktree), firmware_off(index)
+    rec('G1-cp-firmware', 'PASS' if not off_tree and not off_index else 'FAIL',
+        f"firmware/ holds the data files of firmware-loongson-graphics byte for byte, off in the working tree={off_tree} in the index={off_index}")
 except Exception as e:
     rec('G1-cp-firmware', 'FAIL', repr(e))
 
