@@ -15,5 +15,8 @@ categories.workspace = true
 lg1xx-uapi = { path = "../lg1xx-uapi" }
 serde_json.workspace = true
 
+[dev-dependencies]
+lg1xx-isa = { path = "../lg1xx-isa" }
+
 [lints]
 workspace = true
