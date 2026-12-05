@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod ci;
+mod gen_isa;
 mod header_scan;
 mod uapi_layout;
 
@@ -96,8 +97,12 @@ fn main() -> ExitCode {
         Some("ci") => ci::run(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
         Some("uapi-facts") => uapi_layout::print_facts(),
+        Some("gen-isa") => {
+            gen_isa::run(&paths, env::args().nth(2).as_deref() == Some("--check"))
+        }
         _ => Err(
-            "usage: cargo xtask <ci | uapi-layout> (uapi-facts is internal to uapi-layout)".into(),
+            "usage: cargo xtask <ci | uapi-layout | gen-isa [--check]> (uapi-facts is internal to uapi-layout)"
+                .into(),
         ),
     });
     match result {

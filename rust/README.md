@@ -4,7 +4,7 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 
 | Crate | What it is | Profile |
 |---|---|---|
-| `lg1xx-isa` | The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, tables generated from `truth/isa`, `no_std`. Scaffold, no code yet | `mesa` (see Rules) |
+| `lg1xx-isa` | The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, tables generated from `truth/isa`, `no_std`. The generated `McOpcode` and `INSTBITS` tables are checked in. The rest is still to come | `mesa` (see Rules) |
 | `lg1xx-uapi` | The gsgpu kernel uAPI (`gsgpu_drm.h`): ioctl numbers, argument structs and constants, `no_std` | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |
 
@@ -21,8 +21,9 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 Run them on the build host from this directory:
 
 ```bash
-cargo xtask ci            # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, uapi-layout
+cargo xtask ci            # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout
 cargo xtask uapi-layout   # check the Rust uAPI against both C copies of gsgpu_drm.h
+cargo xtask gen-isa       # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
 ```
 
 `ci` reads `cargo metadata`. Every crate must set `rust-version`. A crate whose `rust-version` differs from the workspace one is in a profile: `ci` tests it on that toolchain on the host and type-checks it on that toolchain for LoongArch, both with rustc warnings denied (`RUSTFLAGS=-D warnings`, which does not cover cargo's own warnings). It fails if it breaks a `mesa` profile rule (see Rules).

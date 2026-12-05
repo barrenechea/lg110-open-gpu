@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::{Paths, cargo, run_command, uapi_layout};
+use crate::{Paths, cargo, gen_isa, run_command, uapi_layout};
 
 const PROFILE_EDITION: &str = "2024";
 const MESA_RUST_VERSION: &str = "1.85";
@@ -48,6 +48,7 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
         "--target",
         Paths::LOONGARCH,
     ]))?;
+    gen_isa::check(paths)?;
     uapi_layout::run(paths)
 }
 
