@@ -1,0 +1,15 @@
+[package]
+name = "lg1xx-isa"
+version = "0.1.0"
+description = "The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, and tables generated from truth/isa"
+publish = false
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true

@@ -4,13 +4,14 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 
 | Crate | What it is | Profile |
 |---|---|---|
+| `lg1xx-isa` | The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, tables generated from `truth/isa`, `no_std`. Scaffold, no code yet | `mesa` (see Rules) |
 | `lg1xx-uapi` | The gsgpu kernel uAPI (`gsgpu_drm.h`): ioctl numbers, argument structs and constants, `no_std` | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |
 
 ## Prerequisites
 
 - `rustup`. It installs the toolchain pinned in `rust-toolchain.toml`, with clippy, rustfmt and the `loongarch64-unknown-linux-gnu` target.
-- The `mesa` profile toolchain (see Rules), with the `loongarch64-unknown-linux-gnu` target. `ci` tests the profile crates on the host and type-checks them for LoongArch on that toolchain. `build/recipes/mesa-rust-probe/probe.sh` builds for LoongArch on it too. Today that is `rustup toolchain install 1.85.0 --target loongarch64-unknown-linux-gnu` for `lg1xx-uapi`.
+- The `mesa` profile toolchain (see Rules), with the `loongarch64-unknown-linux-gnu` target. `ci` tests the profile crates on the host and type-checks them for LoongArch on that toolchain. `build/recipes/mesa-rust-probe/probe.sh` builds for LoongArch on it too. Today that is `rustup toolchain install 1.85.0 --target loongarch64-unknown-linux-gnu`.
 - `qemu-user`, for `qemu-loongarch64`.
 - A host C compiler named `cc`.
 - `build/recipes/dev-env/setup.sh`, run once. It provides the LoongArch cross compiler in `build/env/bin`, the sysroot in `build/env/sysroot` and libdrm's `drm.h` in that sysroot.
