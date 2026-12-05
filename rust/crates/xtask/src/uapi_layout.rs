@@ -16,7 +16,6 @@ use crate::{Paths, capture_stdout, run_command};
 const KERNEL_HEADER: &str = "src/kernel/tree-stride2/kernel-staging/include/uapi/drm/gsgpu_drm.h";
 const LIBDRM_HEADER: &str = "bridge/libdrm-gsgpu/include/drm/gsgpu_drm.h";
 const HEADER_GUARD: &str = "__GSGPU_DRM_H__";
-const HOST_CC: &str = "cc";
 const C_STANDARD: &str = "-std=gnu11";
 const LIBDRM_COPY: &str = "UAPI_LAYOUT_LIBDRM_COPY";
 
@@ -242,7 +241,7 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
     let libdrm_header = paths.repo.join(LIBDRM_HEADER);
     let libdrm_include = paths.sysroot().join("usr/include/libdrm");
     let preprocessors = Preprocessors {
-        compilers: [Path::new(HOST_CC), &paths.cross_gcc()],
+        compilers: [Path::new(crate::HOST_CC), &paths.cross_gcc()],
         include: &libdrm_include,
     };
     check_completeness(&kernel_header, &libdrm_header, &preprocessors)?;

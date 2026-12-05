@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod ci;
+mod difftest;
 mod gen_isa;
 mod header_scan;
 mod uapi_layout;
@@ -9,6 +10,8 @@ use std::env;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+
+const HOST_CC: &str = "cc";
 
 #[derive(Debug)]
 struct Paths {
@@ -95,13 +98,13 @@ fn capture_stdout(mut command: Command) -> Result<Vec<u8>, Box<dyn Error>> {
 fn main() -> ExitCode {
     let result = Paths::locate().and_then(|paths| match env::args().nth(1).as_deref() {
         Some("ci") => ci::run(&paths),
+        Some("encoder-difftest") => difftest::run(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
         Some("uapi-facts") => uapi_layout::print_facts(),
-        Some("gen-isa") => {
-            gen_isa::run(&paths, env::args().nth(2).as_deref() == Some("--check"))
-        }
+        Some("gen-isa") => gen_isa::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         _ => Err(
-            "usage: cargo xtask <ci | uapi-layout | gen-isa [--check]> (uapi-facts is internal to uapi-layout)"
+            "usage: cargo xtask <ci | encoder-difftest | uapi-layout | gen-isa [--check]> \
+             (uapi-facts is internal to uapi-layout)"
                 .into(),
         ),
     });

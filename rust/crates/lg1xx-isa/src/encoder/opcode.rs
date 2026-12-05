@@ -8,8 +8,9 @@
 /// The encoded opcode field value of a family opcode enum. Every opcode enum
 /// implements this so the family encoders read the discriminant through one
 /// documented conversion instead of scattering `as` casts through the word
-/// arithmetic.
-pub(crate) trait OpcodeField {
+/// arithmetic. The differential harness in `xtask` reads it too, to emit the
+/// numeric opcode the C encoder takes, so it is part of the public surface.
+pub trait OpcodeField {
     /// The discriminant as a `u32`, wide enough for every family's opcode field.
     fn opcode_field(self) -> u32;
 }

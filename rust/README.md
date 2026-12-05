@@ -21,9 +21,10 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 Run them on the build host from this directory:
 
 ```bash
-cargo xtask ci            # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout
-cargo xtask uapi-layout   # check the Rust uAPI against both C copies of gsgpu_drm.h
-cargo xtask gen-isa       # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
+cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test
+cargo xtask uapi-layout        # check the Rust uAPI against both C copies of gsgpu_drm.h
+cargo xtask encoder-difftest   # compare the Rust lg1xx-isa family encoders against the C lg1xx_encoder.c, word for word, on the host
+cargo xtask gen-isa            # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
 ```
 
 `ci` reads `cargo metadata`. Every crate must set `rust-version`. A crate whose `rust-version` differs from the workspace one is in a profile: `ci` tests it on that toolchain on the host and type-checks it on that toolchain for LoongArch, both with rustc warnings denied (`RUSTFLAGS=-D warnings`, which does not cover cargo's own warnings). It fails if it breaks a `mesa` profile rule (see Rules).
