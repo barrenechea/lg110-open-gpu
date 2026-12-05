@@ -5,6 +5,10 @@ mod generated;
 
 pub use generated::*;
 
+/// The LG1xx hardware family encoders, a typed-operand port of the C
+/// `lg1xx_encoder.c`. See the [`encoder`] module for details.
+pub mod encoder;
+
 /// The number of instruction operand slots the VI encoding uses, `op0..op12`. The
 /// generator in `xtask/src/gen_isa.rs` mirrors this value.
 pub const OPERAND_SLOTS: usize = 13;
