@@ -1,0 +1,15 @@
+[package]
+name = "lg1xx-compiler-core"
+version = "0.1.0"
+description = "The LG110 compiler core: the semantic SSA IR, the scheduler, register allocation and the assembler, with no NIR dependency"
+publish = false
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
