@@ -8,8 +8,9 @@ use alloc::vec::Vec;
 
 /// Register file. `LG1xx` is wave32 with a strict SGPR/VGPR split, like GCN's
 /// scalar and vector register files, so the register-allocation semantics carry
-/// over unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// over unchanged. `Ord` is declared so the scheduler can key its lookup maps
+/// by (register file, temp id) in a `no_std` `BTreeMap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RegClass {
     Sgpr,
     Vgpr,
