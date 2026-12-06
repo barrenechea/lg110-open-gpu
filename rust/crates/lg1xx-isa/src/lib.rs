@@ -57,6 +57,9 @@ fn apply_vi_moves(base: u64, moves: &[ViMove], operands: &[u64; OPERAND_SLOTS]) 
 }
 
 #[cfg(test)]
+mod bstrins;
+
+#[cfg(test)]
 mod tests {
     use crate::{INSTBITS, McOpcode, OPERAND_SLOTS, ViMove, apply_vi_moves, encode_vi};
 
