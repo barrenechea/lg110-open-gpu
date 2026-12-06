@@ -2427,8 +2427,17 @@ fn parse_results(stdout: &str) -> Result<Vec<CResult>, Box<dyn Error>> {
     Ok(results)
 }
 
+/// The outcome of one comparison: which cases mismatched and the per-family pass
+/// counts, so the caller can report them and write a machine-readable summary.
+struct Comparison {
+    /// Indices into the `cases` slice, in case order, one entry per mismatching case.
+    mismatches: Vec<usize>,
+    /// Family name to its (passed, total) case count.
+    per_family: BTreeMap<&'static str, (usize, usize)>,
+}
+
 /// Compares the Rust and C results case by case and reports per-family parity.
-fn compare(cases: &[Case], c_results: &[CResult]) -> Result<Vec<usize>, Box<dyn Error>> {
+fn compare(cases: &[Case], c_results: &[CResult]) -> Result<Comparison, Box<dyn Error>> {
     if c_results.len() != cases.len() {
         return Err(format!(
             "the driver produced {} results for {} cases",
@@ -2437,7 +2446,7 @@ fn compare(cases: &[Case], c_results: &[CResult]) -> Result<Vec<usize>, Box<dyn 
         )
         .into());
     }
-    let mut per_family: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut per_family: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
     let mut mismatches = Vec::new();
     for (idx, case) in cases.iter().enumerate() {
         let c = &c_results[idx];
@@ -2466,7 +2475,22 @@ fn compare(cases: &[Case], c_results: &[CResult]) -> Result<Vec<usize>, Box<dyn 
         eprintln!("  MISMATCH case {idx}: {detail}");
     }
 
-    Ok(mismatches.iter().map(|(idx, _)| *idx).collect())
+    Ok(Comparison {
+        mismatches: mismatches.iter().map(|(idx, _)| *idx).collect(),
+        per_family,
+    })
+}
+
+/// Renders the per-family parity as a TSV summary, so a tool can query parity status
+/// instead of scraping the harness log.
+fn parity_summary_tsv(per_family: &BTreeMap<&'static str, (usize, usize)>) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("family\tpassed\ttotal\n");
+    for (family, (pass, total)) in per_family {
+        // INFALLIBLE: the String formatter never returns an error.
+        let _ = writeln!(out, "{family}\t{pass}\t{total}");
+    }
+    out
 }
 
 /// One case's comparison: both sides must fail together, or agree on every word.
@@ -2616,15 +2640,19 @@ pub(crate) fn run(paths: &crate::Paths) -> Result<(), Box<dyn Error>> {
     cases.extend(exhaustive_cases());
     cases.extend(random_cases());
     let (c_results, dir) = build_and_run(&cases, paths, "all")?;
-    let mismatches = compare(&cases, &c_results)
+    let comparison = compare(&cases, &c_results)
         .map_err(|err| format!("{err}. The generated C is at {}", dir.display()))?;
-    if !mismatches.is_empty() {
-        if let Err(reduce_err) = reduce(&cases[mismatches[0]], paths) {
+    let summary = paths.workspace.join("target/encoder-parity-summary.tsv");
+    if let Err(err) = std::fs::write(&summary, parity_summary_tsv(&comparison.per_family)) {
+        eprintln!("  summary write failed: {err}");
+    }
+    if !comparison.mismatches.is_empty() {
+        if let Err(reduce_err) = reduce(&cases[comparison.mismatches[0]], paths) {
             eprintln!("  reduction failed: {reduce_err}");
         }
         return Err(format!(
             "{} of {} cases mismatch. The generated C is at {}",
-            mismatches.len(),
+            comparison.mismatches.len(),
             cases.len(),
             dir.display()
         )
@@ -2781,8 +2809,18 @@ mod tests {
                 words: wrong,
             },
         ];
-        let mismatches = compare(&cases, &c_results).expect("the result counts match");
-        assert_eq!(mismatches, vec![1]);
+        let comparison = compare(&cases, &c_results).expect("the result counts match");
+        assert_eq!(comparison.mismatches, vec![1]);
+        assert_eq!(comparison.per_family, BTreeMap::from([("sopp", (1, 2))]));
+    }
+
+    #[test]
+    fn parity_summary_tsv_renders_one_row_per_family() {
+        let mut per_family: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
+        per_family.insert("sopp", (2, 2));
+        per_family.insert("ds", (1, 3));
+        let tsv = parity_summary_tsv(&per_family);
+        assert_eq!(tsv, "family\tpassed\ttotal\nds\t1\t3\nsopp\t2\t2\n");
     }
 
     #[test]
