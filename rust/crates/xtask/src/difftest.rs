@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 use lg1xx_isa::encoder::{
@@ -41,7 +41,7 @@ const ENCODER_DIR: &str = "src/userspace/mesa-lg1xx/src/gallium/drivers/lg1xx";
 /// One differential input: a family's typed operands and scalar fields. Each variant
 /// mirrors one C `lg1xx_enc_*` signature, so `c_call` and `rust_call` agree on the
 /// argument order by construction.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 enum Case {
     Sopp {
         op: SoppOp,
@@ -206,6 +206,293 @@ impl Case {
             Case::InterpMov { .. } => "interp_mov",
             Case::Mimg { .. } => "mimg",
             Case::Ds { .. } => "ds",
+        }
+    }
+
+    /// Simpler variants of this case for mismatch reduction: the operands toward
+    /// `None`, the registers toward `s0`, the scalars toward zero and the optional
+    /// registers toward absent, in group combinations from most to least simplified.
+    /// The opcode is kept, since reduction simplifies the inputs, not the family.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per Case family, each yielding its simpler variants"
+    )]
+    fn shrink(&self) -> Vec<Case> {
+        let zero = Reg::Sgpr(0);
+        match self {
+            // SOPP, SMEM and EXP carry no source operand, so their simplest case is
+            // the only reduction. The families with source operands get a second
+            // candidate that keeps the operands and simplifies the rest.
+            Case::Sopp { op, .. } => vec![Case::Sopp { op: *op, imm16: 0 }],
+            Case::Smem { op, .. } => vec![Case::Smem {
+                op: *op,
+                sdst: zero,
+                sbase: zero,
+                imm: 0,
+            }],
+            Case::Exp { .. } => vec![Case::Exp {
+                tgt: 0,
+                en: 0,
+                done: 0,
+                vm: 0,
+                s0: zero,
+                s1: zero,
+                s2: zero,
+                s3: zero,
+            }],
+            Case::InterpP1 { .. } => vec![Case::InterpP1 {
+                attr: 0,
+                chan: 0,
+                vdst: zero,
+                slot: 0,
+            }],
+            Case::InterpP2 { .. } => vec![Case::InterpP2 {
+                attr: 0,
+                chan: 0,
+                vdst: zero,
+                slot: 0,
+            }],
+            Case::InterpMov { .. } => vec![Case::InterpMov {
+                attr: 0,
+                chan: 0,
+                vdst: zero,
+                slot: 0,
+            }],
+            Case::Mimg { op, .. } => vec![Case::Mimg {
+                op: *op,
+                dmask: 0,
+                unorm: 0,
+                r128: 0,
+                vaddr: zero,
+                vdata: zero,
+                srsrc: zero,
+                ssamp: zero,
+            }],
+            Case::Sop1 { op, src0, .. } => vec![
+                Case::Sop1 {
+                    op: *op,
+                    src0: Operand::None,
+                    sdst: zero,
+                },
+                Case::Sop1 {
+                    op: *op,
+                    src0: *src0,
+                    sdst: zero,
+                },
+            ],
+            Case::Sop2 { op, src0, src1, .. } => vec![
+                Case::Sop2 {
+                    op: *op,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                    sdst: zero,
+                },
+                Case::Sop2 {
+                    op: *op,
+                    src0: *src0,
+                    src1: *src1,
+                    sdst: zero,
+                },
+            ],
+            Case::Sopc { op, src0, src1 } => vec![
+                Case::Sopc {
+                    op: *op,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                },
+                Case::Sopc {
+                    op: *op,
+                    src0: *src0,
+                    src1: *src1,
+                },
+            ],
+            Case::Sopk { op, imm16, .. } => vec![
+                Case::Sopk {
+                    op: *op,
+                    imm16: 0,
+                    sdst: zero,
+                },
+                Case::Sopk {
+                    op: *op,
+                    imm16: *imm16,
+                    sdst: zero,
+                },
+            ],
+            Case::Vop1 { op, src0, .. } => vec![
+                Case::Vop1 {
+                    op: *op,
+                    src0: Operand::None,
+                    vdst: zero,
+                },
+                Case::Vop1 {
+                    op: *op,
+                    src0: *src0,
+                    vdst: zero,
+                },
+            ],
+            Case::Vop2 { op, src0, src1, .. } => vec![
+                Case::Vop2 {
+                    op: *op,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                    vdst: zero,
+                },
+                Case::Vop2 {
+                    op: *op,
+                    src0: *src0,
+                    src1: *src1,
+                    vdst: zero,
+                },
+            ],
+            Case::Vop3 {
+                op,
+                src0,
+                src1,
+                src2,
+                ..
+            } => vec![
+                Case::Vop3 {
+                    op: *op,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                    src2: Operand::None,
+                    vdst: zero,
+                },
+                Case::Vop3 {
+                    op: *op,
+                    src0: *src0,
+                    src1: *src1,
+                    src2: *src2,
+                    vdst: zero,
+                },
+            ],
+            Case::Vop3Mod {
+                op,
+                src0,
+                src1,
+                src2,
+                ..
+            } => vec![
+                Case::Vop3Mod {
+                    op: *op,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                    src2: Operand::None,
+                    vdst: zero,
+                    mods: 0,
+                },
+                Case::Vop3Mod {
+                    op: *op,
+                    src0: *src0,
+                    src1: *src1,
+                    src2: *src2,
+                    vdst: zero,
+                    mods: 0,
+                },
+            ],
+            Case::Vopc {
+                domain,
+                cond,
+                is_unsigned,
+                src0,
+                src1,
+                ..
+            } => vec![
+                Case::Vopc {
+                    domain: *domain,
+                    cond: *cond,
+                    is_unsigned: *is_unsigned,
+                    src0: Operand::None,
+                    src1: Operand::None,
+                    sdst: zero,
+                },
+                Case::Vopc {
+                    domain: *domain,
+                    cond: *cond,
+                    is_unsigned: *is_unsigned,
+                    src0: *src0,
+                    src1: *src1,
+                    sdst: zero,
+                },
+            ],
+            Case::Mubuf { op, vaddr, .. } => vec![
+                Case::Mubuf {
+                    op: *op,
+                    vdata: zero,
+                    srsrc: zero,
+                    offset: 0,
+                    vaddr: Operand::None,
+                },
+                Case::Mubuf {
+                    op: *op,
+                    vdata: zero,
+                    srsrc: zero,
+                    offset: 0,
+                    vaddr: *vaddr,
+                },
+            ],
+            Case::MubufEx { op, vaddr, .. } => vec![
+                Case::MubufEx {
+                    op: *op,
+                    vdata: zero,
+                    srsrc: zero,
+                    soffset: None,
+                    offset: 0,
+                    addr_mode: MubufAddrMode::Offset,
+                    vaddr: Operand::None,
+                },
+                Case::MubufEx {
+                    op: *op,
+                    vdata: zero,
+                    srsrc: zero,
+                    soffset: None,
+                    offset: 0,
+                    addr_mode: MubufAddrMode::Offset,
+                    vaddr: *vaddr,
+                },
+            ],
+            Case::Mtbuf {
+                enabled, op, vaddr, ..
+            } => vec![
+                Case::Mtbuf {
+                    enabled: *enabled,
+                    op: *op,
+                    dfmt: 0,
+                    nfmt: 0,
+                    vdata: zero,
+                    srsrc: zero,
+                    soffset: None,
+                    offset: 0,
+                    addr_mode: MubufAddrMode::Offset,
+                    vaddr: Operand::None,
+                },
+                Case::Mtbuf {
+                    enabled: *enabled,
+                    op: *op,
+                    dfmt: 0,
+                    nfmt: 0,
+                    vdata: zero,
+                    srsrc: zero,
+                    soffset: None,
+                    offset: 0,
+                    addr_mode: MubufAddrMode::Offset,
+                    vaddr: *vaddr,
+                },
+            ],
+            Case::Ds { op, vdst, data, .. } => vec![
+                Case::Ds {
+                    op: *op,
+                    addr: zero,
+                    vdst: None,
+                    data: None,
+                },
+                Case::Ds {
+                    op: *op,
+                    addr: zero,
+                    vdst: *vdst,
+                    data: *data,
+                },
+            ],
         }
     }
 
@@ -670,9 +957,9 @@ fn addrmode(mode: MubufAddrMode) -> u32 {
     u32::from(mode.idxen()) | (u32::from(mode.offen()) << 1)
 }
 
-/// The base case set: a representative operand shape and the error paths per family.
-/// A later pass adds the exhaustive small fields and random cases that
-/// `RUST_PORT.md` section 8.1 plans for the encoder differential test.
+/// The base case set: a representative operand shape and the error paths per
+/// family, the hand-picked core that `exhaustive_cases` and `random_cases`
+/// extend.
 #[expect(
     clippy::too_many_lines,
     reason = "a flat table of base cases, one Case literal per input, grouped by family"
@@ -686,7 +973,7 @@ fn base_cases() -> Vec<Case> {
     let vcc = Reg::Special(SpecialReg::Vcc);
     let scc = Reg::Special(SpecialReg::Scc);
     let exec = Reg::Special(SpecialReg::Exec);
-    let big = Reg::Sgpr(0x67);
+    let big = Reg::Sgpr(REG_MAX_VALID + 1);
 
     vec![
         Case::Sopp {
@@ -1054,6 +1341,986 @@ fn base_cases() -> Vec<Case> {
     ]
 }
 
+/// The number of random cases the harness draws. Enough to cover the operand and
+/// scalar cross product the exhaustive grid leaves sparse, while keeping the
+/// generated C main small enough for `cc` to compile in seconds.
+const RANDOM_CASE_COUNT: usize = 1_500;
+
+/// The random seed, fixed so every machine and every run draws the same cases,
+/// which is what a CI gate needs.
+const RANDOM_SEED: u64 = 0x4c_47_31_30_58_58;
+
+/// A deterministic pseudorandom generator, xorshift64* (Vigna 2016). Small,
+/// dependency-free and reproducible from a fixed seed, so the random case set
+/// is identical everywhere.
+#[derive(Debug, Clone)]
+struct Rng(u64);
+
+impl Rng {
+    /// A nonzero seed, since xorshift is a fixed point at zero.
+    fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    /// The next 64 bits, the xorshift64* step then a multiplicative scramble.
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A value in `0..bound`. `bound` must be nonzero.
+    #[must_use]
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next_u64() % bound
+    }
+
+    /// Whether this draw is one of every `one_in`, for error and edge injection.
+    #[must_use]
+    fn chance(&mut self, one_in: u64) -> bool {
+        self.below(one_in) == 0
+    }
+
+    /// An index into a slice of length `len`, uniform over `0..len`. `len` must
+    /// be nonzero.
+    #[must_use]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "len is a small nonzero array length and the draw is below it, so \
+                  both conversions are infallible: usize and u64 are the same width \
+                  on the 64-bit host, and the draw fits usize by construction"
+    )]
+    fn index(&mut self, len: usize) -> usize {
+        self.below(len as u64) as usize
+    }
+}
+
+/// The largest value an integer target holds as a `u64`, so a const assertion can
+/// check that a draw bound fits before the narrowing in [`draw`].
+trait DrawTarget: TryFrom<u64> + Default {
+    const MAX_AS_U64: u64;
+}
+
+impl DrawTarget for u8 {
+    const MAX_AS_U64: u64 = 0xff;
+}
+
+impl DrawTarget for u16 {
+    const MAX_AS_U64: u64 = 0xffff;
+}
+
+impl DrawTarget for u32 {
+    const MAX_AS_U64: u64 = 0xffff_ffff;
+}
+
+/// A uniform draw in `0..BOUND`, narrowed to `T`. `BOUND` is a const generic, so
+/// the assertion below is a compile-time check: `below` yields at most `BOUND - 1`,
+/// so a future bound whose largest draw exceeds the target fails the build instead
+/// of silently yielding the default, which keeps a coverage regression from hiding
+/// behind the narrowing.
+#[must_use]
+fn draw<const BOUND: u64, T: DrawTarget>(rng: &mut Rng) -> T {
+    // A bound of 0 would divide by zero in `below`, so the pin rejects it too.
+    const { assert!(BOUND >= 1 && BOUND <= T::MAX_AS_U64 + 1) };
+    T::try_from(rng.below(BOUND)).unwrap_or_default()
+}
+
+/// The integer immediate boundary probes: the inline-range edges, the near-edge
+/// probes 1 and 63, and the just-outside values 65 and -17 that bracket both sides
+/// of the inline range. They mirror the C `resolve_operand` inline range (`0..=64`
+/// and `-16..=-1` stay inline, everything else becomes a literal). This is the
+/// single owner, and `operand_samples` and `random_imm` both draw from it.
+const IMM_BOUNDARIES: [i32; 8] = [0, 1, 63, 64, 65, -1, -16, -17];
+
+/// The highest register number the encoder accepts. The C reference `parse_reg`
+/// (`lg1xx_encoder.c:67`) rejects anything at or above `REG_MAX_VALID + 1`, which
+/// is where the `BadRegister` probes start. This is the single owner of the
+/// register-number bound, drawn on by the operand and register samples, the error
+/// registers and `random_reg`.
+const REG_MAX_VALID: u8 = 0x66;
+
+/// The exclusive upper bound for drawing a valid register number: `REG_MAX_VALID`
+/// widened to `u64` and incremented, the bound [`draw`] takes to produce a number
+/// in `0..=REG_MAX_VALID`.
+#[expect(
+    clippy::as_conversions,
+    reason = "widening the small register bound to u64 for the draw helpers is infallible"
+)]
+const REG_VALID_EXCLUSIVE: u64 = REG_MAX_VALID as u64 + 1;
+
+/// Operand shapes the generators draw from: the four C operand kinds, in-range and
+/// boundary registers and specials, immediates on both sides of the inline range,
+/// and float immediates including the non-finite ones. A register number above
+/// `REG_MAX_VALID` is the `BadRegister` error path, injected separately.
+#[must_use]
+fn operand_samples() -> Vec<Operand> {
+    let mut samples: Vec<Operand> = vec![
+        Operand::None,
+        Operand::Reg(Reg::Sgpr(0)),
+        Operand::Reg(Reg::Sgpr(REG_MAX_VALID)),
+        Operand::Reg(Reg::Vgpr(0)),
+        Operand::Reg(Reg::Vgpr(REG_MAX_VALID)),
+        Operand::Reg(Reg::Special(SpecialReg::M0)),
+        Operand::Reg(Reg::Special(SpecialReg::Vcc)),
+        Operand::Reg(Reg::Special(SpecialReg::Exec)),
+        Operand::Reg(Reg::Special(SpecialReg::Scc)),
+    ];
+    samples.extend(IMM_BOUNDARIES.iter().map(|v| Operand::Imm(*v)));
+    samples.push(Operand::Imm(i32::MAX));
+    samples.push(Operand::Imm(i32::MIN));
+    samples.extend([
+        Operand::FImm(0.0),
+        Operand::FImm(1.0),
+        Operand::FImm(-0.5),
+        Operand::FImm(f32::from_bits(0x7f80_0000)),
+        Operand::FImm(f32::NAN),
+    ]);
+    samples
+}
+
+/// Register shapes for a destination slot: in-range numbers in both namespaces,
+/// the boundary, and the four specials.
+#[must_use]
+fn reg_samples() -> Vec<Reg> {
+    vec![
+        Reg::Sgpr(0),
+        Reg::Sgpr(5),
+        Reg::Sgpr(REG_MAX_VALID),
+        Reg::Vgpr(0),
+        Reg::Vgpr(3),
+        Reg::Vgpr(REG_MAX_VALID),
+        Reg::Special(SpecialReg::M0),
+        Reg::Special(SpecialReg::Vcc),
+        Reg::Special(SpecialReg::Exec),
+        Reg::Special(SpecialReg::Scc),
+    ]
+}
+
+/// The `BadRegister` error registers: one number just past `REG_MAX_VALID` and
+/// the u8 maximum, both of which the C `parse_reg` rejects.
+#[must_use]
+fn error_regs() -> [Reg; 2] {
+    [Reg::Sgpr(REG_MAX_VALID + 1), Reg::Vgpr(u8::MAX)]
+}
+
+/// Pick one item from a const array, uniformly.
+fn pick<T, const N: usize>(items: &[T; N], rng: &mut Rng) -> T
+where
+    T: Copy,
+{
+    items[rng.index(N)]
+}
+
+const SOPP_OPS: [SoppOp; 8] = [
+    SoppOp::Nop,
+    SoppOp::Endpgm,
+    SoppOp::Branch,
+    SoppOp::CbranchScc0,
+    SoppOp::Barrier,
+    SoppOp::Waitcnt,
+    SoppOp::Setprio,
+    SoppOp::Sendmsg,
+];
+
+const SMEM_OPS: [SmemOp; 10] = [
+    SmemOp::LoadDword,
+    SmemOp::LoadDwordx2,
+    SmemOp::LoadDwordx4,
+    SmemOp::LoadDwordx8,
+    SmemOp::LoadDwordx16,
+    SmemOp::BufferLoadDword,
+    SmemOp::BufferLoadDwordx2,
+    SmemOp::BufferLoadDwordx4,
+    SmemOp::BufferLoadDwordx8,
+    SmemOp::BufferLoadDwordx16,
+];
+
+const SOP1_OPS: [Sop1Op; 8] = [
+    Sop1Op::MovB32,
+    Sop1Op::MovB64,
+    Sop1Op::NotB32,
+    Sop1Op::BrevB32,
+    Sop1Op::Bcnt0I32B32,
+    Sop1Op::Ff0I32B32,
+    Sop1Op::SextI32I8,
+    Sop1Op::AbsI32,
+];
+
+const SOP2_OPS: [Sop2Op; 8] = [
+    Sop2Op::AddU32,
+    Sop2Op::SubU32,
+    Sop2Op::AndB32,
+    Sop2Op::OrB32,
+    Sop2Op::XorB32,
+    Sop2Op::LshlB32,
+    Sop2Op::MulI32,
+    Sop2Op::BfmB32,
+];
+
+const SOPC_OPS: [SopcOp; 8] = [
+    SopcOp::CmpEqI32,
+    SopcOp::CmpGtI32,
+    SopcOp::CmpLtU32,
+    SopcOp::CmpEqU32,
+    SopcOp::Bitcmp0B32,
+    SopcOp::Bitcmp1B32,
+    SopcOp::Bitcmp1B64,
+    SopcOp::Setvskip,
+];
+
+const SOPK_OPS: [SopkOp; 8] = [
+    SopkOp::MovkI32,
+    SopkOp::CmovkI32,
+    SopkOp::CmpkEqI32,
+    SopkOp::CmpkLtU32,
+    SopkOp::AddkI32,
+    SopkOp::MulkI32,
+    SopkOp::CmpkGtU32,
+    SopkOp::CmpkLeU32,
+];
+
+const VOP1_OPS: [Vop1Op; 7] = [
+    Vop1Op::MovB32,
+    Vop1Op::ReadfirstlaneB32,
+    Vop1Op::NotB32,
+    Vop1Op::BfrevB32,
+    Vop1Op::FfbhU32,
+    Vop1Op::FfblB32,
+    Vop1Op::FfbhI32,
+];
+
+const VOP2_OPS: [Vop2Op; 6] = [
+    Vop2Op::XorB32,
+    Vop2Op::AddU32,
+    Vop2Op::SubU32,
+    Vop2Op::SubrevU32,
+    Vop2Op::AddcU32,
+    Vop2Op::SubbU32,
+];
+
+const VOP3_OPS: [Vop3Op; 10] = [
+    Vop3Op::CndmaskB32,
+    Vop3Op::AddF32,
+    Vop3Op::MulF32,
+    Vop3Op::FmaF32,
+    Vop3Op::MadF32,
+    Vop3Op::CvtF32I32,
+    Vop3Op::MinI32,
+    Vop3Op::XorB32,
+    Vop3Op::MbcntLoU32B32,
+    Vop3Op::BfeU32,
+];
+
+const VOPC_DOMAINS: [VopcDomain; 4] = [
+    VopcDomain::F32,
+    VopcDomain::I32,
+    VopcDomain::F32Cmpx,
+    VopcDomain::I32Cmpx,
+];
+
+const VOPC_CONDS: [VopcCond; 8] = [
+    VopcCond::O,
+    VopcCond::Lt,
+    VopcCond::Eq,
+    VopcCond::Gt,
+    VopcCond::Ne,
+    VopcCond::Nge,
+    VopcCond::Nlt,
+    VopcCond::Neq,
+];
+
+const MUBUF_OPS: [MubufOp; 8] = [
+    MubufOp::LoadFormatX,
+    MubufOp::LoadDword,
+    MubufOp::LoadDwordx4,
+    MubufOp::StoreFormatXyzw,
+    MubufOp::StoreDword,
+    MubufOp::AtomicSwap,
+    MubufOp::AtomicAdd,
+    MubufOp::AtomicInc,
+];
+
+const MTBUF_OPS: [MtbufOp; 8] = [
+    MtbufOp::LoadFormatX,
+    MtbufOp::LoadFormatXy,
+    MtbufOp::LoadFormatXyz,
+    MtbufOp::LoadFormatXyzw,
+    MtbufOp::StoreFormatX,
+    MtbufOp::StoreFormatXy,
+    MtbufOp::StoreFormatXyz,
+    MtbufOp::StoreFormatXyzw,
+];
+
+const DS_OPS: [DsOp; 8] = [
+    DsOp::ReadB32,
+    DsOp::ReadB64,
+    DsOp::ReadI8,
+    DsOp::WriteB32,
+    DsOp::WriteB64,
+    DsOp::AddRtnU32,
+    DsOp::MinRtnU32,
+    DsOp::XorRtnB32,
+];
+
+const MIMG_OPS: [MimgOp; 6] = [
+    MimgOp::ImageLoad,
+    MimgOp::ImageLoadMip,
+    MimgOp::ImageStore,
+    MimgOp::ImageSample,
+    MimgOp::ImageGather4,
+    MimgOp::ImageGetLod,
+];
+
+const ADDR_MODES: [MubufAddrMode; 4] = [
+    MubufAddrMode::Offset,
+    MubufAddrMode::Idxen,
+    MubufAddrMode::Offen,
+    MubufAddrMode::Bothen,
+];
+
+/// A random register: a special, an in-range number in either namespace, or
+/// about one draw in four an out-of-range number that takes the `BadRegister`
+/// path.
+fn random_reg(rng: &mut Rng) -> Reg {
+    match rng.below(8) {
+        0 => Reg::Special(SpecialReg::M0),
+        1 => Reg::Special(SpecialReg::Vcc),
+        2 => Reg::Special(SpecialReg::Exec),
+        3 => Reg::Special(SpecialReg::Scc),
+        4 => Reg::Sgpr(REG_MAX_VALID + 1),
+        5 => Reg::Vgpr(u8::MAX),
+        _ => {
+            let num = draw::<REG_VALID_EXCLUSIVE, u8>(rng);
+            if rng.chance(2) {
+                Reg::Vgpr(num)
+            } else {
+                Reg::Sgpr(num)
+            }
+        }
+    }
+}
+
+/// A random integer immediate: the shared boundary probes plus 100 and the
+/// extremes.
+fn random_imm(rng: &mut Rng) -> i32 {
+    const EXTRA: [i32; 3] = [100, i32::MAX, i32::MIN];
+    let draw = rng.index(IMM_BOUNDARIES.len() + EXTRA.len());
+    if draw < IMM_BOUNDARIES.len() {
+        IMM_BOUNDARIES[draw]
+    } else {
+        EXTRA[draw - IMM_BOUNDARIES.len()]
+    }
+}
+
+/// A random float immediate including the non-finite and signed-zero shapes the
+/// C `resolve_operand` float path distinguishes.
+fn random_fimm(rng: &mut Rng) -> f32 {
+    const FLOATS: [f32; 8] = [0.0, -0.0, 1.0, -1.0, 0.5, 123.456, f32::INFINITY, f32::NAN];
+    FLOATS[rng.index(FLOATS.len())]
+}
+
+/// A random source operand over the four kinds.
+fn random_operand(rng: &mut Rng) -> Operand {
+    match rng.below(10) {
+        0 => Operand::None,
+        1..=5 => Operand::Reg(random_reg(rng)),
+        6..=8 => Operand::Imm(random_imm(rng)),
+        _ => Operand::FImm(random_fimm(rng)),
+    }
+}
+
+/// The exhaustive small-field coverage: for each family, sweep its scalar fields
+/// over boundary values, vary the operand kind on a fixed scalar, and take the
+/// error paths the fixed shapes exercise. Bounded by construction, since the
+/// random set covers the remaining operand and register positions. Register
+/// numbers stay at the in-range values plus the out-of-range error case.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one block per family, a flat table of exhaustive small-field cases"
+)]
+fn exhaustive_cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    let ops = operand_samples();
+    let regs = reg_samples();
+    let errors = error_regs();
+    // The operand shapes the two-source families cross. Chosen by kind, not by
+    // position in the sample order, so reordering the samples cannot silently
+    // move the pairs: a scalar and a vector register, no operand, an inline and
+    // a literal immediate, and a float immediate.
+    let two_src: [Operand; 6] = [
+        Operand::Reg(Reg::Sgpr(0)),
+        Operand::Reg(Reg::Vgpr(REG_MAX_VALID)),
+        Operand::None,
+        Operand::Imm(1),
+        Operand::Imm(100),
+        Operand::FImm(0.5),
+    ];
+
+    for op in [SoppOp::Nop, SoppOp::Barrier] {
+        for imm16 in [0u16, 1, 0x7fff, 0x8000, 0xffff] {
+            cases.push(Case::Sopp { op, imm16 });
+        }
+    }
+    for imm in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
+        cases.push(Case::Smem {
+            op: SmemOp::LoadDword,
+            sdst: Reg::Sgpr(5),
+            sbase: Reg::Sgpr(9),
+            imm,
+        });
+    }
+    for dst in &regs {
+        cases.push(Case::Smem {
+            op: SmemOp::BufferLoadDwordx4,
+            sdst: *dst,
+            sbase: Reg::Sgpr(9),
+            imm: 0,
+        });
+    }
+    for err in &errors {
+        cases.push(Case::Smem {
+            op: SmemOp::LoadDword,
+            sdst: *err,
+            sbase: Reg::Sgpr(9),
+            imm: 0,
+        });
+    }
+    for op in [Sop1Op::MovB32, Sop1Op::NotB32] {
+        for src0 in &ops {
+            cases.push(Case::Sop1 {
+                op,
+                src0: *src0,
+                sdst: Reg::Sgpr(5),
+            });
+        }
+    }
+    for err in &errors {
+        cases.push(Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::Reg(*err),
+            sdst: Reg::Sgpr(5),
+        });
+        cases.push(Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::Reg(Reg::Sgpr(5)),
+            sdst: *err,
+        });
+    }
+    for src0 in two_src {
+        for src1 in two_src {
+            cases.push(Case::Sop2 {
+                op: Sop2Op::AddU32,
+                src0,
+                src1,
+                sdst: Reg::Sgpr(9),
+            });
+        }
+    }
+    for err in &errors {
+        cases.push(Case::Sop2 {
+            op: Sop2Op::AndB32,
+            src0: Operand::Reg(*err),
+            src1: Operand::Reg(Reg::Sgpr(9)),
+            sdst: Reg::Sgpr(9),
+        });
+    }
+    for src0 in &ops {
+        cases.push(Case::Sopc {
+            op: SopcOp::CmpEqI32,
+            src0: *src0,
+            src1: Operand::Reg(Reg::Sgpr(9)),
+        });
+    }
+    for err in &errors {
+        cases.push(Case::Sopc {
+            op: SopcOp::Bitcmp1B32,
+            src0: Operand::Reg(*err),
+            src1: Operand::Reg(Reg::Sgpr(9)),
+        });
+    }
+    for imm16 in [0u16, 0x7fff, 0x8000, 0xffff] {
+        cases.push(Case::Sopk {
+            op: SopkOp::AddkI32,
+            imm16,
+            sdst: Reg::Sgpr(5),
+        });
+    }
+    for dst in &regs {
+        cases.push(Case::Sopk {
+            op: SopkOp::MovkI32,
+            imm16: 0,
+            sdst: *dst,
+        });
+    }
+    for src0 in &ops {
+        cases.push(Case::Vop1 {
+            op: Vop1Op::MovB32,
+            src0: *src0,
+            vdst: Reg::Vgpr(4),
+        });
+    }
+    for err in &errors {
+        cases.push(Case::Vop1 {
+            op: Vop1Op::NotB32,
+            src0: Operand::Reg(*err),
+            vdst: Reg::Vgpr(4),
+        });
+    }
+    for src0 in two_src {
+        for src1 in two_src {
+            cases.push(Case::Vop2 {
+                op: Vop2Op::AddU32,
+                src0,
+                src1,
+                vdst: Reg::Vgpr(4),
+            });
+        }
+    }
+    for err in &errors {
+        cases.push(Case::Vop2 {
+            op: Vop2Op::XorB32,
+            src0: Operand::Reg(*err),
+            src1: Operand::Reg(Reg::Vgpr(4)),
+            vdst: Reg::Vgpr(4),
+        });
+    }
+    for src0 in two_src {
+        for src1 in two_src {
+            cases.push(Case::Vop3 {
+                op: Vop3Op::AddF32,
+                src0,
+                src1,
+                src2: Operand::None,
+                vdst: Reg::Vgpr(3),
+            });
+        }
+    }
+    for err in &errors {
+        cases.push(Case::Vop3 {
+            op: Vop3Op::FmaF32,
+            src0: Operand::Reg(*err),
+            src1: Operand::Reg(Reg::Vgpr(3)),
+            src2: Operand::Reg(Reg::Vgpr(4)),
+            vdst: Reg::Vgpr(3),
+        });
+    }
+    // VOP3_MOD: every modifier combination on a fixed opcode, plus the inline-max,
+    // literal and special-float src0 shapes. Only the literal reaches
+    // LiteralNotAllowed.
+    for mods in 0..=0x3fu32 {
+        cases.push(Case::Vop3Mod {
+            op: Vop3Op::FmaF32,
+            src0: Operand::Reg(Reg::Vgpr(3)),
+            src1: Operand::Reg(Reg::Vgpr(4)),
+            src2: Operand::Reg(Reg::Sgpr(9)),
+            vdst: Reg::Vgpr(3),
+            mods,
+        });
+    }
+    for big in [Operand::Imm(64), Operand::Imm(-17), Operand::FImm(1.0)] {
+        cases.push(Case::Vop3Mod {
+            op: Vop3Op::FmaF32,
+            src0: big,
+            src1: Operand::Reg(Reg::Vgpr(4)),
+            src2: Operand::Reg(Reg::Sgpr(9)),
+            vdst: Reg::Vgpr(3),
+            mods: 0,
+        });
+    }
+    for domain in &VOPC_DOMAINS {
+        for cond in &VOPC_CONDS {
+            cases.push(Case::Vopc {
+                domain: *domain,
+                cond: *cond,
+                is_unsigned: false,
+                src0: Operand::Reg(Reg::Vgpr(3)),
+                src1: Operand::Reg(Reg::Vgpr(4)),
+                sdst: Reg::Sgpr(9),
+            });
+        }
+    }
+    // VOPC forbids literal sources, so the LiteralNotAllowed cases use an
+    // immediate past the inline range and a float that is not one of the eight
+    // specials, both of which resolve to a trailing literal.
+    for literal in [Operand::Imm(100), Operand::FImm(0.25)] {
+        cases.push(Case::Vopc {
+            domain: VopcDomain::I32,
+            cond: VopcCond::Eq,
+            is_unsigned: true,
+            src0: literal,
+            src1: Operand::Reg(Reg::Vgpr(4)),
+            sdst: Reg::Sgpr(9),
+        });
+    }
+    for tgt in [0u8, 12, 32, 33, 0xff] {
+        cases.push(Case::Exp {
+            tgt,
+            en: 0xf,
+            done: 1,
+            vm: 0,
+            s0: Reg::Sgpr(5),
+            s1: Reg::Sgpr(9),
+            s2: Reg::Special(SpecialReg::M0),
+            s3: Reg::Special(SpecialReg::Vcc),
+        });
+    }
+    for err in &errors {
+        cases.push(Case::Exp {
+            tgt: 33,
+            en: 1,
+            done: 0,
+            vm: 1,
+            s0: *err,
+            s1: Reg::Sgpr(9),
+            s2: Reg::Sgpr(9),
+            s3: Reg::Sgpr(9),
+        });
+    }
+    for op in &MUBUF_OPS {
+        cases.push(Case::Mubuf {
+            op: *op,
+            vdata: Reg::Vgpr(3),
+            srsrc: Reg::Sgpr(9),
+            offset: 0,
+            vaddr: Operand::Reg(Reg::Vgpr(4)),
+        });
+    }
+    for offset in [0x01u8, 0x80, 0xff] {
+        cases.push(Case::Mubuf {
+            op: MubufOp::LoadDword,
+            vdata: Reg::Vgpr(3),
+            srsrc: Reg::Sgpr(9),
+            offset,
+            vaddr: Operand::Reg(Reg::Vgpr(4)),
+        });
+    }
+    for bad_vaddr in [Operand::Imm(0), Operand::None, Operand::FImm(1.0)] {
+        cases.push(Case::Mubuf {
+            op: MubufOp::LoadDword,
+            vdata: Reg::Vgpr(3),
+            srsrc: Reg::Sgpr(9),
+            offset: 0,
+            vaddr: bad_vaddr,
+        });
+    }
+    for mode in &ADDR_MODES {
+        for soffset in [None, Some(Reg::Sgpr(5))] {
+            cases.push(Case::MubufEx {
+                op: MubufOp::LoadDword,
+                vdata: Reg::Vgpr(3),
+                srsrc: Reg::Sgpr(9),
+                soffset,
+                offset: 0xfff,
+                addr_mode: *mode,
+                vaddr: Operand::Reg(Reg::Vgpr(4)),
+            });
+        }
+    }
+    cases.push(Case::MubufEx {
+        op: MubufOp::AtomicAdd,
+        vdata: Reg::Vgpr(3),
+        srsrc: Reg::Sgpr(9),
+        soffset: None,
+        offset: 0,
+        addr_mode: MubufAddrMode::Offset,
+        vaddr: Operand::Imm(0),
+    });
+    for enabled in [true, false] {
+        for op in &MTBUF_OPS {
+            cases.push(Case::Mtbuf {
+                enabled,
+                op: *op,
+                dfmt: 0,
+                nfmt: 0,
+                vdata: Reg::Vgpr(3),
+                srsrc: Reg::Sgpr(9),
+                soffset: None,
+                offset: 0,
+                addr_mode: MubufAddrMode::Offset,
+                vaddr: Operand::Reg(Reg::Vgpr(4)),
+            });
+        }
+    }
+    for dfmt in [0u8, 5, 0xf] {
+        for nfmt in [0u8, 3, 0xf] {
+            cases.push(Case::Mtbuf {
+                enabled: true,
+                op: MtbufOp::LoadFormatXyzw,
+                dfmt,
+                nfmt,
+                vdata: Reg::Vgpr(3),
+                srsrc: Reg::Sgpr(9),
+                soffset: Some(Reg::Sgpr(5)),
+                offset: 0x123,
+                addr_mode: MubufAddrMode::Bothen,
+                vaddr: Operand::Reg(Reg::Vgpr(4)),
+            });
+        }
+    }
+    for attr in [0u8, 0x0c, 0x2a, 0xff] {
+        for chan in [0u8, 1, 3, 0xf] {
+            for slot in [0u8, 2, 0x10, 0xff] {
+                cases.push(Case::InterpP1 {
+                    attr,
+                    chan,
+                    vdst: Reg::Vgpr(4),
+                    slot,
+                });
+                cases.push(Case::InterpP2 {
+                    attr,
+                    chan,
+                    vdst: Reg::Vgpr(4),
+                    slot,
+                });
+                cases.push(Case::InterpMov {
+                    attr,
+                    chan,
+                    vdst: Reg::Vgpr(3),
+                    slot,
+                });
+            }
+        }
+    }
+    // MIMG: dmask sweep, unorm and r128, plus the BadRegister path. A MIMG vaddr
+    // is typed as a Reg, so the VaddrNotRegister path is unreachable here.
+    for dmask in 0..=0xfu8 {
+        cases.push(Case::Mimg {
+            op: MimgOp::ImageSample,
+            dmask,
+            unorm: dmask % 2,
+            r128: dmask % 2,
+            vaddr: Reg::Vgpr(3),
+            vdata: Reg::Vgpr(4),
+            srsrc: Reg::Sgpr(9),
+            ssamp: Reg::Sgpr(5),
+        });
+    }
+    for op in &MIMG_OPS {
+        cases.push(Case::Mimg {
+            op: *op,
+            dmask: 0x5,
+            unorm: 1,
+            r128: 0,
+            vaddr: Reg::Vgpr(3),
+            vdata: Reg::Vgpr(4),
+            srsrc: Reg::Sgpr(9),
+            ssamp: Reg::Sgpr(5),
+        });
+    }
+    for err in &errors {
+        cases.push(Case::Mimg {
+            op: MimgOp::ImageLoad,
+            dmask: 0xf,
+            unorm: 1,
+            r128: 0,
+            vaddr: *err,
+            vdata: Reg::Vgpr(4),
+            srsrc: Reg::Sgpr(9),
+            ssamp: Reg::Sgpr(5),
+        });
+    }
+    for op in &DS_OPS {
+        for vdst in [None, Some(Reg::Vgpr(4))] {
+            for data in [None, Some(Reg::Sgpr(9))] {
+                cases.push(Case::Ds {
+                    op: *op,
+                    addr: Reg::Vgpr(3),
+                    vdst,
+                    data,
+                });
+            }
+        }
+    }
+    for err in &errors {
+        cases.push(Case::Ds {
+            op: DsOp::WriteB32,
+            addr: *err,
+            vdst: Some(Reg::Vgpr(4)),
+            data: Some(Reg::Sgpr(9)),
+        });
+    }
+
+    cases
+}
+
+/// Draw one random case: pick a family, then fill its fields from the random
+/// helpers so the operand kinds, register specials, immediate boundaries and
+/// error paths all appear without enumerating the cross product.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per family, drawing each family's fields from the random helpers"
+)]
+fn random_case(rng: &mut Rng) -> Case {
+    match rng.below(20) {
+        0 => Case::Sopp {
+            op: pick(&SOPP_OPS, rng),
+            imm16: draw::<0x1_0000, u16>(rng),
+        },
+        1 => Case::Smem {
+            op: pick(&SMEM_OPS, rng),
+            sdst: random_reg(rng),
+            sbase: random_reg(rng),
+            imm: draw::<0x1_0000_0000, u32>(rng),
+        },
+        2 => Case::Sop1 {
+            op: pick(&SOP1_OPS, rng),
+            src0: random_operand(rng),
+            sdst: random_reg(rng),
+        },
+        3 => Case::Sop2 {
+            op: pick(&SOP2_OPS, rng),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+            sdst: random_reg(rng),
+        },
+        4 => Case::Sopc {
+            op: pick(&SOPC_OPS, rng),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+        },
+        5 => Case::Sopk {
+            op: pick(&SOPK_OPS, rng),
+            imm16: draw::<0x1_0000, u16>(rng),
+            sdst: random_reg(rng),
+        },
+        6 => Case::Vop1 {
+            op: pick(&VOP1_OPS, rng),
+            src0: random_operand(rng),
+            vdst: random_reg(rng),
+        },
+        7 => Case::Vop2 {
+            op: pick(&VOP2_OPS, rng),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+            vdst: random_reg(rng),
+        },
+        8 => Case::Vop3 {
+            op: pick(&VOP3_OPS, rng),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+            src2: random_operand(rng),
+            vdst: random_reg(rng),
+        },
+        9 => Case::Vop3Mod {
+            op: pick(&VOP3_OPS, rng),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+            src2: random_operand(rng),
+            vdst: random_reg(rng),
+            mods: draw::<0x40, u32>(rng),
+        },
+        10 => Case::Vopc {
+            domain: pick(&VOPC_DOMAINS, rng),
+            cond: pick(&VOPC_CONDS, rng),
+            is_unsigned: rng.chance(2),
+            src0: random_operand(rng),
+            src1: random_operand(rng),
+            sdst: random_reg(rng),
+        },
+        11 => Case::Exp {
+            tgt: draw::<0x100, u8>(rng),
+            en: draw::<0x10, u8>(rng),
+            done: draw::<2, u8>(rng),
+            vm: draw::<2, u8>(rng),
+            s0: random_reg(rng),
+            s1: random_reg(rng),
+            s2: random_reg(rng),
+            s3: random_reg(rng),
+        },
+        12 => Case::Mubuf {
+            op: pick(&MUBUF_OPS, rng),
+            vdata: random_reg(rng),
+            srsrc: random_reg(rng),
+            offset: draw::<0x100, u8>(rng),
+            vaddr: random_operand(rng),
+        },
+        13 => Case::MubufEx {
+            op: pick(&MUBUF_OPS, rng),
+            vdata: random_reg(rng),
+            srsrc: random_reg(rng),
+            soffset: if rng.chance(2) {
+                Some(random_reg(rng))
+            } else {
+                None
+            },
+            offset: draw::<0x1_0000, u16>(rng),
+            addr_mode: pick(&ADDR_MODES, rng),
+            vaddr: random_operand(rng),
+        },
+        14 => Case::Mtbuf {
+            enabled: rng.chance(8),
+            op: pick(&MTBUF_OPS, rng),
+            dfmt: draw::<0x10, u8>(rng),
+            nfmt: draw::<0x10, u8>(rng),
+            vdata: random_reg(rng),
+            srsrc: random_reg(rng),
+            soffset: if rng.chance(2) {
+                Some(random_reg(rng))
+            } else {
+                None
+            },
+            offset: draw::<0x1_0000, u16>(rng),
+            addr_mode: pick(&ADDR_MODES, rng),
+            vaddr: random_operand(rng),
+        },
+        15 => Case::InterpP1 {
+            attr: draw::<0x100, u8>(rng),
+            chan: draw::<0x10, u8>(rng),
+            vdst: random_reg(rng),
+            slot: draw::<0x100, u8>(rng),
+        },
+        16 => Case::InterpP2 {
+            attr: draw::<0x100, u8>(rng),
+            chan: draw::<0x10, u8>(rng),
+            vdst: random_reg(rng),
+            slot: draw::<0x100, u8>(rng),
+        },
+        17 => Case::InterpMov {
+            attr: draw::<0x100, u8>(rng),
+            chan: draw::<0x10, u8>(rng),
+            vdst: random_reg(rng),
+            slot: draw::<0x100, u8>(rng),
+        },
+        18 => Case::Mimg {
+            op: pick(&MIMG_OPS, rng),
+            dmask: draw::<0x10, u8>(rng),
+            unorm: draw::<2, u8>(rng),
+            r128: draw::<2, u8>(rng),
+            vaddr: random_reg(rng),
+            vdata: random_reg(rng),
+            srsrc: random_reg(rng),
+            ssamp: random_reg(rng),
+        },
+        _ => Case::Ds {
+            op: pick(&DS_OPS, rng),
+            addr: random_reg(rng),
+            vdst: if rng.chance(4) {
+                None
+            } else {
+                Some(random_reg(rng))
+            },
+            data: if rng.chance(4) {
+                None
+            } else {
+                Some(random_reg(rng))
+            },
+        },
+    }
+}
+
+/// The deterministic random coverage: [`RANDOM_CASE_COUNT`] cases from a fixed
+/// seed, so the set is reproducible on every machine and every run.
+fn random_cases() -> Vec<Case> {
+    let mut rng = Rng::new(RANDOM_SEED);
+    (0..RANDOM_CASE_COUNT)
+        .map(|_| random_case(&mut rng))
+        .collect()
+}
+
 /// The result of one C case: the word count, `-1` on the C `-1` return, and the words.
 #[derive(Debug)]
 struct CResult {
@@ -1161,7 +2428,7 @@ fn parse_results(stdout: &str) -> Result<Vec<CResult>, Box<dyn Error>> {
 }
 
 /// Compares the Rust and C results case by case and reports per-family parity.
-fn compare(cases: &[Case], c_results: &[CResult], src_path: &Path) -> Result<(), Box<dyn Error>> {
+fn compare(cases: &[Case], c_results: &[CResult]) -> Result<Vec<usize>, Box<dyn Error>> {
     if c_results.len() != cases.len() {
         return Err(format!(
             "the driver produced {} results for {} cases",
@@ -1178,7 +2445,7 @@ fn compare(cases: &[Case], c_results: &[CResult], src_path: &Path) -> Result<(),
         entry.1 += 1;
         match compare_one(case, c) {
             Ok(()) => entry.0 += 1,
-            Err(detail) => mismatches.push(format!("case {idx} ({}): {detail}", case.family())),
+            Err(detail) => mismatches.push((idx, format!("{detail}, case {case:?}"))),
         }
     }
 
@@ -1195,20 +2462,11 @@ fn compare(cases: &[Case], c_results: &[CResult], src_path: &Path) -> Result<(),
     for (family, (pass, count)) in &per_family {
         eprintln!("  {family}: {pass}/{count}");
     }
+    for (idx, detail) in &mismatches {
+        eprintln!("  MISMATCH case {idx}: {detail}");
+    }
 
-    if mismatches.is_empty() {
-        return Ok(());
-    }
-    for mismatch in &mismatches {
-        eprintln!("  MISMATCH {mismatch}");
-    }
-    Err(format!(
-        "{} of {} cases mismatch. The generated C is at {}",
-        mismatches.len(),
-        cases.len(),
-        src_path.display()
-    )
-    .into())
+    Ok(mismatches.iter().map(|(idx, _)| *idx).collect())
 }
 
 /// One case's comparison: both sides must fail together, or agree on every word.
@@ -1242,12 +2500,22 @@ fn compare_one(case: &Case, c: &CResult) -> Result<(), String> {
     }
 }
 
-/// Builds, runs and compares the differential harness. Wired into `cargo xtask ci`.
-pub(crate) fn run(paths: &crate::Paths) -> Result<(), Box<dyn Error>> {
-    let cases = base_cases();
-    let main_src = generate_main(&cases);
-
-    let dir = std::env::temp_dir().join(format!("lg1xx-encoder-difftest-{}", std::process::id()));
+/// Builds the C driver for `cases`, runs it and parses its output into one
+/// [`CResult`] per case. `label` keeps the temp directory unique when the harness
+/// and a reduction mini-driver run in the same process. The caller owns the
+/// returned directory: the harness keeps it on a mismatch so the generated C can
+/// be inspected, and reduction deletes each directory it builds because it prints
+/// the minimal case to stderr.
+fn build_and_run(
+    cases: &[Case],
+    paths: &crate::Paths,
+    label: &str,
+) -> Result<(Vec<CResult>, PathBuf), Box<dyn Error>> {
+    let main_src = generate_main(cases);
+    let dir = paths
+        .workspace
+        .join("target/encoder-difftest")
+        .join(format!("{label}-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let src_path = dir.join("main.c");
     std::fs::write(&src_path, &main_src)?;
@@ -1275,11 +2543,93 @@ pub(crate) fn run(paths: &crate::Paths) -> Result<(), Box<dyn Error>> {
 
     let ran = Command::new(&bin_path).output()?;
     if !ran.status.success() {
-        return Err(format!("the differential driver exited with {}", ran.status).into());
+        return Err(format!(
+            "the differential driver exited with {}. The generated C is at {}",
+            ran.status,
+            dir.display()
+        )
+        .into());
     }
     let c_results = parse_results(&String::from_utf8_lossy(&ran.stdout))?;
+    Ok((c_results, dir))
+}
 
-    compare(&cases, &c_results, &src_path)?;
+/// The bound on greedy reduction rounds, so a pathological case cannot loop.
+const MAX_REDUCE_ROUNDS: usize = 24;
+
+/// Whether two cases are the same case, compared by Debug rendering. The reduce
+/// filter uses this instead of == because an f32 NaN immediate is not equal to
+/// itself, so == would let a structurally identical candidate through and stall
+/// the reduction. Debug renders NaN stably, so identical cases drop out.
+fn same_case(a: &Case, b: &Case) -> bool {
+    format!("{a:?}") == format!("{b:?}")
+}
+
+/// Reduces the first mismatching case to a smaller one that still mismatches,
+/// shrinking its operands and scalars toward the simple and boundary values while
+/// the mismatch persists, then reports the minimal case with its C and Rust words.
+fn reduce(base: &Case, paths: &crate::Paths) -> Result<(), Box<dyn Error>> {
+    let mut current: Case = base.clone();
+    for _ in 0..MAX_REDUCE_ROUNDS {
+        // Drop candidates that are the same case as the current one, so the loop
+        // descends instead of stalling.
+        let candidates: Vec<Case> = current
+            .shrink()
+            .into_iter()
+            .filter(|candidate| !same_case(candidate, &current))
+            .collect();
+        if candidates.is_empty() {
+            break;
+        }
+        let (results, dir) = build_and_run(&candidates, paths, "reduce")?;
+        let mut next: Option<Case> = None;
+        for (candidate, result) in candidates.iter().zip(results.iter()) {
+            if compare_one(candidate, result).is_err() {
+                next = Some(candidate.clone());
+                break;
+            }
+        }
+        drop(std::fs::remove_dir_all(&dir));
+        match next {
+            Some(case) => current = case,
+            None => break,
+        }
+    }
+
+    let (results, dir) = build_and_run(std::slice::from_ref(&current), paths, "reduce-min")?;
+    drop(std::fs::remove_dir_all(&dir));
+    let c = results
+        .iter()
+        .map(CResult::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    eprintln!(
+        "  minimal mismatching case: {current:?}, C {c}, rust {:?}",
+        current.rust_call()
+    );
+    Ok(())
+}
+
+/// Builds, runs and compares the differential harness. Wired into `cargo xtask ci`.
+pub(crate) fn run(paths: &crate::Paths) -> Result<(), Box<dyn Error>> {
+    let mut cases = base_cases();
+    cases.extend(exhaustive_cases());
+    cases.extend(random_cases());
+    let (c_results, dir) = build_and_run(&cases, paths, "all")?;
+    let mismatches = compare(&cases, &c_results)
+        .map_err(|err| format!("{err}. The generated C is at {}", dir.display()))?;
+    if !mismatches.is_empty() {
+        if let Err(reduce_err) = reduce(&cases[mismatches[0]], paths) {
+            eprintln!("  reduction failed: {reduce_err}");
+        }
+        return Err(format!(
+            "{} of {} cases mismatch. The generated C is at {}",
+            mismatches.len(),
+            cases.len(),
+            dir.display()
+        )
+        .into());
+    }
     drop(std::fs::remove_dir_all(&dir));
     Ok(())
 }
@@ -1412,6 +2762,150 @@ mod tests {
     fn compare_rejects_a_driver_result_count_mismatch() {
         let cases = vec![encoding_case()];
         let empty: Vec<CResult> = Vec::new();
-        assert!(compare(&cases, &empty, Path::new("unused")).is_err());
+        assert!(compare(&cases, &empty).is_err());
+    }
+
+    #[test]
+    fn compare_reports_the_mismatching_case_index() {
+        let case = encoding_case();
+        let inst = case.rust_call().expect("the Sopp case always encodes");
+        let words = inst.words().to_vec();
+        let mut wrong = words.clone();
+        wrong[0] ^= 1;
+        let count = i32::try_from(words.len()).expect("a Sopp word count fits an i32");
+        let cases = vec![case.clone(), case];
+        let c_results = vec![
+            CResult { count, words },
+            CResult {
+                count,
+                words: wrong,
+            },
+        ];
+        let mismatches = compare(&cases, &c_results).expect("the result counts match");
+        assert_eq!(mismatches, vec![1]);
+    }
+
+    #[test]
+    fn rng_is_deterministic_for_a_fixed_seed() {
+        let mut a = Rng::new(12_345);
+        let mut b = Rng::new(12_345);
+        for _ in 0..100 {
+            assert_eq!(a.next_u64(), b.next_u64());
+        }
+    }
+
+    #[test]
+    fn rng_below_stays_under_the_bound() {
+        let mut rng = Rng::new(7);
+        for bound in [1u64, 2, 10, 256] {
+            for _ in 0..50 {
+                assert!(rng.below(bound) < bound);
+            }
+        }
+    }
+
+    #[test]
+    fn rng_index_stays_under_the_length() {
+        let mut rng = Rng::new(99);
+        for _ in 0..50 {
+            assert!(rng.index(5) < 5);
+        }
+    }
+
+    #[test]
+    fn random_cases_are_deterministic() {
+        // Compare via Debug, not equality: a NaN immediate is not equal to itself
+        // under f32 equality, so two identical draws would compare unequal.
+        assert_eq!(
+            format!("{:?}", random_cases()),
+            format!("{:?}", random_cases())
+        );
+    }
+
+    #[test]
+    fn each_case_set_covers_every_family() {
+        // base_cases alone reaches all 20 families, so a union test would pass
+        // even if exhaustive_cases or random_cases regressed to nothing. Assert
+        // each set on its own so every one is load-bearing.
+        for cases in [base_cases(), exhaustive_cases(), random_cases()] {
+            let mut families: Vec<&str> = cases.iter().map(Case::family).collect();
+            families.sort_unstable();
+            families.dedup();
+            assert_eq!(families.len(), 20, "a case set does not reach all families");
+        }
+    }
+
+    #[test]
+    fn shrink_of_a_simple_case_returns_only_that_case() {
+        // reduce stops once every shrink candidate is Debug-equal to the current
+        // case, so a case already at its simplest must shrink only to itself. Pin
+        // that for an operand family and a scalar-only family.
+        let operand_case = Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::None,
+            sdst: Reg::Sgpr(0),
+        };
+        let candidates = operand_case.shrink();
+        assert!(
+            !candidates.is_empty(),
+            "a simple case must still shrink to itself"
+        );
+        for candidate in candidates {
+            assert_eq!(candidate, operand_case);
+        }
+        let scalar_case = Case::Sopp {
+            op: SoppOp::Nop,
+            imm16: 0,
+        };
+        for candidate in scalar_case.shrink() {
+            assert_eq!(candidate, scalar_case);
+        }
+    }
+
+    #[test]
+    fn shrink_simplifies_operands_and_keeps_the_opcode() {
+        let case = Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::Imm(100),
+            sdst: Reg::Sgpr(5),
+        };
+        let shrunk = case.shrink();
+        assert_eq!(shrunk.len(), 2);
+        assert_eq!(shrunk[0].family(), "sop1");
+        assert!(matches!(
+            shrunk[0],
+            Case::Sop1 {
+                src0: Operand::None,
+                sdst: Reg::Sgpr(0),
+                ..
+            }
+        ));
+        assert!(matches!(
+            shrunk[1],
+            Case::Sop1 {
+                src0: Operand::Imm(100),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn same_case_treats_nan_immediates_as_identical() {
+        // reduce filters shrink candidates with same_case, which compares by
+        // Debug rendering. An f32 NaN immediate is not equal to itself, so
+        // comparing with == would keep an identical candidate and stall the
+        // reduction. Two structurally identical NaN cases must compare the same.
+        let a = Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::FImm(f32::NAN),
+            sdst: Reg::Sgpr(0),
+        };
+        let b = Case::Sop1 {
+            op: Sop1Op::MovB32,
+            src0: Operand::FImm(f32::NAN),
+            sdst: Reg::Sgpr(0),
+        };
+        assert!(same_case(&a, &b));
+        assert_ne!(a, b);
     }
 }
