@@ -19,6 +19,7 @@ dependencies = [
 name = "lg1xx-compiler-nir"
 version = "0.1.0"
 dependencies = [
+ "lg1xx-compiler-core",
  "lg1xx-nir-bindings",
 ]
 
