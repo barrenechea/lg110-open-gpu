@@ -11,15 +11,19 @@
 //! Everything hand written here stays on those lints like the rest of the
 //! hand-written crates.
 //!
-//! The instruction selection is still a stub. `isel::select_nir` emits a
-//! single `s_endpgm` so the pipeline and the C bridge can be proved end to
-//! end before the real NIR walk lands (`RUST_PORT.md` 6.2, unit 13). The
-//! `extern "C"` bridge `pipeline::lg1xx_aco_compile_nir` is the entry the
-//! Gallium driver calls.
+//! The instruction selection walk skeleton is in place (`isel::select_nir`):
+//! it runs the entry checks, the control-flow walk and the `s_endpgm`
+//! terminator, and rejects every instruction the dispatch does not skip with a
+//! [`isel::Select`] reason until the instruction bodies land (`RUST_PORT.md`
+//! 6.2, unit 13d). The `extern "C"` bridge `pipeline::lg1xx_aco_compile_nir`
+//! is the entry the Gallium driver calls.
 //!
 //! `config` encodes the `.LoongGPU.config` state words from the RA peaks. Its
 //! module docs record the `lg1xx_nir_prepare` boundary.
 
 pub mod config;
 pub mod isel;
+mod nir;
 pub mod pipeline;
+#[cfg(test)]
+mod testutil;

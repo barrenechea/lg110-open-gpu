@@ -1,8 +1,8 @@
 //! The NIR compile pipeline and the C ABI bridge.
 //!
 //! `compile_nir` chains the NIR pipeline stages, ported from the C++
-//! `lg1xx_aco_pipeline.cpp` `compile_nir`: instruction selection (the stub
-//! `select_nir` for now), the structural validation the core register
+//! `lg1xx_aco_pipeline.cpp` `compile_nir`: instruction selection (the
+//! `select_nir` walk skeleton), the structural validation the core register
 //! allocator requires, scheduling, the env-gated undef-temp init, the
 //! liveness register allocator and assembly. `lg1xx_aco_compile_nir` is the
 //! `extern "C"` entry the Gallium driver calls. It compiles into a fresh
@@ -21,7 +21,7 @@ use lg1xx_compiler_core::ra::{
 use lg1xx_compiler_core::sched::{TempUseBeforeDef, schedule};
 use lg1xx_nir_bindings::generated::nir_shader;
 
-use crate::isel::select_nir;
+use crate::isel::{Select, select_nir};
 
 /// The NIR pipeline failed. `Select`, `Sched`, `Ra` and `Asm` name the C++
 /// `compile_nir` false returns, so a caller can tell which stage went wrong.
@@ -29,8 +29,9 @@ use crate::isel::select_nir;
 /// `ir::validate` to pass first, which the C++ `compile_nir` does not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NirCompileError {
-    /// `select_nir` rejected the shader, the C++ `select_nir` false return.
-    Select,
+    /// `select_nir` rejected the shader, the C++ `select_nir` false return, with
+    /// the reason naming the unsupported NIR feature.
+    Select(Select),
     /// The selected program failed the structural validation `ir::validate`
     /// enforces before the register allocator.
     InvalidProgram,
@@ -60,7 +61,7 @@ pub fn compile_nir(
     out: &mut Vec<u32>,
     attr_src_formats: &[u32],
 ) -> Result<AllocResult, NirCompileError> {
-    let mut selected = select_nir(nir, attr_src_formats).ok_or(NirCompileError::Select)?;
+    let mut selected = select_nir(nir, attr_src_formats).map_err(NirCompileError::Select)?;
     if !validate(&selected) {
         return Err(NirCompileError::InvalidProgram);
     }
@@ -180,14 +181,24 @@ pub unsafe extern "C" fn lg1xx_aco_compile_nir(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{block, entrypoint_shader, wire_forward};
     use lg1xx_nir_bindings::generated::nir_shader;
+
+    /// A shader the walk selects into a single `s_endpgm`: an entrypoint whose
+    /// body is one empty block. The select walk appends the terminator.
+    fn trivial_shader() -> &'static nir_shader {
+        let (nir, impl_) = entrypoint_shader();
+        let b = block();
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        nir
+    }
 
     #[test]
     fn compile_nir_chains_select_sched_ra_assemble() {
-        let nir = nir_shader::default();
+        let nir = trivial_shader();
         let mut out: Vec<u32> = Vec::new();
-        let alloc = compile_nir(&nir, &mut out, &[]).expect("the stub always selects");
-        // The stub emits one s_endpgm: one word, the SOPP endpgm opcode byte
+        let alloc = compile_nir(nir, &mut out, &[]).expect("a trivial shader selects");
+        // The walk emits one s_endpgm: one word, the SOPP endpgm opcode byte
         // 0x01, and no register destination, so both register peaks are zero.
         assert_eq!(out.len(), 1);
         assert_eq!(out[0] & 0xFF, 0x01);
@@ -201,17 +212,18 @@ mod tests {
         reason = "SGPR and VGPR are parallel register files, the num_sgprs/num_vgprs locals mirror the C++ out-params"
     )]
     fn bridge_compiles_a_trivial_shader_and_fills_the_out_params() {
-        let nir = nir_shader::default();
+        let nir = trivial_shader();
         let mut code: *mut u32 = std::ptr::null_mut();
         let mut num_dwords = 0u32;
         let mut num_sgprs = 0u32;
         let mut num_vgprs = 0u32;
         let mut scratch_size = 0u32;
         // SAFETY: the test supplies a valid nir_shader and writable u32 slots,
-        // meeting the bridge's safety contract.
+        // meeting the bridge's safety contract. `nir` is a valid reference, so
+        // `*nir` is a valid `nir_shader` place to take a raw pointer to.
         let ok = unsafe {
             lg1xx_aco_compile_nir(
-                &raw const nir,
+                &raw const *nir,
                 &raw mut code,
                 &raw mut num_dwords,
                 &raw mut num_sgprs,
@@ -231,7 +243,7 @@ mod tests {
         // same shader, so a wrong or missing copy fails here, not just a lucky
         // low byte.
         let mut expected: Vec<u32> = Vec::new();
-        drop(compile_nir(&nir, &mut expected, &[]).expect("the stub always selects"));
+        drop(compile_nir(nir, &mut expected, &[]).expect("a trivial shader selects"));
         assert_eq!(expected.len(), 1);
         // SAFETY: the bridge copied one u32 into the block, so the first word
         // is initialized and readable.
