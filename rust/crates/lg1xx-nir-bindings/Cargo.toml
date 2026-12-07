@@ -1,0 +1,22 @@
+[package]
+name = "lg1xx-nir-bindings"
+version = "0.1.0"
+description = "Generated Rust bindings for the Mesa NIR C surface, checked in, generated once by bindgen 0.73.2, not hand-edited. The cargo xtask gen-nir drift tooling is planned, see RUST_PORT.md"
+publish = false
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+# bindgen copies C header prose into doc comments, which are not runnable
+# examples, so rustdoc must not treat them as doctests.
+[lib]
+doctest = false
+
+# This crate holds generated bindgen output and intentionally does not
+# inherit the workspace lints. The empty [lints] table is cargo's marker
+# for a deliberate opt-out. See src/lib.rs and the Rules in rust/README.md.
+[lints]

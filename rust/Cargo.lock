@@ -16,7 +16,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lg1xx-compiler-nir"
+version = "0.1.0"
+dependencies = [
+ "lg1xx-nir-bindings",
+]
+
+[[package]]
 name = "lg1xx-isa"
+version = "0.1.0"
+
+[[package]]
+name = "lg1xx-nir-bindings"
 version = "0.1.0"
 
 [[package]]

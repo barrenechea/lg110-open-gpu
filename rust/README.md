@@ -7,6 +7,8 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 | `lg1xx-compiler-core` | The compiler core: the semantic SSA IR (blocks, instructions, typed operands), its structural validator, the identity-order scheduler with mul+add into mad fusion, the register allocator (linear-scan liveness with a CFG-liveness colouring fallback), the assembler, and the non-NIR pipeline that ties them together, `no_std` | `mesa` (see Rules) |
 | `lg1xx-isa` | The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, tables generated from `truth/isa`, `no_std`. The generated `McOpcode` and `INSTBITS` tables are checked in. The rest is still to come | `mesa` (see Rules) |
 | `lg1xx-uapi` | The gsgpu kernel uAPI (`gsgpu_drm.h`): ioctl numbers, argument structs and constants, `no_std` | `mesa` (see Rules) |
+| `lg1xx-nir-bindings` | Generated Rust bindings for the Mesa NIR C surface (bindgen over the NIR headers), checked in, not hand-edited | `mesa` (see Rules) |
+| `lg1xx-compiler-nir` | LG110 NIR instruction selection, lowering a `nir_shader` to the compiler-core semantic IR, over the bindings crate. In progress: unit 13a lands the dependency and a first field read | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |
 
 ## Prerequisites
@@ -53,3 +55,4 @@ Any difference not on these lists fails. Mesa's `loonggpu_drm.h` is another copy
 - The toolchain is pinned in `rust-toolchain.toml`. A test keeps its major.minor equal to the workspace `rust-version`. Workspace lints deny every clippy `all`, `pedantic` and `cargo` warning.
 - Crates in the `mesa` profile set the `rust-version` that `MESA_RUST_VERSION` in `crates/xtask/src/ci.rs` names. They must build and pass their tests on that toolchain for the host, and type-check on it for LoongArch. They use edition 2024 for the package and every target, and have no build script, no normal dependency outside the workspace and no `[features]`. `ci` enforces each of those four rules. Whether Mesa's meson can build them later is checked by hand through `build/recipes/mesa-rust-probe/probe.sh`, not by `ci`.
 - No `#[allow]`. Use `#[expect(lint, reason = "...")]` on the smallest item.
+- The one exception is a generated-bindings crate. `lg1xx-nir-bindings` holds bindgen output, so it does not inherit the workspace lints and carries a crate-level `#![allow]` for the lints bindgen output trips, listed in `src/lib.rs`. Its `Cargo.toml` carries an empty `[lints]` table, cargo's marker for a deliberate opt-out, and no ci gate decides which crates may opt out, so that stays a convention: keep generated crates out of the strict set and hand-written crates in it.
