@@ -4,7 +4,7 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 
 | Crate | What it is | Profile |
 |---|---|---|
-| `lg1xx-compiler-core` | The compiler core: the semantic SSA IR (blocks, instructions, typed operands), its structural validator, the identity-order scheduler with mul+add into mad fusion, the register allocator (linear-scan liveness with a CFG-liveness colouring fallback), and the assembler, `no_std` | `mesa` (see Rules) |
+| `lg1xx-compiler-core` | The compiler core: the semantic SSA IR (blocks, instructions, typed operands), its structural validator, the identity-order scheduler with mul+add into mad fusion, the register allocator (linear-scan liveness with a CFG-liveness colouring fallback), the assembler, and the non-NIR pipeline that ties them together, `no_std` | `mesa` (see Rules) |
 | `lg1xx-isa` | The LG110 ISA: opcode enums, typed operands, the encoder, the decoder and disassembler, tables generated from `truth/isa`, `no_std`. The generated `McOpcode` and `INSTBITS` tables are checked in. The rest is still to come | `mesa` (see Rules) |
 | `lg1xx-uapi` | The gsgpu kernel uAPI (`gsgpu_drm.h`): ioctl numbers, argument structs and constants, `no_std` | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |

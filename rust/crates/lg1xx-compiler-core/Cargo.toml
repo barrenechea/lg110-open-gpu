@@ -1,7 +1,7 @@
 [package]
 name = "lg1xx-compiler-core"
 version = "0.1.0"
-description = "The LG110 compiler core: the semantic SSA IR, the scheduler, register allocation and the assembler, with no NIR dependency"
+description = "The LG110 compiler core: the semantic SSA IR, the scheduler, register allocation, the assembler and the non-NIR pipeline, with no NIR dependency"
 publish = false
 edition.workspace = true
 rust-version = "1.85"
