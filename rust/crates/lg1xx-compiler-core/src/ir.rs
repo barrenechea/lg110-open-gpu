@@ -186,6 +186,60 @@ pub enum Opcode {
     SCbranchScc1,
 }
 
+impl Opcode {
+    /// The number of physical registers a defining instruction writes into its
+    /// destination, 1 for a 32-bit result. The single source of dst width, it
+    /// replaces the C++ `dst_width` table in `lg1xx_aco_ra.cpp` and the
+    /// duplicated `dump_dst_width` in the C++ assembler. A 64-bit or multi-register
+    /// destination widens the register-allocation peak so the
+    /// `.LoongGPU.config RSRC1` granulation is exact.
+    #[must_use]
+    pub const fn dst_width(self) -> u32 {
+        match self {
+            // SGPR pairs: v_cmp (the VCC mask), s_and_b64, s_mov_b64 (the WQM
+            // prologue saves exec), s_wqm_b64 (whole-quad exec), and the xy MUBUF
+            // load.
+            Self::VCmp
+            | Self::SAndB64
+            | Self::SMovB64
+            | Self::SWqmB64
+            | Self::BufferLoadFormatXy => 2,
+            // Multi-register loads: s_load_dwordx4, buffer_load_dwordx4, and the
+            // xyzw MUBUF load.
+            Self::SLoadDwordx4 | Self::BufferLoadDwordx4 | Self::BufferLoadFormatXyzw => 4,
+            Self::SLoadDwordx8 => 8, // SGPR x8, the FS image SRD content
+            // image_sample dst is the vdata COORD base, a single VGPR. The RGBA
+            // result is hardware-fixed to v0..v3 and is not the dst temp, so it
+            // stays 1. Treating it as 4 is the bug that made the liveness RA
+            // place the v-coordinate at v6 instead of v3. Everything else is a
+            // 32-bit result.
+            _ => 1,
+        }
+    }
+
+    /// The width of the source operand in `slot`, 1 for a 32-bit operand. The
+    /// single source of src width, it replaces the C++ `src_width` table in
+    /// `lg1xx_aco_ra.cpp` and the duplicated `dump_src_width` in the C++ assembler.
+    /// An SMEM load takes a 64-bit SGPR pair as its base (sbase) in slot 0, so
+    /// the scan must reserve two SGPRs for it. The B64 ops read and write 64-bit
+    /// SGPR pairs on their scalar operands.
+    #[must_use]
+    pub const fn src_width(self, slot: usize) -> u32 {
+        if slot == 0
+            && matches!(
+                self,
+                Self::SLoadDword | Self::SLoadDwordx4 | Self::SLoadDwordx8
+            )
+        {
+            return 2; // sbase, the 64-bit SGPR pair
+        }
+        if matches!(self, Self::SMovB64 | Self::SWqmB64 | Self::SAndB64) {
+            return 2; // the B64 scalar operands are 64-bit pairs
+        }
+        1
+    }
+}
+
 /// A special (non-allocated) scalar register. `exec` drives the FS WQM
 /// prologue and epilogue, `m0` carries interpolation parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -681,5 +735,47 @@ mod tests {
             },
         ));
         assert!(validate(&prog));
+    }
+
+    #[test]
+    fn dst_width_widens_multi_register_destinations() {
+        // Pins the dst_width table against the C++ dst_width in
+        // lg1xx_aco_ra.cpp:167-189. A 64-bit or multi-register destination
+        // widens the register-allocation peak.
+        assert_eq!(Opcode::VCmp.dst_width(), 2);
+        assert_eq!(Opcode::SAndB64.dst_width(), 2);
+        assert_eq!(Opcode::SMovB64.dst_width(), 2);
+        assert_eq!(Opcode::SWqmB64.dst_width(), 2);
+        assert_eq!(Opcode::SLoadDwordx4.dst_width(), 4);
+        assert_eq!(Opcode::SLoadDwordx8.dst_width(), 8);
+        assert_eq!(Opcode::BufferLoadDwordx4.dst_width(), 4);
+        assert_eq!(Opcode::BufferLoadFormatXy.dst_width(), 2);
+        assert_eq!(Opcode::BufferLoadFormatXyzw.dst_width(), 4);
+        // image_sample dst is the vdata COORD base, a single VGPR, not the
+        // hardware-fixed RGBA result, so it stays 1.
+        assert_eq!(Opcode::ImageSample.dst_width(), 1);
+        // Everything else is a 32-bit result.
+        assert_eq!(Opcode::VAddF32.dst_width(), 1);
+        assert_eq!(Opcode::SMovB32.dst_width(), 1);
+    }
+
+    #[test]
+    fn src_width_widens_the_64bit_base_and_b64_operands() {
+        // Pins the src_width table against the C++ src_width in
+        // lg1xx_aco_ra.cpp:195-206. An SMEM load takes a 64-bit SGPR pair
+        // (sbase) in slot 0, so the scan reserves two SGPRs for it.
+        assert_eq!(Opcode::SLoadDword.src_width(0), 2);
+        assert_eq!(Opcode::SLoadDwordx4.src_width(0), 2);
+        assert_eq!(Opcode::SLoadDwordx8.src_width(0), 2);
+        // Only slot 0 is the base, so the other slots stay 32-bit.
+        assert_eq!(Opcode::SLoadDwordx4.src_width(1), 1);
+        // B64 ops read/write 64-bit pairs on every scalar operand slot.
+        assert_eq!(Opcode::SMovB64.src_width(0), 2);
+        assert_eq!(Opcode::SMovB64.src_width(2), 2);
+        assert_eq!(Opcode::SWqmB64.src_width(0), 2);
+        assert_eq!(Opcode::SAndB64.src_width(0), 2);
+        // Everything else is 32-bit.
+        assert_eq!(Opcode::VAddF32.src_width(0), 1);
+        assert_eq!(Opcode::BufferLoadDwordx4.src_width(0), 1);
     }
 }
