@@ -11,5 +11,8 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[dependencies]
+lg1xx-isa = { path = "../lg1xx-isa" }
+
 [lints]
 workspace = true

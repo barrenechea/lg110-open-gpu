@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod asm;
 pub mod ir;
 pub mod ra;
 pub mod sched;

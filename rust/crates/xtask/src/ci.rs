@@ -99,6 +99,13 @@ fn profile_crates(metadata: &Value) -> Result<Vec<String>, Box<dyn Error>> {
         .as_array()
         .ok_or("cargo metadata has no packages array")?;
     let own_version = full_version(env!("CARGO_PKG_RUST_VERSION"));
+    // A mesa-profile crate may depend on another crate in this workspace, so
+    // the gate only fails a dependency that reaches outside it. The meson
+    // build wires the workspace edges by hand with `link_with`.
+    let workspace_members: Vec<String> = packages
+        .iter()
+        .filter_map(|package| package["name"].as_str().map(str::to_owned))
+        .collect();
     let mut profile = Vec::new();
     for package in packages {
         let name = package["name"].as_str().ok_or("package without a name")?;
@@ -110,7 +117,7 @@ fn profile_crates(metadata: &Value) -> Result<Vec<String>, Box<dyn Error>> {
         if version == own_version {
             continue;
         }
-        if let Some(reason) = profile_rule_broken(package, &version)? {
+        if let Some(reason) = profile_rule_broken(package, &version, &workspace_members)? {
             return Err(format!("{name} sets rust-version {version} and {reason}").into());
         }
         profile.push(name.to_owned());
@@ -121,8 +128,14 @@ fn profile_crates(metadata: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(profile)
 }
 
-/// Names the first mesa-profile rule a package breaks.
-fn profile_rule_broken(package: &Value, version: &str) -> Result<Option<String>, Box<dyn Error>> {
+/// Names the first mesa-profile rule a package breaks. `workspace_members`
+/// holds every crate in this workspace, which a mesa-profile crate may depend
+/// on. Anything else that is a normal dependency is external and fails.
+fn profile_rule_broken(
+    package: &Value,
+    version: &str,
+    workspace_members: &[String],
+) -> Result<Option<String>, Box<dyn Error>> {
     let mesa_version = full_version(MESA_RUST_VERSION);
     if version != mesa_version {
         return Ok(Some(format!("the mesa profile needs {mesa_version}")));
@@ -144,13 +157,18 @@ fn profile_rule_broken(package: &Value, version: &str) -> Result<Option<String>,
             )));
         }
     }
-    let has_normal_dependency = package["dependencies"]
+    let has_external_dependency = package["dependencies"]
         .as_array()
         .ok_or("package without dependencies")?
         .iter()
-        .any(|dependency| dependency["kind"].is_null());
-    if has_normal_dependency {
-        return Ok(Some(String::from("has a dependency")));
+        .any(|dependency| {
+            dependency["kind"].is_null()
+                && !workspace_members.iter().any(|member| {
+                    member.as_str() == dependency["name"].as_str().unwrap_or_default()
+                })
+        });
+    if has_external_dependency {
+        return Ok(Some(String::from("has an external dependency")));
     }
     let has_build_script = targets
         .iter()
@@ -280,13 +298,31 @@ mod tests {
     }
 
     #[test]
-    fn profile_crates_rejects_a_normal_dependency() {
+    fn profile_crates_rejects_an_external_dependency() {
         let mut crate_a = package("a", Some("1.85"), &["lib"]);
         crate_a["dependencies"] = json!([{ "name": "serde_json", "kind": null }]);
 
         let actual = profile_error(&[crate_a]);
 
-        assert_eq!(actual, "a sets rust-version 1.85.0 and has a dependency");
+        assert_eq!(
+            actual,
+            "a sets rust-version 1.85.0 and has an external dependency"
+        );
+    }
+
+    #[test]
+    fn profile_crates_allows_a_dependency_on_a_workspace_crate() {
+        let mut crate_a = package("a", Some("1.85"), &["lib"]);
+        crate_a["dependencies"] = json!([{ "name": "lg1xx-isa", "kind": null }]);
+        let metadata = json!({ "packages": [
+            package("xtask", Some(env!("CARGO_PKG_RUST_VERSION")), &["bin"]),
+            crate_a,
+            package("lg1xx-isa", Some("1.85"), &["lib"]),
+        ]});
+
+        let actual = profile_crates(&metadata).unwrap();
+
+        assert_eq!(actual, vec!["a".to_owned(), "lg1xx-isa".to_owned()]);
     }
 
     #[test]

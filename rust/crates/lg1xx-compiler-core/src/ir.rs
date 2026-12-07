@@ -170,17 +170,19 @@ pub enum Opcode {
     InterpP1,
     /// VINTRP p2 interpolation, same slot convention as `InterpP1`.
     InterpP2,
-    /// MIMG texture sample. `dst` is the coordinate base VGPR, `src[0]` is the
-    /// vdata VGPR. `aux[0]` is the srsrc SGPR base (image SRD content `s[8:15]`),
-    /// `aux[1]` is the ssamp SGPR base (sampler SRD content `s[0:3]`), `aux[2]`
-    /// is dmask (0xF). The hardware writes the result to v0..v3 (RGBA), over
-    /// the coordinate base. MIMG reads SRD content, not an SRD VA pointer.
+    /// MIMG texture sample. The assembler encodes vaddr from `dst`, vdata
+    /// (result base) from `aux[3]`, srsrc from `aux[0]` (image SRD content
+    /// `s[8:15]`), ssamp from `aux[1]` (sampler SRD content `s[0:3]`), and
+    /// dmask from `aux[2]` (0xF). `src[0]` is not read by the assembler. The
+    /// result base is `aux[3]`, chosen by the instruction selector, not
+    /// hardware-fixed. MIMG reads SRD content, not an SRD VA pointer.
     ImageSample,
     /// SOPC scalar compare. `aux[0]` is the base condition 0..5 (eq, lg, gt,
     /// ge, lt, le), `aux[1]` is 1 for unsigned (encoding adds 6).
     SCmp,
     /// SOPP conditional branch terminator, taken when SCC is 0. The assembler
-    /// backfills `aux[0]` with the target-relative offset `target-(pc+1)`.
+    /// encodes the target-relative offset `target-(pc+1)` into the branch
+    /// word's imm16.
     SCbranchScc0,
     /// SOPP conditional branch terminator, taken when SCC is 1.
     SCbranchScc1,
@@ -208,11 +210,11 @@ impl Opcode {
             // xyzw MUBUF load.
             Self::SLoadDwordx4 | Self::BufferLoadDwordx4 | Self::BufferLoadFormatXyzw => 4,
             Self::SLoadDwordx8 => 8, // SGPR x8, the FS image SRD content
-            // image_sample dst is the vdata COORD base, a single VGPR. The RGBA
-            // result is hardware-fixed to v0..v3 and is not the dst temp, so it
-            // stays 1. Treating it as 4 is the bug that made the liveness RA
-            // place the v-coordinate at v6 instead of v3. Everything else is a
-            // 32-bit result.
+            // image_sample dst is the vaddr, a single VGPR, so dst width stays
+            // 1. The RGBA result starts at the aux[3] vdata base the instruction
+            // selector chose. Treating it as 4 is the bug that made the liveness
+            // RA place the v-coordinate at v6 instead of v3. Everything else is
+            // a 32-bit result.
             _ => 1,
         }
     }
@@ -295,7 +297,7 @@ impl Operand {
 /// One semantic instruction. Operand slots follow a per-family convention
 /// documented next to each `Opcode`. `aux` carries the family scalar fields
 /// (imm16, imm offset, exp target, mubuf offset, interp attr+chan+param). The
-/// typed replacement for `aux` lands with the assembler.
+/// typed replacement for `aux` is deferred, see the `asm.rs` module docs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Instruction {
     pub opcode: Opcode,
@@ -751,8 +753,8 @@ mod tests {
         assert_eq!(Opcode::BufferLoadDwordx4.dst_width(), 4);
         assert_eq!(Opcode::BufferLoadFormatXy.dst_width(), 2);
         assert_eq!(Opcode::BufferLoadFormatXyzw.dst_width(), 4);
-        // image_sample dst is the vdata COORD base, a single VGPR, not the
-        // hardware-fixed RGBA result, so it stays 1.
+        // image_sample dst is the vaddr, a single VGPR, the RGBA result base is
+        // the vdata in aux[3], so dst width stays 1.
         assert_eq!(Opcode::ImageSample.dst_width(), 1);
         // Everything else is a 32-bit result.
         assert_eq!(Opcode::VAddF32.dst_width(), 1);
