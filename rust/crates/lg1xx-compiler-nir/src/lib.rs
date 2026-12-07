@@ -16,6 +16,10 @@
 //! end before the real NIR walk lands (`RUST_PORT.md` 6.2, unit 13). The
 //! `extern "C"` bridge `pipeline::lg1xx_aco_compile_nir` is the entry the
 //! Gallium driver calls.
+//!
+//! `config` encodes the `.LoongGPU.config` state words from the RA peaks. Its
+//! module docs record the `lg1xx_nir_prepare` boundary.
 
+pub mod config;
 pub mod isel;
 pub mod pipeline;
