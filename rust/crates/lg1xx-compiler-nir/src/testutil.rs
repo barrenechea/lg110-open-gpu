@@ -19,8 +19,10 @@ use lg1xx_nir_bindings::generated::{
     nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
     nir_instr_type_nir_instr_type_tex, nir_intrinsic_instr, nir_intrinsic_op,
-    nir_intrinsic_op_nir_intrinsic_load_input, nir_intrinsic_op_nir_intrinsic_store_output,
-    nir_load_const_instr, nir_op, nir_shader, nir_src, nir_tex_instr, nir_texop,
+    nir_intrinsic_op_nir_intrinsic_load_input,
+    nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
+    nir_intrinsic_op_nir_intrinsic_store_output, nir_load_const_instr, nir_op, nir_shader, nir_src,
+    nir_tex_instr, nir_texop,
 };
 
 /// Leak a default-constructed `T` after running `f` over it, and return a
@@ -236,5 +238,25 @@ pub(crate) fn load_input_fixture(base: u32, component: u32) -> &'static mut nir_
         p.intrinsic = nir_intrinsic_op_nir_intrinsic_load_input;
         p.const_index[0] = i32::try_from(base).expect("the test base fits an i32");
         p.const_index[2] = i32::try_from(component).expect("the test component fits an i32");
+    })
+}
+
+/// A `nir_intrinsic_instr` for `load_interpolated_input` with `const_index[0]`
+/// the base, the attribute location, and `const_index[1]` the component. These
+/// are the slots the generated `index_map` row for `load_interpolated_input`
+/// maps `NIR_INTRINSIC_BASE` and `NIR_INTRINSIC_COMPONENT` to. This component
+/// slot, 2, is neither the `load_input` slot 3 the fixture above writes nor the
+/// `store_output` slot 4, so the fixture writes the slots this intrinsic's own
+/// accessors read. It carries no value source in the synthesized-NIR shape the
+/// interpolation walk reads, so the fixture leaves the source array empty.
+pub(crate) fn load_interpolated_input_fixture(
+    base: u32,
+    component: u32,
+) -> &'static mut nir_intrinsic_instr {
+    leak_with_tail(0, |p: &mut nir_intrinsic_instr, _tail: &mut [nir_src]| {
+        p.instr.type_ = nir_instr_type_nir_instr_type_intrinsic;
+        p.intrinsic = nir_intrinsic_op_nir_intrinsic_load_interpolated_input;
+        p.const_index[0] = i32::try_from(base).expect("the test base fits an i32");
+        p.const_index[1] = i32::try_from(component).expect("the test component fits an i32");
     })
 }

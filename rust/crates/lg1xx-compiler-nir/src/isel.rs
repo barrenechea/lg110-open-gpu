@@ -7,21 +7,23 @@
 //! allocation, the reason-carrying [`Select`] error, the `select_nir` entry
 //! and terminator, the control-flow walk and the per-instruction dispatch.
 //! The constant collection that fills the pool and the materialization
-//! machinery landed in earlier slices. This slice lands the VS vertex fetch:
-//! the `load_vertex_id` and attribute pre-scans, the fetch emission and the
-//! scalar mov alias dispatch. The allocation hands
+//! machinery, the VS vertex fetch with its `load_vertex_id` and attribute
+//! pre-scans, the fetch emission and the scalar mov alias dispatch, landed in
+//! earlier slices. This slice lands the FS barycentric interpolation. The
+//! allocation hands
 //! out consecutive virtual temp ids, the invariant the register allocator's
 //! wide-def aliasing assumes.
 //!
-//! The instruction bodies, the wiring of the collection into the walk, the FS
-//! interpolation, the textures, the exports, the ALU ops and the control flow
-//! are later slices. Until they land, every instruction the dispatch neither
-//! skips nor fetches is rejected with a [`Select`] reason, so a single-block
-//! shader whose instructions are all skips still selects into a program ending
-//! in `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
+//! The instruction bodies, the wiring of the collection into the walk, the
+//! textured-FS diffuse deferral, the textures, the exports, the ALU ops and the
+//! control flow are later slices. Until they land, every instruction the
+//! dispatch does not accept is rejected with a [`Select`] reason, so a
+//! single-block shader whose instructions are all skips still selects into a
+//! program ending in `s_endpgm`, and the pipeline and the C bridge remain
+//! provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
-use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, Term};
+use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, SpecialReg, Term};
 use lg1xx_nir_bindings::generated::{
     mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr, nir_block, nir_cf_node, nir_def,
     nir_function_impl, nir_instr_type, nir_instr_type_nir_instr_type_alu,
@@ -37,11 +39,12 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_barycentric_model,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
-    nir_intrinsic_op_nir_intrinsic_load_input, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
-    nir_intrinsic_op_nir_intrinsic_store_output, nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2,
-    nir_op_nir_op_vec4, nir_shader, nir_texop, pipe_format_PIPE_FORMAT_R32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
+    nir_intrinsic_op_nir_intrinsic_load_input,
+    nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
+    nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
+    nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_texop,
+    pipe_format_PIPE_FORMAT_R32_FLOAT, pipe_format_PIPE_FORMAT_R32G32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32B32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
 
 use crate::nir;
@@ -110,6 +113,24 @@ const VS_ATTR0_SRD_SGPR: u32 = 0;
 /// wrong. Ported from `lg1xx_aco_isel.cpp:1250` and `:1272`.
 const VS_SRD_REUSE_SBASE_SGPR: u32 = 8;
 
+/// The FS interpolation parameter SGPR, the hardware-ABI s9, the source of the
+/// `s_mov_b32 m0, s9` that loads the interpolation parameter register `m0`. The
+/// closed-source `fs_text.bin` reads s9 (slot 109, driver-set to 0) rather than
+/// an immediate 0, the two semantically equivalent but the s9 form is the
+/// byte-identical one, so `emit_m0_setup` uses s9. Ported from
+/// `lg1xx_aco_isel.cpp:721`.
+const FS_INTERP_PARAM_SGPR: u32 = 9;
+
+/// The first FS barycentric interpolation result VGPR, the hardware-ABI v2. The
+/// FS barycentric coords I and J are the fixed v0 and v1, read implicitly by
+/// `v_interp_p1`/`v_interp_p2` through the p10/p20 slots, so `emit_interp`
+/// raises `next_vgpr` to this base to keep the allocator off v0/v1 and land the
+/// interpolation results at v2/v3, the closed-source `fs_text.bin` layout. The
+/// v0/v1 barycentric constants themselves land with the export slice, which
+/// reads them as fixed `src[0..1]` operands. Ported from
+/// `lg1xx_aco_isel.cpp:994`.
+const FS_INTERP_RESULT_VGPR: u32 = 2;
+
 /// Why instruction selection rejected a shader. The C++ `select_nir` returns a
 /// bare false. The reasons are a Rust addition so a failure names the
 /// unsupported NIR feature (`RUST_PORT.md` 6.2 isel watch item). Each variant
@@ -171,9 +192,10 @@ pub struct ConstEntry {
 /// the C++ `ValEntry` (`lg1xx_aco_isel.cpp:192`). `temp` is the temp id in the
 /// def's register class, or the physical register number when `fixed` is set.
 /// `reg_class` is which register file the temp lives in. `fixed` is true when
-/// `temp` is a FIXED hardware-ABI register (the VS fetch dest, the vertex id)
-/// rather than an SSA temp the register allocator assigns. `def` is the def
-/// pointer `ctx_val` compares, the C++ `v.def == def` pointer compare.
+/// `temp` is a FIXED hardware-ABI register (the VS fetch dest, the FS interp
+/// result) rather than an SSA temp the register allocator assigns. `def` is
+/// the def pointer `ctx_val` compares, the C++ `v.def == def` pointer
+/// compare.
 #[derive(Debug)]
 struct ValEntry {
     /// The def this entry maps, compared by address in [`Isel::ctx_val`].
@@ -187,6 +209,38 @@ struct ValEntry {
     fixed: bool,
 }
 
+/// One FS barycentric interpolation waiting for its `v_interp_p2`, the C++
+/// `PendingInterp` (`lg1xx_aco_isel.cpp:205`). `def` is the
+/// `load_interpolated_input` def the pair fills, compared by address the way
+/// `ctx_val` compares a `ValEntry`. `attr` and `chan` are the varying location
+/// and component, the `v_interp_p1`/`p2` aux0/aux1. `phys` is the fixed
+/// physical VGPR the result lands in. `p1_emitted` is true once the
+/// `v_interp_p1` (the I barycentric, slot 0) is out, so [`Isel::flush_interp_p2`]
+/// emits the `v_interp_p2` (the J barycentric, slot 1) that accumulates onto the
+/// same dst. The non-textured eager path emits p1 during the walk and leaves
+/// this true. The textured-FS diffuse path (a consumer-point deferral, lands
+/// with the textures slice) leaves it false.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the consumer-point flush that reads these lands with the ALU, export and texture slices"
+    )
+)]
+#[derive(Debug)]
+struct PendingInterp {
+    /// The def this interp fills, compared by address in the consumer flush.
+    def: *const nir_def,
+    /// The varying location, the `v_interp_p1`/`p2` aux0.
+    attr: u32,
+    /// The varying component, the `v_interp_p1`/`p2` aux1.
+    chan: u32,
+    /// The fixed physical VGPR the interpolation result lands in.
+    phys: u32,
+    /// True once the p1 (I barycentric) is emitted, the flush emits the p2.
+    p1_emitted: bool,
+}
+
 /// The isel compilation context: the virtual temp allocation state and the
 /// per-shader state the walk carries. The instruction bodies that consume the
 /// texture and interpolation state land with their slices. The field names
@@ -198,7 +252,7 @@ struct ValEntry {
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "these four bools are the independent flags of the C++ Isel context (is_fs, vs_has_tex, vs_vtf_on and vs_fetch_ready), not mutually exclusive states, so a state-machine enum does not fit"
+    reason = "these five bools are the independent flags of the C++ Isel context (is_fs, vs_has_tex, vs_vtf_on, vs_fetch_ready and m0_ready), not mutually exclusive states, so a state-machine enum does not fit"
 )]
 pub struct Isel {
     /// The next virtual VGPR temp id to hand out.
@@ -262,11 +316,20 @@ pub struct Isel {
     sgpr_consts: Vec<(u32, u32)>,
     /// The value table, the C++ `c.vals` (`:274`). Each entry maps a NIR def to
     /// the register it lives in, a `Fixed` hardware-ABI register for the VS
-    /// fetch dest and the vertex id, an SSA temp otherwise. `ctx_val` looks a
-    /// def up by pointer and `val_entry_operand` turns an entry into an
-    /// `Operand`. The VS vertex fetch registers into it this slice, the FS
-    /// interpolation and the exports add more entries in their slices.
+    /// fetch dest and the FS interp result, an SSA temp otherwise. `ctx_val`
+    /// looks a def up by pointer and `val_entry_operand` turns an entry into
+    /// an `Operand`. The VS vertex fetch and the FS barycentric interpolation
+    /// register `Fixed` entries into it, and later consumer slices add more.
     vals: Vec<ValEntry>,
+    /// The FS interpolations whose `v_interp_p2` is still pending, the C++
+    /// `c.pending_interps` (`:275`). The eager path emits p1 during the walk and
+    /// pushes here, [`Isel::flush_interp_p2`] emits the p2 at a consumer. The
+    /// textured-FS diffuse deferral lands with the textures slice.
+    pending_interps: Vec<PendingInterp>,
+    /// The FS interpolation parameter register `m0` has been loaded once, the
+    /// C++ `c.m0_ready` (`:223`). [`Isel::emit_m0_setup`] emits
+    /// `s_mov_b32 m0, s9` only on the first call.
+    m0_ready: bool,
 }
 
 impl Default for Isel {
@@ -290,6 +353,8 @@ impl Default for Isel {
             consts: Vec::new(),
             sgpr_consts: Vec::new(),
             vals: Vec::new(),
+            pending_interps: Vec::new(),
+            m0_ready: false,
         }
     }
 }
@@ -994,23 +1059,162 @@ impl Isel {
             .map(|i| self.vs_attr_vbase[i])
     }
 
-    /// Route a `load_input` to the vertex-fetch or the interpolation path, the
-    /// C++ `emit_load_input` (`lg1xx_aco_isel.cpp:1415`). A non-fragment stage
-    /// fetches through [`Isel::emit_buffer_load`]. The FS flat-varying interp
-    /// path (`:1420` to `:1442`) lands with the interpolation slice, so an FS
-    /// `load_input` is rejected here until then.
+    /// Load the FS interpolation parameter register `m0` from s9 once, the C++
+    /// `emit_m0_setup` (`lg1xx_aco_isel.cpp:715`). The closed-source
+    /// `fs_text.bin` reads s9 (slot 109, driver-set to 0) rather than an
+    /// immediate 0, the two semantically equivalent but the s9 form is the
+    /// byte-identical one. Idempotent behind `m0_ready`, and the C++ bool return
+    /// is always true, so this is infallible.
+    fn emit_m0_setup(&mut self) {
+        if self.m0_ready {
+            return;
+        }
+        let ins = self.append(Opcode::SMovB32);
+        ins.dst = Operand::Special(SpecialReg::M0);
+        ins.src[0] = Operand::Fixed {
+            phys: FS_INTERP_PARAM_SGPR,
+            class: RegClass::Sgpr,
+        };
+        self.m0_ready = true;
+    }
+
+    /// Emit the FS barycentric interpolation `v_interp_p1` for a
+    /// `load_interpolated_input`, the C++ `emit_interp`
+    /// (`lg1xx_aco_isel.cpp:960`). `v_interp_p1` (the I barycentric, slot 0) and
+    /// `v_interp_p2` (the J barycentric, slot 1) both write the same dst, p2
+    /// accumulating onto p1. This is the non-textured eager path: p1 emits now,
+    /// the dest is a fixed VGPR from v2 (raise `next_vgpr` past the v0/v1
+    /// barycentric hardware inputs), and the dest is registered as a `Fixed`
+    /// `ValEntry` and a `PendingInterp` whose `p1_emitted` is set. The
+    /// `v_interp_p2` is deferred to [`Isel::flush_interp_p2`], which a consumer
+    /// calls before it reads the accumulated value, so every p1 precedes every
+    /// p2. The textured-FS diffuse deferral (p1 and p2 both deferred past the
+    /// WQM epilogue and MIMG, landing on v0) and the `fs_has_tex` and
+    /// `is_tex_coord` machinery land with the textures slice.
     ///
     /// # Errors
     ///
-    /// [`Select::UnsupportedIntrinsic`] for an FS `load_input` until the
-    /// interpolation slice lands.
+    /// [`Select::UnsupportedIntrinsic`] when the stage is not a fragment shader
+    /// (the C++ `!is_fs` guard), when `attr` or `chan` overflows the 8-bit
+    /// `attr<<2|chan` field, or when the result VGPR would reach [`MAX_REGS`],
+    /// the three C++ false returns, reported through the one reason the walk
+    /// carries for an intrinsic it cannot emit here.
+    fn emit_interp(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
+        // The interp is FS-only, it reads the barycentric v0/v1 and m0. Valid
+        // NIR never puts a load_interpolated_input in a VS, the C++ guards the
+        // stage anyway so illegal NIR cannot silently emit wrong code.
+        if !self.is_fs {
+            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+        }
+        // The C++ reads base and component unchecked, this port falls back to 0
+        // on a negative const_index the way emit_buffer_load does.
+        let attr = nir::intrinsic_base(intr).unwrap_or(0);
+        let chan = nir::intrinsic_component(intr).unwrap_or(0);
+        self.emit_m0_setup();
+        // Keep attr and chan within the 8-bit (attr<<2|chan) field.
+        if attr > 63 || chan > 3 {
+            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+        }
+        // v0 and v1 are the FS barycentric I/J hardware inputs, the interp
+        // results start at v2, so raise next_vgpr past them. The non-textured
+        // FS is never deferred (fs_has_tex lands with the textures slice), so
+        // p1 emits now and the result is a fixed VGPR.
+        if self.next_vgpr < FS_INTERP_RESULT_VGPR {
+            self.next_vgpr = FS_INTERP_RESULT_VGPR;
+        }
+        let phys = self.next_vgpr;
+        self.next_vgpr += 1;
+        if phys >= MAX_REGS {
+            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+        }
+        let def = std::ptr::from_ref(&intr.def);
+        self.pending_interps.push(PendingInterp {
+            def,
+            attr,
+            chan,
+            phys,
+            p1_emitted: true,
+        });
+        self.vals.push(ValEntry {
+            def,
+            temp: phys,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        });
+        let p1 = self.append(Opcode::InterpP1);
+        p1.dst = Operand::Fixed {
+            phys,
+            class: RegClass::Vgpr,
+        };
+        p1.aux[0] = attr;
+        p1.aux[1] = chan;
+        p1.aux[2] = 0; // slot 0 = p10 = the I barycentric
+        Ok(())
+    }
+
+    /// Emit the `v_interp_p2` for every pending interp whose `v_interp_p1` is
+    /// already out, the C++ `flush_interp_p2` (`lg1xx_aco_isel.cpp:935`). All p1
+    /// precede all p2, the closed-source `p1u,p1v,p2u,p2v` order, so by the time
+    /// a consumer reads the accumulated value the J term is in. The C++ returns
+    /// true unconditionally, so this is infallible.
+    ///
+    /// The consumer that calls this (the operand resolution, the ALU, the
+    /// texture and the export paths) lands in a later slice, so the lib build
+    /// has no caller until then. The expectation is gated to the non-test build
+    /// because the unit tests call this directly, which a plain `expect` would
+    /// leave unfulfilled, and therefore denied, in the test target.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the consumer-point flush that calls this lands with the ALU, export and texture slices"
+        )
+    )]
+    fn flush_interp_p2(&mut self) {
+        let mut i = 0;
+        while i < self.pending_interps.len() {
+            if self.pending_interps[i].p1_emitted {
+                let entry = self.pending_interps.remove(i);
+                let p2 = self.append(Opcode::InterpP2);
+                p2.dst = Operand::Fixed {
+                    phys: entry.phys,
+                    class: RegClass::Vgpr,
+                };
+                p2.aux[0] = entry.attr;
+                p2.aux[1] = entry.chan;
+                p2.aux[2] = 1; // slot 1 = p20 = the J barycentric
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Route a `load_input` to the vertex-fetch or the interpolation path, the
+    /// C++ `emit_load_input` (`lg1xx_aco_isel.cpp:1415`). A non-fragment stage
+    /// fetches through [`Isel::emit_buffer_load`]. An FS `load_input` is a flat
+    /// varying (`nir_opt_varyings` promoted a convergent varying to a flat slot),
+    /// and [`Isel::emit_interp`] handles it under the [`FsFlatMode`] knob.
+    ///
+    /// # Errors
+    ///
+    /// [`Select::UnsupportedIntrinsic`] for the `reject` flat mode, and whatever
+    /// [`Isel::emit_interp`] or [`Isel::emit_buffer_load`] return.
     fn emit_load_input(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
         if !self.is_fs {
             return self.emit_buffer_load(intr);
         }
-        Err(Select::UnsupportedIntrinsic(
-            nir_intrinsic_op_nir_intrinsic_load_input,
-        ))
+        // The C++ REJECT diagnostic and the LEGACY one-shot trace label are
+        // fprintf to stderr, and this crate has no stderr sink, so the reject
+        // reason rides the Select variant and the legacy label is dropped. The
+        // LEGACY fetch still runs, the pre-scan computes the attribute table for
+        // every stage, so an FS LEGACY fetch has a populated table.
+        match fs_flat_mode() {
+            FsFlatMode::Reject => Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_input,
+            )),
+            FsFlatMode::Interp => self.emit_interp(intr),
+            FsFlatMode::Legacy => self.emit_buffer_load(intr),
+        }
     }
 
     /// Emit the VS vertex fetch for a `load_input` and register its result, the
@@ -1301,10 +1505,11 @@ impl Isel {
 /// (`lg1xx_aco_isel.cpp:3716`). This is the walk skeleton: the entry checks,
 /// the single-block requirement, the pre-scans, the control-flow walk, the
 /// per-instruction dispatch and the `s_endpgm` terminator. The instruction
-/// bodies beyond the VS vertex fetch, the constant collection and its wiring
-/// into the walk, the FS interpolation, the textures, the exports, the ALU ops
-/// and the control flow land in later slices. Until they do, every instruction
-/// the dispatch does not skip is rejected with a [`Select`] reason, so a
+/// bodies beyond the VS vertex fetch and the FS barycentric interpolation,
+/// the constant collection and its wiring into the walk, the textures, the
+/// exports, the ALU ops and the control flow land in later slices. Until they
+/// do, every instruction
+/// the dispatch does not accept is rejected with a [`Select`] reason, so a
 /// single-block shader whose instructions are all skips still selects into a
 /// program ending in `s_endpgm`.
 ///
@@ -1471,13 +1676,14 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
             }
             Ok(())
         }
-        // The VS vertex fetch (C++ :3282). A non-fragment stage fetches through
-        // emit_buffer_load, an FS load_input is rejected until the
-        // interpolation slice.
+        // The load_input dispatch (C++ :3282). A non-fragment stage fetches
+        // through emit_buffer_load, an FS flat varying routes through the
+        // FsFlatMode knob to the interp or the legacy fetch.
         nir_intrinsic_op_nir_intrinsic_load_input => c.emit_load_input(intr),
-        // store_output, load_interpolated_input, load_uniform and terminate_if
-        // have emit functions that land with the export, interpolation, uniform
-        // and compare slices.
+        // The FS barycentric interpolation (C++ :3278), emit_interp at :3279.
+        nir_intrinsic_op_nir_intrinsic_load_interpolated_input => c.emit_interp(intr),
+        // store_output, load_uniform and terminate_if have emit functions that
+        // land with the export, uniform and compare slices.
         _ => Err(Select::UnsupportedIntrinsic(intr.intrinsic)),
     }
 }
@@ -1753,13 +1959,60 @@ fn vs_srd_allattr_sgpr() -> bool {
     )
 }
 
+/// The FS flat-varying `load_input` dispatch mode, the C++ `lg1xx_fs_flat_mode`
+/// enum (`lg1xx_aco_isel.cpp:850`). `Interp` routes the flat varying through
+/// `v_interp_p1`/`p2`, `Legacy` routes it through the VS vertex fetch, the old
+/// behavior, and `Reject` fails the compile. The C++ legacy one-shot trace label
+/// and the reject stderr diagnostic are dropped because this crate has no stderr
+/// sink, the legacy fetch still runs, and the reject reason rides the [`Select`]
+/// variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FsFlatMode {
+    /// The old vertex-fetch behavior, an explicit `LG1XX_FS_FLAT_INTERP=0`.
+    Legacy,
+    /// The `v_interp_p1`/`p2` interpolation, the default.
+    Interp,
+    /// An explicit reject, `LG1XX_FS_FLAT_INTERP=reject`.
+    Reject,
+}
+
+/// The pure parse of the `LG1XX_FS_FLAT_INTERP` value, `None` when unset. The
+/// C++ `lg1xx_fs_flat_mode` (`:856`) returns `INTERP` for unset or empty
+/// (`T-FS-FLAT-INTERP-DEFAULT`), `LEGACY` for a leading '0' (the escape valve),
+/// `REJECT` for the whole string "reject", and `INTERP` for any other value. The
+/// two checks are mutually exclusive, a value cannot both start with '0' and
+/// equal "reject", so their order changes no result and the port keeps the C++
+/// order.
+fn fs_flat_mode_from_value(raw: Option<&[u8]>) -> FsFlatMode {
+    let Some(v) = raw.filter(|v| !v.is_empty()) else {
+        return FsFlatMode::Interp;
+    };
+    if v.first() == Some(&b'0') {
+        return FsFlatMode::Legacy;
+    }
+    if v == b"reject" {
+        return FsFlatMode::Reject;
+    }
+    FsFlatMode::Interp
+}
+
+/// The FS flat-varying dispatch mode for this compile, the C++
+/// `lg1xx_fs_flat_mode` (`:856`). The default is `Interp`. The `var_os` read
+/// hands the parse the raw bytes the C++ `getenv` sees, and the value semantics
+/// live in [`fs_flat_mode_from_value`].
+fn fs_flat_mode() -> FsFlatMode {
+    let raw = std::env::var_os("LG1XX_FS_FLAT_INTERP");
+    fs_flat_mode_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{
         alu_fixture, alu_vec_fixture, block, entrypoint_shader, instr, intrinsic_fixture,
-        leak_with, leak_with_tail, load_const_fixture, load_input_fixture, store_output_fixture,
-        tex_fixture, wire_empty, wire_forward,
+        leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
+        load_interpolated_input_fixture, store_output_fixture, tex_fixture, wire_empty,
+        wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
         nir_alu_instr, nir_alu_src, nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr,
@@ -2104,12 +2357,81 @@ mod tests {
     }
 
     #[test]
-    fn select_intrinsic_rejects_an_fs_load_input() {
-        // The FS flat-varying interp path is a recorded deferral, so an FS
-        // load_input rejects with UnsupportedIntrinsic until the interpolation
-        // slice (lg1xx_aco_isel.cpp:1420). Inverting the is_fs guard in
-        // emit_load_input would fetch the FS onto the VS registers and return
-        // Ok, and dropping the reject arm would too, both failing this.
+    fn select_intrinsic_routes_an_fs_load_input_to_interp() {
+        // Slice 6 made the FS flat-varying load_input the default Interp mode,
+        // so an FS load_input routes through emit_load_input to emit_interp, the
+        // C++ emit_load_input (lg1xx_aco_isel.cpp:1415). The knob is
+        // process-global, so this test holds ENV_KNOB_LOCK and clears it to pin
+        // the unset default. Reverting emit_load_input to the slice-5 reject arm
+        // returns UnsupportedIntrinsic and fails the Ok assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this
+        // mutation against the knob-flipping dispatch tests below, and this
+        // pure-Rust test process reaches the environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let intr = load_input_fixture(0, 0);
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        // emit_m0_setup emits the s_mov_b32 m0, s9, then emit_interp emits the
+        // v_interp_p1, the closed-source fs_text.bin interpolation prologue.
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[0].dst, Operand::Special(SpecialReg::M0));
+        assert_eq!(
+            instrs[0].src[0],
+            Operand::Fixed {
+                phys: FS_INTERP_PARAM_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].opcode, Opcode::InterpP1);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: FS_INTERP_RESULT_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[1].aux[0], 0); // attr
+        assert_eq!(instrs[1].aux[1], 0); // chan
+        assert_eq!(instrs[1].aux[2], 0); // slot 0 = p10 = the I barycentric
+        // The dest registers as a Fixed VGPR ValEntry at v2 and a pending interp
+        // whose p1 is out, so a later flush_interp_p2 emits the p2.
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, FS_INTERP_RESULT_VGPR);
+        assert!(c.vals[0].fixed);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+        assert_eq!(c.pending_interps.len(), 1);
+        assert!(c.pending_interps[0].p1_emitted);
+        assert_eq!(c.pending_interps[0].attr, 0);
+        assert_eq!(c.pending_interps[0].chan, 0);
+        assert_eq!(c.pending_interps[0].phys, FS_INTERP_RESULT_VGPR);
+        assert!(std::ptr::eq(
+            c.pending_interps[0].def,
+            std::ptr::from_ref(&intr.def)
+        ));
+        assert!(c.m0_ready);
+    }
+
+    #[test]
+    fn emit_load_input_reject_mode_rejects() {
+        // With LG1XX_FS_FLAT_INTERP=reject, an FS load_input fails the compile
+        // with UnsupportedIntrinsic, the C++ `emit_load_input` REJECT arm
+        // (lg1xx_aco_isel.cpp:1422), which parses the value at :864. The knob is
+        // process-global, so this test holds ENV_KNOB_LOCK across the set and
+        // remove. Reverting the Reject arm to Interp emits a p1 and returns Ok,
+        // failing the Err assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the other knob tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_FS_FLAT_INTERP", "reject");
+        }
         let mut c = ctx_with_block();
         c.is_fs = true;
         let intr = load_input_fixture(0, 0);
@@ -2119,6 +2441,290 @@ mod tests {
                 nir_intrinsic_op_nir_intrinsic_load_input
             ))
         );
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+    }
+
+    #[test]
+    fn emit_load_input_legacy_mode_fetches() {
+        // With LG1XX_FS_FLAT_INTERP=0, an FS load_input takes the legacy escape
+        // valve and routes to emit_buffer_load, the old vertex fetch, the C++
+        // `emit_load_input` legacy path (lg1xx_aco_isel.cpp:1442), which parses
+        // the value at :862. The knob is process-global, so this test holds
+        // ENV_KNOB_LOCK across the set and remove. Reverting the Legacy arm to
+        // Interp emits a p1 instead of the fetch and fails the opcode assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the other knob tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_FS_FLAT_INTERP", "0");
+        }
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let intr = load_input_fixture(0, 0);
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        // The N=1 single-attribute fetch, not an interp: s_load, v_add, waitcnt,
+        // buffer_load, waitcnt.
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 5);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(instrs[3].opcode, Opcode::BufferLoadFormatXy);
+        // No interp was emitted and nothing is pending.
+        assert!(c.pending_interps.is_empty());
+        assert!(!c.m0_ready);
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+    }
+
+    #[test]
+    fn emit_interp_emits_p1_and_registers_pending() {
+        // The non-textured eager emit_interp (lg1xx_aco_isel.cpp:960): the m0
+        // setup, the v_interp_p1 at v2 with attr and chan in aux0/aux1 and slot 0
+        // in aux2, the Fixed VGPR ValEntry and the p1_emitted PendingInterp. The
+        // load_interpolated_input component sits at const_index[1] (slot 2), not
+        // the load_input const_index[2] (slot 3). Reverting the p1 emission
+        // leaves one instruction and fails the length assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let intr = load_interpolated_input_fixture(3, 1);
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[1].opcode, Opcode::InterpP1);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: FS_INTERP_RESULT_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[1].aux[0], 3); // attr = base
+        assert_eq!(instrs[1].aux[1], 1); // chan = component
+        assert_eq!(instrs[1].aux[2], 0); // slot 0 = p10
+        assert_eq!(c.pending_interps.len(), 1);
+        assert_eq!(c.pending_interps[0].attr, 3);
+        assert_eq!(c.pending_interps[0].chan, 1);
+        assert_eq!(c.pending_interps[0].phys, FS_INTERP_RESULT_VGPR);
+        assert!(c.pending_interps[0].p1_emitted);
+        // A second interp lands on the next VGPR past the first.
+        let intr2 = load_interpolated_input_fixture(3, 2);
+        assert_eq!(select_intrinsic(&mut c, intr2), Ok(()));
+        assert_eq!(c.pending_interps[0].phys, FS_INTERP_RESULT_VGPR);
+        assert_eq!(c.pending_interps[1].phys, FS_INTERP_RESULT_VGPR + 1);
+        assert_eq!(c.next_vgpr, FS_INTERP_RESULT_VGPR + 2);
+    }
+
+    #[test]
+    fn emit_interp_rejects_a_non_fragment_stage() {
+        // The interp is FS-only, it reads the barycentric v0/v1 and m0, the C++
+        // !is_fs guard (lg1xx_aco_isel.cpp:965). A VS load_interpolated_input is
+        // invalid NIR, but the guard stops it silently emitting wrong code.
+        // Removing the guard makes a VS emit a p1 and return Ok, failing the Err
+        // assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        let intr = load_interpolated_input_fixture(0, 0);
+        assert_eq!(
+            select_intrinsic(&mut c, intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+            ))
+        );
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        assert!(!c.m0_ready);
+    }
+
+    #[test]
+    fn emit_interp_rejects_out_of_range_attr_and_chan() {
+        // attr and chan stay within the 8-bit (attr<<2|chan) field, the C++
+        // (attr > 63 || chan > 3) guard (lg1xx_aco_isel.cpp:983). An attr of 64
+        // or a chan of 4 returns UnsupportedIntrinsic. Dropping the guard emits a
+        // p1 with an out-of-range aux and returns Ok, failing the Err assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let attr_over = load_interpolated_input_fixture(64, 0);
+        assert_eq!(
+            select_intrinsic(&mut c, attr_over),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+            ))
+        );
+        let chan_over = load_interpolated_input_fixture(0, 4);
+        assert_eq!(
+            select_intrinsic(&mut c, chan_over),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+            ))
+        );
+        // The boundary sits on the correct side. attr 63 and chan 3 are the
+        // largest values the 8-bit (attr<<2|chan) field encodes and emit a p1,
+        // so an off-by-one rewrite of the C++ guard to `>=` would wrongly reject
+        // them and fail this. A fresh context keeps it off the over-side block.
+        let mut c_at = ctx_with_block();
+        c_at.is_fs = true;
+        let at_boundary = load_interpolated_input_fixture(63, 3);
+        assert_eq!(select_intrinsic(&mut c_at, at_boundary), Ok(()));
+        let at_instrs = &c_at.prog.blocks[0].instructions;
+        assert_eq!(at_instrs.len(), 2); // m0 + p1
+        assert_eq!(at_instrs[1].opcode, Opcode::InterpP1);
+        assert_eq!(at_instrs[1].aux[0], 63);
+        assert_eq!(at_instrs[1].aux[1], 3);
+        // The m0 setup still ran before the bound check, so the block carries the
+        // s_mov_b32 m0, s9 but no p1.
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 1);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert!(c.pending_interps.is_empty());
+    }
+
+    #[test]
+    fn emit_interp_rejects_when_the_result_vgpr_overflows() {
+        // A result VGPR that would reach MAX_REGS returns UnsupportedIntrinsic,
+        // the C++ (phys >= kMaxRegs) guard (lg1xx_aco_isel.cpp:997). Seeding
+        // next_vgpr at MAX_REGS makes the first result phys MAX_REGS. Dropping
+        // the overflow check emits a p1 at an unencodable register, failing the
+        // Err assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.next_vgpr = MAX_REGS;
+        let intr = load_interpolated_input_fixture(0, 0);
+        assert_eq!(
+            select_intrinsic(&mut c, intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+            ))
+        );
+        assert!(c.pending_interps.is_empty());
+        assert!(c.vals.is_empty());
+    }
+
+    #[test]
+    fn emit_m0_setup_is_idempotent() {
+        // emit_m0_setup (lg1xx_aco_isel.cpp:715) loads m0 from s9 once behind
+        // m0_ready. A second call emits nothing. Dropping the m0_ready guard
+        // emits a second s_mov_b32, failing the count assertion.
+        let mut c = ctx_with_block();
+        c.emit_m0_setup();
+        c.emit_m0_setup();
+        c.emit_m0_setup();
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 1);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[0].dst, Operand::Special(SpecialReg::M0));
+        assert!(c.m0_ready);
+    }
+
+    #[test]
+    fn flush_interp_p2_emits_p2_after_all_p1() {
+        // Two eager interps put both p1 first, then flush_interp_p2 emits the p2
+        // for each, the all-p1-before-all-p2 order (lg1xx_aco_isel.cpp:935). The
+        // sequence is p1, p1, p2, p2, matching the captured closed FS. Flushing
+        // after each emit_interp instead would give p1, p2, p1, p2 and fail the
+        // opcode order assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let a = load_interpolated_input_fixture(0, 0);
+        let b = load_interpolated_input_fixture(0, 1);
+        assert_eq!(select_intrinsic(&mut c, a), Ok(()));
+        assert_eq!(select_intrinsic(&mut c, b), Ok(()));
+        // p1, p1 so far.
+        assert_eq!(c.prog.blocks[0].instructions.len(), 3); // m0 + two p1
+        c.flush_interp_p2();
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 5); // m0 + two p1 + two p2
+        assert_eq!(instrs[1].opcode, Opcode::InterpP1);
+        assert_eq!(instrs[2].opcode, Opcode::InterpP1);
+        assert_eq!(instrs[3].opcode, Opcode::InterpP2);
+        assert_eq!(instrs[4].opcode, Opcode::InterpP2);
+        // The p2 dst matches the p1 dst, p2 accumulates onto p1.
+        assert_eq!(instrs[3].dst, instrs[1].dst);
+        assert_eq!(instrs[4].dst, instrs[2].dst);
+        assert_eq!(instrs[3].aux[2], 1); // slot 1 = p20 = the J barycentric
+        // The flush copies each pending entry's attr and chan onto its p2, so
+        // the p2 of interp a carries (0, 0) and the p2 of interp b (0, 1). A
+        // flush that swapped or mis-copied those fields would fail here, the p1
+        // tests pin the same fields on the p1 side.
+        assert_eq!(instrs[3].aux[0], 0);
+        assert_eq!(instrs[3].aux[1], 0);
+        assert_eq!(instrs[4].aux[0], 0);
+        assert_eq!(instrs[4].aux[1], 1);
+        // Every pending interp is consumed by the flush.
+        assert_eq!(c.pending_interps.len(), 0);
+    }
+
+    #[test]
+    fn flush_interp_p2_leaves_a_deferred_interp_in_place() {
+        // A pending interp whose p1 is not yet emitted (the textured-FS diffuse
+        // deferral, lg1xx_aco_isel.cpp:938) is left in place for a later consumer.
+        // Seeding one with p1_emitted false and flushing emits no p2 for it and
+        // keeps it pending. Treating a deferred interp as emitted would emit a p2
+        // and drop it, failing both assertions.
+        let mut c = ctx_with_block();
+        c.pending_interps.push(PendingInterp {
+            def: std::ptr::null(),
+            attr: 0,
+            chan: 0,
+            phys: FS_INTERP_RESULT_VGPR,
+            p1_emitted: false,
+        });
+        c.flush_interp_p2();
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        assert_eq!(c.pending_interps.len(), 1);
+        assert!(!c.pending_interps[0].p1_emitted);
+    }
+
+    #[test]
+    fn fs_flat_mode_from_value_matches_the_cpp_parse() {
+        // The pure parse of LG1XX_FS_FLAT_INTERP, the C++ lg1xx_fs_flat_mode
+        // (lg1xx_aco_isel.cpp:856): unset and empty are the default Interp, a
+        // leading '0' is the Legacy escape valve, the whole string "reject" is
+        // Reject, and any other value is Interp. The leading-'0' and "reject"
+        // conditions are mutually exclusive, a value cannot both start with '0'
+        // and equal "reject", so their order changes no result. The negative
+        // control is dropping the leading-'0' check, which makes "0" read Interp
+        // and fails the Some(b"0") assertion.
+        assert_eq!(fs_flat_mode_from_value(None), FsFlatMode::Interp);
+        assert_eq!(fs_flat_mode_from_value(Some(b"")), FsFlatMode::Interp);
+        assert_eq!(fs_flat_mode_from_value(Some(b"0")), FsFlatMode::Legacy);
+        assert_eq!(fs_flat_mode_from_value(Some(b"01")), FsFlatMode::Legacy);
+        assert_eq!(
+            fs_flat_mode_from_value(Some(b"0reject")),
+            FsFlatMode::Legacy
+        );
+        assert_eq!(fs_flat_mode_from_value(Some(b"reject")), FsFlatMode::Reject);
+        assert_eq!(fs_flat_mode_from_value(Some(b"1")), FsFlatMode::Interp);
+        assert_eq!(fs_flat_mode_from_value(Some(b"x")), FsFlatMode::Interp);
+        // The C++ strcmp is case-sensitive, so a non-lowercase reject is Interp.
+        assert_eq!(fs_flat_mode_from_value(Some(b"REJECT")), FsFlatMode::Interp);
+    }
+
+    #[test]
+    fn select_intrinsic_dispatches_load_interpolated_input() {
+        // The select_intrinsic dispatch arm routes load_interpolated_input to
+        // emit_interp (lg1xx_aco_isel.cpp:3278). Dropping the arm rejects with
+        // UnsupportedIntrinsic and leaves the block empty, failing the Ok and
+        // opcode assertions.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let intr = load_interpolated_input_fixture(0, 0);
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[1].opcode, Opcode::InterpP1);
     }
 
     #[test]
@@ -2255,6 +2861,20 @@ mod tests {
         assert_eq!(VS_ATTR0_SRD_SGPR, 0);
         assert_eq!(VS_SRD_REUSE_SBASE_SGPR, 8);
         assert_eq!(VS_ATTR_VADDR_DEFAULT, 7);
+    }
+
+    #[test]
+    fn the_fs_interp_constants_match_the_cpp_values() {
+        // Literal pins against the C++ FS interp fixed-register layout
+        // (lg1xx_aco_isel.cpp :721, :994). m0 reads s9, the interp param at
+        // slot 109, and the interp result starts at v2, past the v0/v1
+        // barycentric hardware inputs, where the closed-source fs_text.bin
+        // lands the results (v2/v3, :990-993). The emit tests reference these
+        // same constants, so a value change would move the emission and the
+        // assertions together, and this literal pin is the only check that
+        // catches the drift from the closed-source layout.
+        assert_eq!(FS_INTERP_PARAM_SGPR, 9);
+        assert_eq!(FS_INTERP_RESULT_VGPR, 2);
     }
 
     #[test]
