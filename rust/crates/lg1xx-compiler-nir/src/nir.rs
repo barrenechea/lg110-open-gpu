@@ -30,10 +30,15 @@ use std::marker::PhantomData;
 
 use lg1xx_nir_bindings::generated::{
     exec_list, exec_node, nir_alu_instr, nir_block, nir_cf_node,
-    nir_cf_node_type_nir_cf_node_block, nir_function, nir_function_impl, nir_instr, nir_instr_type,
-    nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_intrinsic,
-    nir_instr_type_nir_instr_type_tex, nir_intrinsic_instr, nir_shader, nir_tex_instr,
+    nir_cf_node_type_nir_cf_node_block, nir_def, nir_deref_instr, nir_function, nir_function_impl,
+    nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
+    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
+    nir_instr_type_nir_instr_type_tex, nir_intrinsic_index_flag,
+    nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
+    nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_load_const_instr,
+    nir_phi_instr, nir_shader, nir_tex_instr, nir_undef_instr,
 };
+use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
 /// Iterator over an `exec_list` whose containers each start with an `exec_node`.
 ///
@@ -161,6 +166,92 @@ pub(crate) fn as_tex(instr: &nir_instr) -> Option<&nir_tex_instr> {
     cast_if(instr, nir_instr_type_nir_instr_type_tex)
 }
 
+/// The instruction as a `load_const`, or `None` when it is not one. Ported from
+/// `nir_instr_as_load_const`.
+pub(crate) fn as_load_const(instr: &nir_instr) -> Option<&nir_load_const_instr> {
+    const _: () = assert!(std::mem::offset_of!(nir_load_const_instr, instr) == 0);
+    cast_if(instr, nir_instr_type_nir_instr_type_load_const)
+}
+
+/// Recover the defining instruction of a `nir_def`, the container recovery
+/// `nir_def_instr_nonconst` (`nir.h:3191`) performs by hand. Every instruction
+/// type embeds its `nir_def` at the same offset, which `nir.h` pins with
+/// `static_assert`s, so subtracting that offset from the def address lands on
+/// the instruction base. The offset is `offset_of!(nir_undef_instr, def)`.
+pub(crate) fn def_instr(def: &nir_def) -> &nir_instr {
+    // INFALLIBLE: the assertion pins the shared def offset the arithmetic
+    // below relies on, the property the nir.h static_asserts guarantee.
+    const DEF_OFFSET: usize = std::mem::offset_of!(nir_undef_instr, def);
+    const _: () = assert!(DEF_OFFSET == 40);
+    // The arithmetic below recovers the base from any instruction type's def,
+    // so every type must embed its def at this offset. This is the cross-type
+    // equality nir.h pins with static_asserts on nir_def_instr_nonconst.
+    const _: () = assert!(std::mem::offset_of!(nir_alu_instr, def) == DEF_OFFSET);
+    const _: () = assert!(std::mem::offset_of!(nir_deref_instr, def) == DEF_OFFSET);
+    const _: () = assert!(std::mem::offset_of!(nir_tex_instr, def) == DEF_OFFSET);
+    const _: () = assert!(std::mem::offset_of!(nir_intrinsic_instr, def) == DEF_OFFSET);
+    const _: () = assert!(std::mem::offset_of!(nir_load_const_instr, def) == DEF_OFFSET);
+    const _: () = assert!(std::mem::offset_of!(nir_phi_instr, def) == DEF_OFFSET);
+    // SAFETY: def points into a well-formed NIR instruction whose def sits at
+    // DEF_OFFSET, pinned above. Subtracting the offset recovers the instruction
+    // base, a valid pointer that stays within the instruction's allocation
+    // because def is inside it.
+    let base = unsafe { std::ptr::from_ref(def).byte_sub(DEF_OFFSET) };
+    // SAFETY: base is the instruction base recovered above, pointing at a valid
+    // nir_instr within the instruction's allocation, so this dereference yields
+    // the instruction reference.
+    unsafe { &*base.cast::<nir_instr>() }
+}
+
+/// Read one `const_index` slot of an intrinsic through the generated
+/// `index_map`, the body shared by the `nir_intrinsic_*` accessors
+/// (`nir_intrinsics_indices.h`). `row[flag]` is the 1-based slot, `0` when the
+/// intrinsic does not map the flag, which the C asserts away and this rejects.
+pub(crate) fn intrinsic_index(
+    intr: &nir_intrinsic_instr,
+    flag: nir_intrinsic_index_flag,
+) -> Option<u32> {
+    let row = NIR_INTRINSIC_INDEX_MAP.get(usize::try_from(intr.intrinsic).ok()?)?;
+    let slot = *row.get(usize::try_from(flag).ok()?)?;
+    if slot == 0 {
+        return None;
+    }
+    // INFALLIBLE: slot is nonzero here, so slot - 1 is a valid const_index
+    // position below the 9-entry array bound.
+    u32::try_from(intr.const_index[usize::from(slot - 1)]).ok()
+}
+
+/// The `write_mask` `const_index` value, the `nir_intrinsic_write_mask` accessor
+/// (`nir_intrinsics_indices.h:54`), which `count_constants` reads for the
+/// `store_output` channel mask.
+#[must_use]
+pub(crate) fn intrinsic_write_mask(intr: &nir_intrinsic_instr) -> Option<u32> {
+    intrinsic_index(intr, nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK)
+}
+
+/// The `component` `const_index` value, the `nir_intrinsic_component` accessor
+/// (`nir_intrinsics_indices.h:270`), which `count_constants` reads for the
+/// `store_output` base component.
+#[must_use]
+pub(crate) fn intrinsic_component(intr: &nir_intrinsic_instr) -> Option<u32> {
+    intrinsic_index(intr, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT)
+}
+
+/// The value source def of an intrinsic, `intr->src[0].ssa`, or `None` when
+/// `src[0].ssa` is null. It reads one `nir_src`, so the intrinsic must carry at
+/// least one source. The only caller reads it for `store_output`, which always
+/// carries a value source. The C++ reads `src[0].ssa` unchecked and trusts it
+/// non-null (`lg1xx_aco_isel.cpp:2902`), this rejects the null.
+pub(crate) fn intrinsic_src0_def(intr: &nir_intrinsic_instr) -> Option<&nir_def> {
+    // SAFETY: as_slice(1) reads one nir_src from the flexible source array at
+    // the struct's src offset. The caller reads it only for store_output, which
+    // always carries a value source, so the element is within the allocation.
+    let src0 = unsafe { intr.src.as_slice(1) }.first()?;
+    // SAFETY: src0.ssa is either NULL, which as_ref yields None for, or a
+    // pointer to the value def the shader owns for as long as intr.
+    unsafe { src0.ssa.as_ref() }
+}
+
 /// The control-flow node as a block, or `None` when it is an `if` or `loop`.
 /// Ported from `nir_cf_node_as_block`.
 pub(crate) fn as_block(node: &nir_cf_node) -> Option<&nir_block> {
@@ -189,5 +280,68 @@ fn cast_if<T>(instr: &nir_instr, want: nir_instr_type) -> Option<&T> {
         Some(unsafe { std::ptr::from_ref(instr).cast::<T>().as_ref()? })
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{intrinsic_component, intrinsic_index, intrinsic_src0_def, intrinsic_write_mask};
+    use crate::testutil::{load_const_fixture, store_output_fixture};
+    use lg1xx_nir_bindings::generated::{
+        nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS,
+        nir_intrinsic_op_nir_intrinsic_store_output,
+    };
+    use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
+
+    #[test]
+    fn intrinsic_write_mask_and_component_read_the_store_output_slots() {
+        // The store_output row maps WRITE_MASK to const_index slot 3 and
+        // COMPONENT to slot 4, so the accessors read const_index[2] and
+        // const_index[3], the slots the fixture fills.
+        let intr = store_output_fixture(0b1010, 0b11, std::ptr::null_mut());
+        assert_eq!(intrinsic_write_mask(intr), Some(0b1010));
+        assert_eq!(intrinsic_component(intr), Some(0b11));
+    }
+
+    #[test]
+    fn intrinsic_index_rejects_a_zero_slot_flag() {
+        // store_output does not map ENABLED_CHANNELS, its slot is 0, and the
+        // accessor rejects a zero slot instead of reading const_index[-1].
+        let intr = store_output_fixture(0b1010, 0b11, std::ptr::null_mut());
+        assert_eq!(
+            intrinsic_index(
+                intr,
+                nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn intrinsic_src0_def_rejects_a_null_source_and_returns_a_real_def() {
+        // A null src[0].ssa yields None, the C trusts it non-null here.
+        let null_intr = store_output_fixture(0b1111, 0, std::ptr::null_mut());
+        assert!(intrinsic_src0_def(null_intr).is_none());
+        // A real value def yields the def.
+        let lc = load_const_fixture(&[0x0000_dead]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture(0b1111, 0, value_def);
+        assert!(intrinsic_src0_def(intr).is_some());
+    }
+
+    #[test]
+    fn generated_index_map_pins_the_store_output_row() {
+        // The checked-in table is 965 rows of 93 flag slots. The store_output
+        // row maps BASE to slot 1, WRITE_MASK to slot 3 and COMPONENT to slot 4,
+        // and an unmapped flag reads as 0.
+        assert_eq!(NIR_INTRINSIC_INDEX_MAP.len(), 965);
+        let store_output = usize::try_from(nir_intrinsic_op_nir_intrinsic_store_output)
+            .expect("the store_output intrinsic value fits a usize");
+        let row = &NIR_INTRINSIC_INDEX_MAP[store_output];
+        assert_eq!(row.len(), 93);
+        assert_eq!(row[0], 1);
+        assert_eq!(row[1], 3);
+        assert_eq!(row[10], 4);
+        assert_eq!(row[2], 0);
     }
 }

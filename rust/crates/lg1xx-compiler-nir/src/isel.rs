@@ -6,22 +6,23 @@
 //! walk skeleton: the [`Isel`] compilation context with its virtual temp
 //! allocation, the reason-carrying [`Select`] error, the `select_nir` entry
 //! and terminator, the control-flow walk and the per-instruction dispatch.
-//! This slice lands the constant materialization machinery over an empty
-//! pool. The allocation hands out consecutive virtual temp ids, the invariant
-//! the register allocator's wide-def aliasing assumes.
+//! This slice lands the constant collection that fills the pool. The
+//! materialization machinery landed in an earlier slice. The allocation hands
+//! out consecutive virtual temp ids, the invariant the register allocator's
+//! wide-def aliasing assumes.
 //!
-//! The instruction bodies, the constant collection and its wiring into the
-//! walk, the VS vertex fetch, the FS interpolation, the textures, the exports,
-//! the ALU ops and the control flow are later slices. Until they land, every
-//! instruction the dispatch does not skip is rejected with a [`Select`]
-//! reason, so a single-block shader whose instructions are all skips still
-//! selects into a program ending in `s_endpgm`, and the pipeline and the C
-//! bridge remain provable end to end.
+//! The instruction bodies, the wiring of the collection into the walk, the VS
+//! vertex fetch, the FS interpolation, the textures, the exports, the ALU ops
+//! and the control flow are later slices. Until they land, every instruction
+//! the dispatch does not skip is rejected with a [`Select`] reason, so a
+//! single-block shader whose instructions are all skips still selects into a
+//! program ending in `s_endpgm`, and the pipeline and the C bridge remain
+//! provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
 use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, Term};
 use lg1xx_nir_bindings::generated::{
-    mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr, nir_block, nir_cf_node,
+    mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr, nir_block, nir_cf_node, nir_def,
     nir_function_impl, nir_instr_type, nir_instr_type_nir_instr_type_alu,
     nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_intrinsic,
     nir_instr_type_nir_instr_type_jump, nir_instr_type_nir_instr_type_load_const,
@@ -35,8 +36,8 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_barycentric_model,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
-    nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_op, nir_op_nir_op_vec2, nir_op_nir_op_vec4,
-    nir_shader, nir_texop,
+    nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
+    nir_op, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_texop,
 };
 
 use crate::nir;
@@ -157,10 +158,8 @@ pub struct Isel {
     vs_vtf_on: bool,
     /// The constant pool, the C++ `c.consts` (`:272`). `count_constants` fills
     /// it from the `store_output` channels and `materialize_constants` turns it
-    /// into `v_mov`/`v_mul` moves. The collection that fills it lands with the
-    /// constant-collection slice, which settles the `nir_intrinsic_infos`
-    /// metadata access, so this slice lands the materialization machinery over
-    /// an empty pool.
+    /// into `v_mov`/`v_mul` moves. The collection is implemented, but nothing
+    /// wires it into the walk yet. That wiring lands with the export slice.
     consts: Vec<ConstEntry>,
     /// The non-inline constant SGPR materializations, the C++ `c.sgpr_consts`
     /// (`:273`), each a `(bits, sgpr temp)` pair. `materialize_const_sgpr`
@@ -255,6 +254,47 @@ pub fn const_operand(bits: u32) -> Operand {
         return Operand::ImmF32(f32::from_bits(bits));
     }
     Operand::ImmI32(const_bits_to_i32(bits))
+}
+
+/// Fold a def to the raw 32-bit constant bits of component `c`, the recursive
+/// `load_const` / vecN constant fold (`lg1xx_aco_isel.cpp:343`). A `load_const`
+/// def reads `value[c].u32_`. A `vec2`..`vec4` ALU def recurses into its source
+/// `src[c].src.ssa` with the component `src[c].swizzle[0]`. Any other def is
+/// `None`. The flexible `value` and `src` arrays bound themselves by the def's
+/// `num_components`, so a component outside that count is `None`, where the C
+/// reads garbage out of bounds. The recursion follows the SSA def chain, which
+/// is acyclic, so it terminates.
+fn def_const_bits(def: &nir_def, c: u32) -> Option<u32> {
+    let instr = nir::def_instr(def);
+    if instr.type_ == nir_instr_type_nir_instr_type_load_const {
+        let lc = nir::as_load_const(instr)?;
+        // SAFETY: lc.value is the flexible array at the end of the load_const,
+        // and as_slice(len) reads len nir_const_value elements from it. len is
+        // the def's num_components, the count the load_const value array holds,
+        // so the slice stays within the load_const allocation.
+        let values = unsafe { lc.value.as_slice(usize::from(def.num_components)) };
+        let value = values.get(usize::try_from(c).ok()?)?;
+        // SAFETY: value points at a nir_const_value the load_const wrote, and
+        // u32_ is the member the C reads back as value[c].u32.
+        Some(unsafe { value.u32_ })
+    } else if instr.type_ == nir_instr_type_nir_instr_type_alu {
+        let alu = nir::as_alu(instr)?;
+        if alu.op < nir_op_nir_op_vec2 || alu.op > nir_op_nir_op_vec4 {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu
+        // instruction, and as_slice(len) reads len nir_alu_src elements from it.
+        // len is the def's num_components, which for a vecN op equals the source
+        // count, so the slice stays within the alu instruction allocation.
+        let srcs = unsafe { alu.src.as_slice(usize::from(def.num_components)) };
+        let src = srcs.get(usize::try_from(c).ok()?)?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the vecN source def the shader owns.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        def_const_bits(src_def, u32::from(src.swizzle[0]))
+    } else {
+        None
+    }
 }
 
 impl Isel {
@@ -434,8 +474,8 @@ impl Isel {
     /// the emission order is deterministic, then materialize each entry with
     /// `emit_const_body`. Returns false when a virtual register runs out.
     /// Ported from `lg1xx_aco_isel.cpp` `materialize_constants` (`:2924`). The
-    /// producer that fills the pool, `count_constants`, lands with the
-    /// constant-collection slice.
+    /// producer that fills the pool, [`Isel::count_constants`], is implemented
+    /// and its wiring into the walk lands with the export slice.
     #[must_use]
     pub fn materialize_constants(&mut self) -> bool {
         self.consts
@@ -452,6 +492,84 @@ impl Isel {
             }
         }
         true
+    }
+
+    /// Add one use of a constant bit pattern to the pool, the dedup loop the
+    /// C++ `count_constants` runs inline (`lg1xx_aco_isel.cpp:2911`): find the
+    /// entry whose `bits` match, or push a fresh entry with a zero `vgpr`, then
+    /// bump its `uses`. The `vgpr` stays `0` until `materialize_constants`
+    /// assigns it.
+    fn add_const_use(&mut self, bits: u32) {
+        if let Some(entry) = self.consts.iter_mut().find(|entry| entry.bits == bits) {
+            entry.uses += 1;
+        } else {
+            self.consts.push(ConstEntry {
+                bits,
+                vgpr: 0,
+                uses: 1,
+            });
+        }
+    }
+
+    /// Pass 1a: count distinct-constant usage across the `store_output`
+    /// channels, the C++ `count_constants` (`lg1xx_aco_isel.cpp:2889`). For each
+    /// `store_output` intrinsic it reads the `write_mask`, the `component` and
+    /// the value source `src[0].ssa`, then for every channel the write mask sets
+    /// it folds the source with `def_const_bits` at `channel - component` and
+    /// accumulates a [`ConstEntry`] keyed on the bit pattern through
+    /// `Isel::add_const_use`. A channel the write mask does not set, a source
+    /// that does not fold, or a null `src[0].ssa` contributes nothing. The C
+    /// trusts the source non-null here and this rejects. The C++ walks every
+    /// block of the CF tree with `nir_foreach_block` (`nir.h:5205`). This
+    /// top-level walk over the impl body matches it only while [`select_nir`]
+    /// rejects non-block bodies, and the control-flow slice extends it to a full
+    /// CF-tree walk, the same deferral `Isel::prescan_vtf` carries.
+    pub fn count_constants(&mut self, func_impl: &nir_function_impl) {
+        for node in nir::iter_cf_nodes(func_impl) {
+            let Some(block) = nir::as_block(node) else {
+                continue;
+            };
+            for instr in nir::iter_instrs(block) {
+                if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
+                    continue;
+                }
+                let Some(intr) = nir::as_intrinsic(instr) else {
+                    // INFALLIBLE: the type check above admits only intrinsic
+                    // instructions, so as_intrinsic returns Some. Reject
+                    // defensively, no panic.
+                    continue;
+                };
+                if intr.intrinsic != nir_intrinsic_op_nir_intrinsic_store_output {
+                    continue;
+                }
+                let Some(write_mask) = nir::intrinsic_write_mask(intr) else {
+                    // The store_output row maps WRITE_MASK to a nonzero slot and
+                    // a valid NIR write_mask is non-negative, so this reads Some.
+                    // The continue rejects a negative const_index value defensively.
+                    continue;
+                };
+                let Some(component) = nir::intrinsic_component(intr) else {
+                    // The store_output row maps COMPONENT to a nonzero slot and
+                    // a valid NIR component is non-negative, so this reads Some.
+                    // The continue rejects a negative const_index value defensively.
+                    continue;
+                };
+                let Some(value_def) = nir::intrinsic_src0_def(intr) else {
+                    // The C++ trusts src[0].ssa non-null here and would crash on
+                    // a null, this rejects it.
+                    continue;
+                };
+                for ch in 0..4_u32 {
+                    if write_mask & (1_u32 << ch) == 0 {
+                        continue;
+                    }
+                    let Some(bits) = def_const_bits(value_def, ch.wrapping_sub(component)) else {
+                        continue;
+                    };
+                    self.add_const_use(bits);
+                }
+            }
+        }
     }
 
     /// Pre-scan the vertex shader for texture instructions and raise the
@@ -571,7 +689,7 @@ fn select_cf_node(c: &mut Isel, node: &nir_cf_node) -> Result<(), Select> {
 /// copies and val-table registration in the control-flow slice (`:3256`,
 /// `:3458`, `:3423`), not the constant pass. The `load_const`, undef, deref
 /// and jump types emit nothing, constants materializing in the constant pass
-/// that lands later.
+/// that the export slice wires into the walk.
 #[expect(
     non_upper_case_globals,
     reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ select_block switch cases (lg1xx_aco_isel.cpp:3264 to :3356), so the pattern names stay lowercase to match both"
@@ -708,11 +826,11 @@ fn vs_tex_fetch_policy() -> bool {
 mod tests {
     use super::*;
     use crate::testutil::{
-        alu_fixture, block, entrypoint_shader, instr, intrinsic_fixture, leak_with, tex_fixture,
-        wire_empty, wire_forward,
+        alu_fixture, alu_vec_fixture, block, entrypoint_shader, instr, intrinsic_fixture,
+        leak_with, load_const_fixture, store_output_fixture, tex_fixture, wire_empty, wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
-        nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr_type_nir_instr_type_call,
+        nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr, nir_instr_type_nir_instr_type_call,
         nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_jump,
         nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
         nir_instr_type_nir_instr_type_undef, nir_intrinsic_op_nir_intrinsic_barrier,
@@ -724,7 +842,8 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
         nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
-        nir_op_nir_op_fadd, nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_shader,
+        nir_intrinsic_op_nir_intrinsic_store_pixel_local, nir_op_nir_op_fadd, nir_op_nir_op_vec2,
+        nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
         nir_texop_nir_texop_txd,
     };
 
@@ -907,8 +1026,8 @@ mod tests {
 
     #[test]
     fn select_block_skip_types_emit_nothing() {
-        // load_const, undef, deref and jump emit nothing in the block walk, the
-        // constant materialization lands with the constant slice.
+        // load_const, undef, deref and jump emit nothing in the block walk,
+        // the constant pass materializes them and the export slice wires it in.
         let b = block();
         let lc = instr(nir_instr_type_nir_instr_type_load_const);
         let un = instr(nir_instr_type_nir_instr_type_undef);
@@ -1578,5 +1697,151 @@ mod tests {
             uses: 1,
         });
         assert!(!c.materialize_constants());
+    }
+
+    #[test]
+    fn def_const_bits_folds_a_load_const_component() {
+        let lc = load_const_fixture(&[0x1111_1111, 0x2222_2222, 0x3333_3333]);
+        assert_eq!(def_const_bits(&lc.def, 0), Some(0x1111_1111));
+        assert_eq!(def_const_bits(&lc.def, 1), Some(0x2222_2222));
+        assert_eq!(def_const_bits(&lc.def, 2), Some(0x3333_3333));
+    }
+
+    #[test]
+    fn def_const_bits_rejects_an_out_of_range_component() {
+        // num_components is 1, so component 1 is outside the value array and the
+        // bounds-checked read yields None where the C reads garbage.
+        let lc = load_const_fixture(&[0x1111_1111]);
+        assert_eq!(def_const_bits(&lc.def, 1), None);
+    }
+
+    #[test]
+    fn def_const_bits_chains_a_vec4_to_the_source_component() {
+        let a = load_const_fixture(&[0xaaaa_0000, 0xaaaa_0001]);
+        let b = load_const_fixture(&[0xbbbb_0000, 0xbbbb_0001]);
+        let a_def = std::ptr::from_mut(&mut a.def);
+        let b_def = std::ptr::from_mut(&mut b.def);
+        // A vec4 whose four sources alternate a and b, every swizzle 1, so the
+        // fold at channel c reads source c's component 1.
+        let alu = alu_vec_fixture(nir_op_nir_op_vec4, &[a_def, b_def, a_def, b_def], 1);
+        assert_eq!(def_const_bits(&alu.def, 0), Some(0xaaaa_0001));
+        assert_eq!(def_const_bits(&alu.def, 1), Some(0xbbbb_0001));
+        assert_eq!(def_const_bits(&alu.def, 2), Some(0xaaaa_0001));
+        assert_eq!(def_const_bits(&alu.def, 3), Some(0xbbbb_0001));
+    }
+
+    #[test]
+    fn def_const_bits_rejects_a_non_vec_alu() {
+        // fadd is an ALU op outside the vec2..vec4 range, so it does not fold.
+        let alu = alu_fixture(nir_op_nir_op_fadd);
+        assert_eq!(def_const_bits(&alu.def, 0), None);
+    }
+
+    #[test]
+    fn def_const_bits_rejects_vec5() {
+        // vec5 sits just above the vec4 upper bound the fold handles.
+        let a = load_const_fixture(&[0x1111_1111]);
+        let a_def = std::ptr::from_mut(&mut a.def);
+        let alu = alu_vec_fixture(nir_op_nir_op_vec5, &[a_def], 0);
+        assert_eq!(def_const_bits(&alu.def, 0), None);
+    }
+
+    #[test]
+    fn def_const_bits_rejects_a_non_const_instr_type() {
+        // An intrinsic def is neither load_const nor alu, so the fold's default
+        // arm rejects it.
+        let intr = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_load_vertex_id);
+        assert_eq!(def_const_bits(&intr.def, 0), None);
+    }
+
+    /// Wire one block holding `instr` into a fresh impl body and return the impl,
+    /// for the `count_constants` tests that walk a single-block shader.
+    fn impl_with_instr(instr: &mut nir_instr) -> &'static nir_function_impl {
+        let (_shader, impl_) = entrypoint_shader();
+        let block = block();
+        wire_forward(&mut block.instr_list, &mut [&mut instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut block.cf_node.node]);
+        impl_
+    }
+
+    #[test]
+    fn count_constants_counts_distinct_patterns_with_uses() {
+        let lc = load_const_fixture(&[0x1111_1111, 0x2222_2222]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        // write_mask 0b0011 sets channels 0 and 1, component 0, so channel 0
+        // folds lc.value[0] and channel 1 folds lc.value[1].
+        let so = store_output_fixture(0b0011, 0, value_def);
+        let impl_ = impl_with_instr(&mut so.instr);
+        let mut c = Isel::default();
+        c.count_constants(impl_);
+        assert_eq!(c.consts.len(), 2);
+        assert_eq!(c.consts[0].bits, 0x1111_1111);
+        assert_eq!(c.consts[0].uses, 1);
+        assert_eq!(c.consts[1].bits, 0x2222_2222);
+        assert_eq!(c.consts[1].uses, 1);
+    }
+
+    #[test]
+    fn count_constants_folds_a_repeated_pattern_once() {
+        // Both channels fold the same pattern, so the pool holds one entry whose
+        // uses count is 2.
+        let lc = load_const_fixture(&[0x7777_7777, 0x7777_7777]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let so = store_output_fixture(0b0011, 0, value_def);
+        let impl_ = impl_with_instr(&mut so.instr);
+        let mut c = Isel::default();
+        c.count_constants(impl_);
+        assert_eq!(c.consts.len(), 1);
+        assert_eq!(c.consts[0].bits, 0x7777_7777);
+        assert_eq!(c.consts[0].uses, 2);
+    }
+
+    #[test]
+    fn count_constants_ignores_channels_outside_the_write_mask() {
+        // write_mask 0b0001 sets only channel 0, so channel 1's pattern is not
+        // counted. Dropping the write-mask filter would surface 0x2222_2222.
+        let lc = load_const_fixture(&[0x1111_1111, 0x2222_2222]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let so = store_output_fixture(0b0001, 0, value_def);
+        let impl_ = impl_with_instr(&mut so.instr);
+        let mut c = Isel::default();
+        c.count_constants(impl_);
+        assert_eq!(c.consts.len(), 1);
+        assert_eq!(c.consts[0].bits, 0x1111_1111);
+    }
+
+    #[test]
+    fn count_constants_offsets_each_channel_by_the_component() {
+        // component 2 with every write_mask channel set pins both halves of the
+        // channel-to-value shift. Channels 0 and 1 sit below the component base,
+        // ch.wrapping_sub folds them out of range and def_const_bits rejects
+        // them, so they contribute nothing. Channels 2 and 3 fold value[0] and
+        // value[1]. Folding value[ch] instead of value[ch - component] would
+        // surface 0x3333_3333 and 0x4444_4444 here.
+        let lc = load_const_fixture(&[0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let so = store_output_fixture(0b1111, 2, value_def);
+        let impl_ = impl_with_instr(&mut so.instr);
+        let mut c = Isel::default();
+        c.count_constants(impl_);
+        assert_eq!(c.consts.len(), 2);
+        assert_eq!(c.consts[0].bits, 0x1111_1111);
+        assert_eq!(c.consts[1].bits, 0x2222_2222);
+    }
+
+    #[test]
+    fn count_constants_skips_non_store_output_intrinsics() {
+        // A store_pixel_local intrinsic carries the store_output layout (a
+        // write_mask, a component and a src[0] that folds), but the pass only
+        // counts store_output, so the pool stays empty. Removing the
+        // store_output check would fold 0x1111_1111 here.
+        let lc = load_const_fixture(&[0x1111_1111]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let so = store_output_fixture(0b1111, 0, value_def);
+        so.intrinsic = nir_intrinsic_op_nir_intrinsic_store_pixel_local;
+        let impl_ = impl_with_instr(&mut so.instr);
+        let mut c = Isel::default();
+        c.count_constants(impl_);
+        assert_eq!(c.consts.len(), 0);
     }
 }

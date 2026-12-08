@@ -14,10 +14,13 @@
 //! fixtures never write them because nothing under test reads them.
 
 use lg1xx_nir_bindings::generated::{
-    exec_list, exec_node, nir_alu_instr, nir_block, nir_cf_node_type_nir_cf_node_block,
-    nir_function, nir_function_impl, nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
-    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_tex,
-    nir_intrinsic_instr, nir_intrinsic_op, nir_op, nir_shader, nir_tex_instr, nir_texop,
+    exec_list, exec_node, nir_alu_instr, nir_alu_src, nir_block,
+    nir_cf_node_type_nir_cf_node_block, nir_const_value, nir_def, nir_function, nir_function_impl,
+    nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
+    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
+    nir_instr_type_nir_instr_type_tex, nir_intrinsic_instr, nir_intrinsic_op,
+    nir_intrinsic_op_nir_intrinsic_store_output, nir_load_const_instr, nir_op, nir_shader, nir_src,
+    nir_tex_instr, nir_texop,
 };
 
 /// Leak a default-constructed `T` after running `f` over it, and return a
@@ -104,5 +107,117 @@ pub(crate) fn tex_fixture(op: nir_texop) -> &'static mut nir_tex_instr {
     leak_with(|p: &mut nir_tex_instr| {
         p.instr.type_ = nir_instr_type_nir_instr_type_tex;
         p.op = op;
+    })
+}
+
+/// Leak a `T` with `count` trailing `E` values placed immediately after the
+/// struct, the layout a binding struct with an `__IncompleteArrayField` uses:
+/// the array field sits at offset `size_of::<T>()`, so the trailing values start
+/// there and the struct's array field reads them. That equality is
+/// layout-dependent, holding while `T` adds no padding past the array alignment,
+/// which is true for the binding structs used here. The allocation is zeroed and
+/// the struct reference is `'static` like [`leak_with`], and `fill` sets the
+/// struct fields and the trailing values.
+///
+/// # Panics
+///
+/// Panics when `size_of::<T>()` is not a multiple of `align_of::<E>()`, which
+/// would put the trailing values at an offset the array field cannot address,
+/// or when the zeroed allocation fails.
+pub(crate) fn leak_with_tail<T, E>(
+    count: usize,
+    fill: impl FnOnce(&mut T, &mut [E]),
+) -> &'static mut T {
+    assert_eq!(
+        size_of::<T>() % align_of::<E>(),
+        0,
+        "the flexible-array offset is not aligned to the element"
+    );
+    let layout = std::alloc::Layout::from_size_align(
+        size_of::<T>() + count * size_of::<E>(),
+        align_of::<T>().max(align_of::<E>()),
+    )
+    .expect("a non-zero size and a power-of-two alignment form a valid layout");
+    // SAFETY: the layout is valid and non-zero sized, and alloc_zeroed returns
+    // either a valid aligned pointer or NULL, which the assert below rejects.
+    let base = unsafe { std::alloc::alloc_zeroed(layout) };
+    assert!(!base.is_null(), "the zeroed allocation failed");
+    // SAFETY: base points at a zeroed allocation of the layout's size and
+    // alignment, so this dereference yields the struct reference at offset 0,
+    // within the allocation, leaked for the test process lifetime.
+    let struct_ref: &'static mut T = unsafe { &mut *base.cast::<T>() };
+    // SAFETY: base points at the zeroed allocation, whose layout reserves count
+    // size_of::<E>() bytes after the struct, so base.add(size_of::<T>()) lands
+    // within that allocation.
+    let tail_ptr: *mut E = unsafe { base.add(size_of::<T>()).cast::<E>() };
+    // SAFETY: tail_ptr is the in-allocation pointer from the step above and the
+    // alignment assert keeps it aligned to E, so this slice is valid for count
+    // elements.
+    let tail: &mut [E] = unsafe { std::slice::from_raw_parts_mut(tail_ptr, count) };
+    fill(&mut *struct_ref, tail);
+    struct_ref
+}
+
+/// A `nir_load_const_instr` whose flexible `value` array holds `values` as
+/// `nir_const_value.u32_`, and whose `def.num_components` is the count, the
+/// length the `def_const_bits` `value` reads bound by.
+pub(crate) fn load_const_fixture(values: &[u32]) -> &'static mut nir_load_const_instr {
+    leak_with_tail(
+        values.len(),
+        |p: &mut nir_load_const_instr, tail: &mut [nir_const_value]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_load_const;
+            p.def.num_components =
+                u8::try_from(values.len()).expect("the test value count fits a u8");
+            for (slot, value) in tail.iter_mut().zip(values) {
+                // Writing a union field fully initializes it, so this is safe.
+                // u32_ is the member the C reads back as value[i].u32.
+                slot.u32_ = *value;
+            }
+        },
+    )
+}
+
+/// A `nir_alu_instr` for a `vec2`..`vec4` op whose flexible `src` array holds one
+/// source per entry of `src_defs`, each with `src.swizzle[0] = swizzle` and
+/// `src.src.ssa` pointing at the supplied def, and whose `def.num_components` is
+/// the source count, the length the `def_const_bits` `src` reads bound by. The
+/// caller keeps the defs alive, the fixtures leak, for as long as the returned
+/// instruction is read.
+pub(crate) fn alu_vec_fixture(
+    op: nir_op,
+    src_defs: &[*mut nir_def],
+    swizzle: u8,
+) -> &'static mut nir_alu_instr {
+    leak_with_tail(
+        src_defs.len(),
+        |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = op;
+            p.def.num_components =
+                u8::try_from(src_defs.len()).expect("the test source count fits a u8");
+            for (slot, def) in tail.iter_mut().zip(src_defs) {
+                slot.src.ssa = *def;
+                slot.swizzle[0] = swizzle;
+            }
+        },
+    )
+}
+
+/// A `nir_intrinsic_instr` for `store_output` with `const_index[2]` the write
+/// mask and `const_index[3]` the component, the slots the generated `index_map`
+/// maps `NIR_INTRINSIC_WRITE_MASK` and `NIR_INTRINSIC_COMPONENT` to, and
+/// `src[0].ssa` the value def. `store_output` carries two sources, only
+/// `src[0]` is read, and the fixture leaves `src[1]` zeroed.
+pub(crate) fn store_output_fixture(
+    write_mask: u32,
+    component: u32,
+    value_def: *mut nir_def,
+) -> &'static mut nir_intrinsic_instr {
+    leak_with_tail(2, |p: &mut nir_intrinsic_instr, tail: &mut [nir_src]| {
+        p.instr.type_ = nir_instr_type_nir_instr_type_intrinsic;
+        p.intrinsic = nir_intrinsic_op_nir_intrinsic_store_output;
+        p.const_index[2] = i32::try_from(write_mask).expect("the test write mask fits an i32");
+        p.const_index[3] = i32::try_from(component).expect("the test component fits an i32");
+        tail[0].ssa = value_def;
     })
 }

@@ -37,3 +37,8 @@
 // fails ci.
 #[allow(unknown_lints)]
 pub mod generated;
+
+/// The generated NIR intrinsic `index_map` table, written by `cargo xtask
+/// gen-nir` from the dev env Mesa build tree, not bindgen output. See
+/// RUST_PORT.md for the deferred drift gate.
+pub mod nir_intrinsics_meta;
