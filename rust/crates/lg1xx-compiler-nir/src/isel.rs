@@ -6,18 +6,19 @@
 //! walk skeleton: the [`Isel`] compilation context with its virtual temp
 //! allocation, the reason-carrying [`Select`] error, the `select_nir` entry
 //! and terminator, the control-flow walk and the per-instruction dispatch.
-//! This slice lands the constant collection that fills the pool. The
-//! materialization machinery landed in an earlier slice. The allocation hands
+//! The constant collection that fills the pool and the materialization
+//! machinery landed in earlier slices. This slice lands the VS vertex fetch:
+//! the `load_vertex_id` and attribute pre-scans, the fetch emission and the
+//! scalar mov alias dispatch. The allocation hands
 //! out consecutive virtual temp ids, the invariant the register allocator's
 //! wide-def aliasing assumes.
 //!
-//! The instruction bodies, the wiring of the collection into the walk, the VS
-//! vertex fetch, the FS interpolation, the textures, the exports, the ALU ops
-//! and the control flow are later slices. Until they land, every instruction
-//! the dispatch does not skip is rejected with a [`Select`] reason, so a
-//! single-block shader whose instructions are all skips still selects into a
-//! program ending in `s_endpgm`, and the pipeline and the C bridge remain
-//! provable end to end.
+//! The instruction bodies, the wiring of the collection into the walk, the FS
+//! interpolation, the textures, the exports, the ALU ops and the control flow
+//! are later slices. Until they land, every instruction the dispatch neither
+//! skips nor fetches is rejected with a [`Select`] reason, so a single-block
+//! shader whose instructions are all skips still selects into a program ending
+//! in `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
 use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, Term};
@@ -36,8 +37,11 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_barycentric_model,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
-    nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
-    nir_op, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_texop,
+    nir_intrinsic_op_nir_intrinsic_load_input, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
+    nir_intrinsic_op_nir_intrinsic_store_output, nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2,
+    nir_op_nir_op_vec4, nir_shader, nir_texop, pipe_format_PIPE_FORMAT_R32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
 
 use crate::nir;
@@ -67,6 +71,44 @@ pub const MAX_VIRTUAL_REGS: u32 = 4096;
 /// is the pool base. Ported from `lg1xx_aco_isel.cpp` `kMaskPairPoolBase`
 /// (`:92`).
 pub const MASK_PAIR_POOL_BASE: u32 = 18;
+
+/// The default register the VS vertex index materializes into for the
+/// multi-attribute fetch path, the C++ `c.vs_attr_vaddr` initial value (`:270`).
+/// The attribute pre-scan moves it past the dest ranges when a non-final fetch
+/// would clobber it. The closed-source 3attr golden uses v7 and the 2attr-vec2
+/// path reuses `vs_attr_vbase[1]`. Ported from `lg1xx_aco_isel.cpp:270`.
+const VS_ATTR_VADDR_DEFAULT: u32 = 7;
+
+/// The VS vertex id and the fetch-dest base VGPR, the hardware-ABI v0. The
+/// closed-source VS vertex fetch reads the vertex id from v0 and adds the
+/// vertex offset, and the phaseR zero-materialization workaround in
+/// `emit_const_body` lands a zero constant in v0 as a raw fixed operand, the
+/// `RUST_PORT.md` 6.2 phaseR v0 watch item this constant names. Ported from
+/// `lg1xx_aco_isel.cpp:1098` and `:445`.
+const VS_VERTEX_ID_VGPR: u32 = 0;
+
+/// The VBO SRD descriptor pointer SGPR pair base, the hardware-ABI s[8:9], a
+/// 64-bit live-in the SMEM base pair reads. The VS fetch loads the VBO SRD
+/// through it. Ported from `lg1xx_aco_isel.cpp:1099` and `:1191`.
+const VS_VBO_SRD_SGPR: u32 = 8;
+
+/// The vertex offset SGPR, the hardware-ABI s10, added to the vertex id to form
+/// the fetch index. Ported from `lg1xx_aco_isel.cpp:1197`.
+const VS_VERTEX_OFFSET_SGPR: u32 = 10;
+
+/// The attr0 SRD destination register, the hardware-ABI s[0:3], the first SRD
+/// pair the fetch prologue loads. The single-attribute and multi-attribute
+/// paths both land attr0's SRD here. Ported from `lg1xx_aco_isel.cpp:1190` and
+/// `:1240`.
+const VS_ATTR0_SRD_SGPR: u32 = 0;
+
+/// The SRD pair base that overwrites the s[8:9] sbase live-in, the hardware-ABI
+/// s[8:11]. The attribute pre-scan assigns it to attr2 and beyond on the layout
+/// that reuses the sbase chain, and the multi-attribute fetch defers its
+/// `s_load_dwordx4` until after the `v_add_u32` that reads the s10 vertex
+/// offset, else the SRD write clobbers the offset and the vertex index goes
+/// wrong. Ported from `lg1xx_aco_isel.cpp:1250` and `:1272`.
+const VS_SRD_REUSE_SBASE_SGPR: u32 = 8;
 
 /// Why instruction selection rejected a shader. The C++ `select_nir` returns a
 /// bare false. The reasons are a Rust addition so a failure names the
@@ -125,6 +167,26 @@ pub struct ConstEntry {
     pub uses: u32,
 }
 
+/// One entry of the value table: a NIR def mapped to the register it lives in,
+/// the C++ `ValEntry` (`lg1xx_aco_isel.cpp:192`). `temp` is the temp id in the
+/// def's register class, or the physical register number when `fixed` is set.
+/// `reg_class` is which register file the temp lives in. `fixed` is true when
+/// `temp` is a FIXED hardware-ABI register (the VS fetch dest, the vertex id)
+/// rather than an SSA temp the register allocator assigns. `def` is the def
+/// pointer `ctx_val` compares, the C++ `v.def == def` pointer compare.
+#[derive(Debug)]
+struct ValEntry {
+    /// The def this entry maps, compared by address in [`Isel::ctx_val`].
+    def: *const nir_def,
+    /// The temp id in the def's register class, or the physical register
+    /// number when `fixed`.
+    temp: u32,
+    /// Which register file the temp lives in.
+    reg_class: RegClass,
+    /// True when `temp` is a FIXED physical register, not an SSA temp.
+    fixed: bool,
+}
+
 /// The isel compilation context: the virtual temp allocation state and the
 /// per-shader state the walk carries. The instruction bodies that consume the
 /// texture and interpolation state land with their slices. The field names
@@ -134,6 +196,10 @@ pub struct ConstEntry {
 /// register file, and the shared vs_ prefix marks each flag as vertex-shader
 /// texture-fetch state.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "these four bools are the independent flags of the C++ Isel context (is_fs, vs_has_tex, vs_vtf_on and vs_fetch_ready), not mutually exclusive states, so a state-machine enum does not fit"
+)]
 pub struct Isel {
     /// The next virtual VGPR temp id to hand out.
     next_vgpr: u32,
@@ -156,6 +222,34 @@ pub struct Isel {
     /// (`:244`). It raises the mask-pair pool base so the pool cannot clobber
     /// the VTF sampler and image SRDs.
     vs_vtf_on: bool,
+    /// The VS vertex-fetch attribute pre-scan state, the C++ `c.vs_attr_*`
+    /// (`:260` to `:270`). One entry per distinct `load_input` attribute
+    /// location, ascending base order: `vs_attr_bases` the location, the
+    /// gallium vertex-element slot, `vs_attr_vbase` the result VGPR base the
+    /// fetch dest lands in, `vs_attr_comps` the logical component count,
+    /// `vs_attr_conservative` whether the format came from an unknown
+    /// `pipe_format` and takes the conservative mapping, and `vs_attr_srd` the
+    /// SRD SGPR pair base. `vs_attr_vaddr` is the register the vertex index
+    /// materializes into for the multi-attribute path. The pre-scan fills
+    /// these, `emit_buffer_load` and `try_alias_fetch_mov` read them.
+    vs_attr_bases: Vec<u32>,
+    /// The result VGPR base per attribute, the C++ `c.vs_attr_vbase` (`:260`).
+    vs_attr_vbase: Vec<u32>,
+    /// The logical component count per attribute, the C++ `c.vs_attr_comps`.
+    vs_attr_comps: Vec<u32>,
+    /// The conservative-format flag per attribute, the C++
+    /// `c.vs_attr_conservative`, true when the format is unknown.
+    vs_attr_conservative: Vec<bool>,
+    /// The SRD SGPR pair base per attribute, the C++ `c.vs_attr_srd`.
+    vs_attr_srd: Vec<u32>,
+    /// The register the vertex index materializes into, the C++
+    /// `c.vs_attr_vaddr` (`:270`), default 7, moved past the dest ranges when
+    /// it would be clobbered by a non-final fetch.
+    vs_attr_vaddr: u32,
+    /// The VS fetch prologue has been emitted once, the C++ `c.vs_fetch_ready`
+    /// (`:232`). `emit_buffer_load` emits the SRD loads and buffer loads only
+    /// on the first call, then registers each dest.
+    vs_fetch_ready: bool,
     /// The constant pool, the C++ `c.consts` (`:272`). `count_constants` fills
     /// it from the `store_output` channels and `materialize_constants` turns it
     /// into `v_mov`/`v_mul` moves. The collection is implemented, but nothing
@@ -166,6 +260,13 @@ pub struct Isel {
     /// dedups against it so a non-inline constant is materialized to an SGPR
     /// once and reused.
     sgpr_consts: Vec<(u32, u32)>,
+    /// The value table, the C++ `c.vals` (`:274`). Each entry maps a NIR def to
+    /// the register it lives in, a `Fixed` hardware-ABI register for the VS
+    /// fetch dest and the vertex id, an SSA temp otherwise. `ctx_val` looks a
+    /// def up by pointer and `val_entry_operand` turns an entry into an
+    /// `Operand`. The VS vertex fetch registers into it this slice, the FS
+    /// interpolation and the exports add more entries in their slices.
+    vals: Vec<ValEntry>,
 }
 
 impl Default for Isel {
@@ -179,8 +280,16 @@ impl Default for Isel {
             is_fs: false,
             vs_has_tex: false,
             vs_vtf_on: false,
+            vs_attr_bases: Vec::new(),
+            vs_attr_vbase: Vec::new(),
+            vs_attr_comps: Vec::new(),
+            vs_attr_conservative: Vec::new(),
+            vs_attr_srd: Vec::new(),
+            vs_attr_vaddr: VS_ATTR_VADDR_DEFAULT,
+            vs_fetch_ready: false,
             consts: Vec::new(),
             sgpr_consts: Vec::new(),
+            vals: Vec::new(),
         }
     }
 }
@@ -297,6 +406,75 @@ fn def_const_bits(def: &nir_def, c: u32) -> Option<u32> {
     }
 }
 
+/// The logical component count of a vertex attribute `pipe_format`, the C++
+/// `src_format_comps` (`lg1xx_aco_isel.cpp:3005`). The four float formats map
+/// one to one, R32 to 1, R32G32 to 2, R32G32B32 to 3 and R32G32B32A32 to 4, and
+/// an unknown format returns 0, which the attribute pre-scan falls back to
+/// `max(component)+1` with the conservative fetch mapping. Ported from
+/// `lg1xx_aco_isel.cpp:3005`.
+#[expect(
+    non_upper_case_globals,
+    reason = "the pipe_format constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ src_format_comps mappings (lg1xx_aco_isel.cpp:3005), so the pattern names stay lowercase to match both"
+)]
+#[must_use]
+fn src_format_comps(fmt: u32) -> u32 {
+    match fmt {
+        pipe_format_PIPE_FORMAT_R32_FLOAT => 1,
+        pipe_format_PIPE_FORMAT_R32G32_FLOAT => 2,
+        pipe_format_PIPE_FORMAT_R32G32B32_FLOAT => 3,
+        pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT => 4,
+        _ => 0,
+    }
+}
+
+/// The MUBUF fetch format opcode for a logical component count, the C++
+/// `buffer_load_format_for_comps` (`lg1xx_aco_isel.cpp:1039`). With a known
+/// format, 1 maps to `buffer_load_format_x`, 2 to `xy`, 3 and 4 to `xyzw` (the
+/// closed-source vec3 uses xyzw with w=1.0 padding), and an unknown count falls
+/// back to `xy`. With the conservative flag set, the format was unknown, 1 maps
+/// to x, 3 to xyzw, and everything else, including the ambiguous 4, to xy,
+/// because st/mesa pads a vec2 or vec3 input to component 3, so a 4 cannot be
+/// read as a vec4 without degenerating the geometry. Ported from
+/// `lg1xx_aco_isel.cpp:1039`.
+#[must_use]
+fn buffer_load_format_for_comps(ncomp: u32, conservative: bool) -> Opcode {
+    if conservative {
+        match ncomp {
+            1 => Opcode::BufferLoadFormatX,
+            3 => Opcode::BufferLoadFormatXyzw,
+            _ => Opcode::BufferLoadFormatXy,
+        }
+    } else {
+        match ncomp {
+            1 => Opcode::BufferLoadFormatX,
+            3 | 4 => Opcode::BufferLoadFormatXyzw,
+            _ => Opcode::BufferLoadFormatXy,
+        }
+    }
+}
+
+/// The number of consecutive VGPRs a fetch writes for a logical component count,
+/// the C++ `buffer_load_format_width` (`lg1xx_aco_isel.cpp:1070`), paired with
+/// the format opcode. A vec3 has a logical count of 3 but writes 4 registers,
+/// which the VADDR overlap check and the multi-attribute serialization rule read.
+/// Ported from `lg1xx_aco_isel.cpp:1070`.
+#[must_use]
+fn buffer_load_format_width(ncomp: u32, conservative: bool) -> u32 {
+    if conservative {
+        match ncomp {
+            1 => 1,
+            3 => 4,
+            _ => 2,
+        }
+    } else {
+        match ncomp {
+            1 => 1,
+            3 | 4 => 4,
+            _ => 2,
+        }
+    }
+}
+
 impl Isel {
     /// Hand out the next virtual VGPR temp id, or `None` when the virtual id
     /// space is exhausted, a case where the C++ prints "spill unsupported" to
@@ -376,6 +554,21 @@ impl Isel {
             .iter()
             .find(|entry| entry.bits == bits)
             .map(|entry| entry.vgpr)
+    }
+
+    /// Look up a def in the value table, the C++ `ctx_val` (`:692`), a linear
+    /// pointer-compare scan over `vals`. Returns the entry whose stored def is
+    /// the same address as `def`, or `None` on a miss. The C++ compares
+    /// `v.def == def`, this compares the pointers with `std::ptr::eq`, the same
+    /// address equality. `RUST_PORT.md` 6.2 names a dense `Vec` indexed by
+    /// `nir_def.index` as the target, but the hand-built fixtures carry no def
+    /// index, so this keeps the C++ linear scan and records the dense form as a
+    /// deferred optimization.
+    #[must_use]
+    fn ctx_val(&self, def: &nir_def) -> Option<&ValEntry> {
+        self.vals
+            .iter()
+            .find(|entry| std::ptr::eq(entry.def, std::ptr::from_ref(def)))
     }
 
     /// Materialize a constant into an SGPR with `s_mov_b32`, the SOP1 family
@@ -598,27 +791,532 @@ impl Isel {
             self.next_mask_pair = 32;
         }
     }
+
+    /// Pre-scan reserve v0 for the VS vertex id, the C++ `load_vertex_id`
+    /// pre-scan (`lg1xx_aco_isel.cpp:3873`). For a non-fragment stage, each
+    /// `load_vertex_id` registers its def in the value table at v0 and raises
+    /// `next_vgpr` to 1, so the register allocator never hands v0 out as a temp.
+    /// The stage guard keeps an FS `load_vertex_id`, illegal GLSL that
+    /// `nir_lower_system_values` can produce, from colliding with the FS
+    /// barycentric v0. The C++ registers the vertex id as a non-fixed VGPR
+    /// entry, the `ValEntry` `fixed` default, and reserves v0 through the
+    /// `next_vgpr` raise. The C++ walks every block of the CF tree with
+    /// `nir_foreach_block`, and this top-level walk matches it only while the
+    /// skeleton rejects non-block bodies, the same deferral `prescan_vtf`
+    /// carries.
+    fn prescan_load_vertex_id(&mut self, func_impl: &nir_function_impl) {
+        for node in nir::iter_cf_nodes(func_impl) {
+            let Some(block) = nir::as_block(node) else {
+                continue;
+            };
+            for instr in nir::iter_instrs(block) {
+                if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
+                    continue;
+                }
+                let Some(intr) = nir::as_intrinsic(instr) else {
+                    // INFALLIBLE: the type check above admits only intrinsic
+                    // instructions, so as_intrinsic returns Some. Reject
+                    // defensively, no panic.
+                    continue;
+                };
+                if self.is_fs || intr.intrinsic != nir_intrinsic_op_nir_intrinsic_load_vertex_id {
+                    continue;
+                }
+                self.vals.push(ValEntry {
+                    def: std::ptr::from_ref(&intr.def),
+                    temp: VS_VERTEX_ID_VGPR,
+                    reg_class: RegClass::Vgpr,
+                    fixed: false,
+                });
+                self.next_vgpr = 1;
+            }
+        }
+    }
+
+    /// Pre-scan collect the distinct `load_input` attribute locations and lay
+    /// out the VS vertex-fetch registers, the C++ attribute pre-scan
+    /// (`lg1xx_aco_isel.cpp:3947`). It gathers each `load_input` base with its
+    /// `max(component)+1`, sorts the bases ascending (base order is the element
+    /// order), then per attribute picks the logical component count from
+    /// `attr_src_formats` when a known `pipe_format` is present and falls back
+    /// to `maxcomp` with the conservative mapping otherwise, steps the result
+    /// VGPR base, and assigns the SRD SGPR pair. The VADDR landing defaults to
+    /// v7, or `vs_attr_vbase[1]` for the two-attribute vec2 case, and moves past
+    /// the dest ranges when a non-final fetch would clobber it. The C++ runs this
+    /// for every stage, and the fetch that reads it is VS-only, so an FS run
+    /// computes the table without consuming it. The C++ walks every block of the
+    /// CF tree, and this top-level walk matches it only while the skeleton
+    /// rejects non-block bodies.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a faithful port of the C++ attribute pre-scan (lg1xx_aco_isel.cpp:3947), one walk that collects the distinct load_input bases, the per-attribute component counts, the vbase steps, the SRD pairs and the VADDR landing, splitting the walk would diverge from the C++ control flow"
+    )]
+    fn prescan_vs_attributes(&mut self, func_impl: &nir_function_impl, attr_src_formats: &[u32]) {
+        let mut bases: Vec<u32> = Vec::new();
+        let mut maxcomp: Vec<u32> = Vec::new();
+        for node in nir::iter_cf_nodes(func_impl) {
+            let Some(block) = nir::as_block(node) else {
+                continue;
+            };
+            for instr in nir::iter_instrs(block) {
+                if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
+                    continue;
+                }
+                let Some(intr) = nir::as_intrinsic(instr) else {
+                    // INFALLIBLE: the type check above admits only intrinsic
+                    // instructions, so as_intrinsic returns Some. Reject
+                    // defensively, no panic.
+                    continue;
+                };
+                if intr.intrinsic != nir_intrinsic_op_nir_intrinsic_load_input {
+                    continue;
+                }
+                // The C++ reads base and component unchecked. A load_input maps
+                // both flags, so a read fails only on a negative const_index,
+                // invalid NIR, which this skips defensively the way
+                // count_constants does instead of wrapping like the C++.
+                let (Some(ibase), Some(icomp)) =
+                    (nir::intrinsic_base(intr), nir::intrinsic_component(intr))
+                else {
+                    continue;
+                };
+                match bases.iter().position(|&b| b == ibase) {
+                    None => {
+                        bases.push(ibase);
+                        maxcomp.push(icomp + 1);
+                    }
+                    Some(idx) => {
+                        if icomp + 1 > maxcomp[idx] {
+                            maxcomp[idx] = icomp + 1;
+                        }
+                    }
+                }
+            }
+        }
+        // Ascending base order is the element order, the C++ bubble sort. The
+        // bases are distinct, so any sort by base gives the same order.
+        let mut order: Vec<usize> = (0..bases.len()).collect();
+        order.sort_by_key(|&i| bases[i]);
+        let bases: Vec<u32> = order.iter().map(|&i| bases[i]).collect();
+        let maxcomp: Vec<u32> = order.iter().map(|&i| maxcomp[i]).collect();
+
+        let mut vbase = 0_u32;
+        for k in 0..bases.len() {
+            let mut ncomp = 0_u32;
+            let mut conservative = true;
+            if let Some(&fmt) = usize::try_from(bases[k])
+                .ok()
+                .and_then(|i| attr_src_formats.get(i))
+            {
+                ncomp = src_format_comps(fmt);
+                if ncomp != 0 {
+                    conservative = false;
+                }
+            }
+            if ncomp == 0 {
+                ncomp = maxcomp[k];
+            }
+            self.vs_attr_bases.push(bases[k]);
+            self.vs_attr_vbase.push(vbase);
+            self.vs_attr_comps.push(ncomp);
+            self.vs_attr_conservative.push(conservative);
+            // The SRD SGPR pair. Two attributes use s[12:15] for attr1 when
+            // LG1XX_VS_SRD_SGPR is on (default) and s[4:7] otherwise. Four or
+            // more use the {0,12,16,20,...} layout when the N4 or allattr knob
+            // is on (allattr default on), else attr1 s[12:15] and attr2+ s[8:11].
+            let n = bases.len();
+            let pk = if n == 2 {
+                if k == 0 {
+                    0
+                } else if vs_srd_sgpr() {
+                    12
+                } else {
+                    4
+                }
+            } else if n >= 4 && (vs_srd_sgpr_n4() || vs_srd_allattr_sgpr()) {
+                if k == 0 {
+                    0
+                } else if k == 1 {
+                    12
+                } else {
+                    // INFALLIBLE: a shader has far fewer than 2^30 attributes,
+                    // so 16 + 4 * (k - 2) stays within u32 and the conversion
+                    // cannot fail.
+                    u32::try_from(16 + 4 * (k - 2)).unwrap_or(u32::MAX)
+                }
+            } else if k == 0 {
+                0
+            } else if k == 1 {
+                12
+            } else {
+                VS_SRD_REUSE_SBASE_SGPR
+            };
+            self.vs_attr_srd.push(pk);
+            vbase += ncomp;
+        }
+
+        // The VADDR landing. Default v7, or vs_attr_vbase[1] for the
+        // two-attribute vec2 case, moved to the end of the dest ranges when it
+        // would fall inside a non-final fetch's dest.
+        let mut dest_end = 0_u32;
+        for k in 0..self.vs_attr_vbase.len() {
+            let e = self.vs_attr_vbase[k]
+                + buffer_load_format_width(self.vs_attr_comps[k], self.vs_attr_conservative[k]);
+            if e > dest_end {
+                dest_end = e;
+            }
+        }
+        let mut vaddr = if self.vs_attr_bases.len() == 2 && self.vs_attr_comps[0] == 2 {
+            self.vs_attr_vbase[1]
+        } else {
+            VS_ATTR_VADDR_DEFAULT
+        };
+        for k in 0..self.vs_attr_vbase.len().saturating_sub(1) {
+            let w = buffer_load_format_width(self.vs_attr_comps[k], self.vs_attr_conservative[k]);
+            if vaddr >= self.vs_attr_vbase[k] && vaddr < self.vs_attr_vbase[k] + w {
+                vaddr = dest_end;
+                break;
+            }
+        }
+        self.vs_attr_vaddr = vaddr;
+    }
+
+    /// The result VGPR base for a `load_input` attribute location, the C++
+    /// `vs_attr_vbase_of` (`lg1xx_aco_isel.cpp:297`), or `None` when the base is
+    /// not in the pre-scan table. The C++ returns `-1` for a miss and
+    /// `emit_buffer_load` falls back to `0`, which cannot happen for a valid
+    /// shader because every `load_input` base is pre-scanned.
+    #[must_use]
+    pub fn vs_attr_vbase_of(&self, base: u32) -> Option<u32> {
+        self.vs_attr_bases
+            .iter()
+            .position(|&b| b == base)
+            .map(|i| self.vs_attr_vbase[i])
+    }
+
+    /// Route a `load_input` to the vertex-fetch or the interpolation path, the
+    /// C++ `emit_load_input` (`lg1xx_aco_isel.cpp:1415`). A non-fragment stage
+    /// fetches through [`Isel::emit_buffer_load`]. The FS flat-varying interp
+    /// path (`:1420` to `:1442`) lands with the interpolation slice, so an FS
+    /// `load_input` is rejected here until then.
+    ///
+    /// # Errors
+    ///
+    /// [`Select::UnsupportedIntrinsic`] for an FS `load_input` until the
+    /// interpolation slice lands.
+    fn emit_load_input(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
+        if !self.is_fs {
+            return self.emit_buffer_load(intr);
+        }
+        Err(Select::UnsupportedIntrinsic(
+            nir_intrinsic_op_nir_intrinsic_load_input,
+        ))
+    }
+
+    /// Emit the VS vertex fetch for a `load_input` and register its result, the
+    /// C++ `emit_buffer_load` (`lg1xx_aco_isel.cpp:1134`). The fetch prologue
+    /// (the SRD loads and the buffer loads) emits once behind `vs_fetch_ready`,
+    /// then every call registers the dest as a `Fixed` VGPR `ValEntry` at
+    /// `vs_attr_vbase(base) + component`. The single-attribute path (`:1180`)
+    /// is the byte-critical closed-source `vs_text.bin` reference, and the
+    /// multi-attribute path (`:1215`) is the desktop 2attr layout with the SRD
+    /// chain, the VADDR materialization and the serialization rule. The
+    /// `T-V0-PROBE` diagnostic block (`:1139` to `:1179`) is deferred, default
+    /// off.
+    ///
+    /// # Errors
+    ///
+    /// Infallible for a valid shader, the C++ has no failure return on this path
+    /// once the deferred probe block is excluded. The `Result` keeps the shape
+    /// the caller propagates.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a faithful port of the C++ emit_buffer_load (lg1xx_aco_isel.cpp:1134), the byte-critical N=1 single-attribute path and the N>=2 desktop multi-attribute path share the vs_fetch_ready guard and the dest registration, splitting the paths would diverge from the C++ control flow"
+    )]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the C++ emit_buffer_load returns a bool success flag (lg1xx_aco_isel.cpp:1134) that emit_load_input forwards to the walk, and the deferred T-V0-PROBE block returns false at :1158, so the Result stays until that slice lands"
+    )]
+    fn emit_buffer_load(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
+        // The C++ reads base and component unchecked. A load_input maps both, so
+        // a read fails only on a negative const_index, invalid NIR, which this
+        // falls back to 0 defensively the way the pre-scan skips it instead of
+        // wrapping like the C++.
+        let base = nir::intrinsic_base(intr).unwrap_or(0);
+        let comp = nir::intrinsic_component(intr).unwrap_or(0);
+
+        if !self.vs_fetch_ready {
+            if self.vs_attr_bases.len() <= 1 {
+                // N=1: the single-attribute fetch, byte-identical to the
+                // closed-source vs_text.bin reference (Fixed physical registers,
+                // precolored): s_load_dwordx4 s[0:3] from s[8:9], v_add_u32 v0
+                // with the s10 vertex offset, waitcnt, the buffer_load at v0,
+                // waitcnt. The format mirrors vs_attr_comps[0] so a vec3 attribute
+                // fetches xyzw, not xy (the C++ comment at :1202).
+                let comps0 = self.vs_attr_comps.first().copied().unwrap_or(0);
+                let cons0 = self.vs_attr_conservative.first().copied().unwrap_or(false);
+
+                let ld = self.append(Opcode::SLoadDwordx4);
+                ld.dst = Operand::Fixed {
+                    phys: VS_ATTR0_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                ld.src[0] = Operand::Fixed {
+                    phys: VS_VBO_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                ld.aux[0] = 0;
+
+                let add = self.append(Opcode::VAddU32);
+                add.dst = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                add.src[0] = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                add.src[1] = Operand::Fixed {
+                    phys: VS_VERTEX_OFFSET_SGPR,
+                    class: RegClass::Sgpr,
+                };
+
+                let wc1 = self.append(Opcode::SWaitcnt);
+                wc1.aux[0] = 0;
+
+                let ins = self.append(buffer_load_format_for_comps(comps0, cons0));
+                ins.dst = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                ins.src[0] = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                ins.src[1] = Operand::Fixed {
+                    phys: VS_ATTR0_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                ins.src[2] = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                ins.aux[0] = 0;
+
+                let wc2 = self.append(Opcode::SWaitcnt);
+                wc2.aux[0] = 0;
+            } else {
+                // N>=2: the per-attribute fetch prologue, the desktop 2attr
+                // layout (the C++ comment at :1216). One buffer_load per
+                // attribute through a single s[8:9] descriptor chain, the vertex
+                // index materialized once into the VADDR register, and the SRD
+                // loads split so the pair that overwrites the s10 vertex offset
+                // (srd == 8) lands after the v_add that reads it.
+                let d4_single = test_d4_single_fetch();
+
+                // attr0 SRD -> s[0:3].
+                let ld0 = self.append(Opcode::SLoadDwordx4);
+                ld0.dst = Operand::Fixed {
+                    phys: VS_ATTR0_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                ld0.src[0] = Operand::Fixed {
+                    phys: VS_VBO_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                ld0.aux[0] = 0;
+
+                // attr1..N-1 SRD pairs that do not overwrite s10 (srd != 8),
+                // before the v_add so they run in parallel with attr0's load.
+                if !d4_single {
+                    for a in 1..self.vs_attr_bases.len() {
+                        if self.vs_attr_srd[a] == VS_SRD_REUSE_SBASE_SGPR {
+                            continue;
+                        }
+                        let srd = self.vs_attr_srd[a];
+                        // INFALLIBLE: the attribute index a is far below 2^28,
+                        // so 0x10 * a stays within u32 and the conversion cannot
+                        // fail.
+                        let off = u32::try_from(0x10 * a).unwrap_or(u32::MAX);
+                        let ld = self.append(Opcode::SLoadDwordx4);
+                        ld.dst = Operand::Fixed {
+                            phys: srd,
+                            class: RegClass::Sgpr,
+                        };
+                        ld.src[0] = Operand::Fixed {
+                            phys: VS_VBO_SRD_SGPR,
+                            class: RegClass::Sgpr,
+                        };
+                        ld.aux[0] = off;
+                    }
+                }
+
+                // The vertex index materialized once into the VADDR register
+                // (the C++ at :1259). It must run before any s_load that writes
+                // s[8:11], which overwrites the s10 vertex offset.
+                let vaddr = self.vs_attr_vaddr;
+                let add = self.append(Opcode::VAddU32);
+                add.dst = Operand::Fixed {
+                    phys: vaddr,
+                    class: RegClass::Vgpr,
+                };
+                add.src[0] = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                add.src[1] = Operand::Fixed {
+                    phys: VS_VERTEX_OFFSET_SGPR,
+                    class: RegClass::Sgpr,
+                };
+
+                // The SRD pairs that overwrite s10 (srd == 8) land now, after
+                // the sbase chain is consumed and s10 is read.
+                if !d4_single {
+                    for a in 1..self.vs_attr_bases.len() {
+                        if self.vs_attr_srd[a] != VS_SRD_REUSE_SBASE_SGPR {
+                            continue;
+                        }
+                        let srd = self.vs_attr_srd[a];
+                        // INFALLIBLE: the attribute index a is far below 2^28,
+                        // so 0x10 * a stays within u32 and the conversion cannot
+                        // fail.
+                        let off = u32::try_from(0x10 * a).unwrap_or(u32::MAX);
+                        let ld = self.append(Opcode::SLoadDwordx4);
+                        ld.dst = Operand::Fixed {
+                            phys: srd,
+                            class: RegClass::Sgpr,
+                        };
+                        ld.src[0] = Operand::Fixed {
+                            phys: VS_VBO_SRD_SGPR,
+                            class: RegClass::Sgpr,
+                        };
+                        ld.aux[0] = off;
+                    }
+                }
+
+                let wc0 = self.append(Opcode::SWaitcnt);
+                wc0.aux[0] = 0;
+
+                // The fetch serialization rule (the C++ at :1284): when any
+                // attribute's dest range, written at its format width, overlaps
+                // the next attribute's vbase, serialize every load with a
+                // waitcnt, else keep only the trailing one (the 2xvec2 green
+                // path, zero regression).
+                let mut serialize = false;
+                for a in 0..self.vs_attr_comps.len().saturating_sub(1) {
+                    let w = buffer_load_format_width(
+                        self.vs_attr_comps[a],
+                        self.vs_attr_conservative[a],
+                    );
+                    if self.vs_attr_vbase[a] + w > self.vs_attr_vbase[a + 1] {
+                        serialize = true;
+                    }
+                }
+
+                let bf0 = self.append(buffer_load_format_for_comps(
+                    self.vs_attr_comps[0],
+                    self.vs_attr_conservative[0],
+                ));
+                bf0.dst = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                bf0.src[0] = Operand::Fixed {
+                    phys: VS_VERTEX_ID_VGPR,
+                    class: RegClass::Vgpr,
+                };
+                bf0.src[1] = Operand::Fixed {
+                    phys: VS_ATTR0_SRD_SGPR,
+                    class: RegClass::Sgpr,
+                };
+                bf0.src[2] = Operand::Fixed {
+                    phys: vaddr,
+                    class: RegClass::Vgpr,
+                };
+                bf0.aux[0] = 0;
+                if serialize {
+                    let wc = self.append(Opcode::SWaitcnt);
+                    wc.aux[0] = 0;
+                }
+
+                // attr1..N-1 fetch into their own vbase, each reading its own SRD
+                // pair and the shared VADDR index.
+                if !d4_single {
+                    for a in 1..self.vs_attr_bases.len() {
+                        let vb = self.vs_attr_vbase[a];
+                        let srd = self.vs_attr_srd[a];
+                        let comps = self.vs_attr_comps[a];
+                        let cons = self.vs_attr_conservative[a];
+                        let bf = self.append(buffer_load_format_for_comps(comps, cons));
+                        bf.dst = Operand::Fixed {
+                            phys: vb,
+                            class: RegClass::Vgpr,
+                        };
+                        bf.src[0] = Operand::Fixed {
+                            phys: vb,
+                            class: RegClass::Vgpr,
+                        };
+                        bf.src[1] = Operand::Fixed {
+                            phys: srd,
+                            class: RegClass::Sgpr,
+                        };
+                        bf.src[2] = Operand::Fixed {
+                            phys: vaddr,
+                            class: RegClass::Vgpr,
+                        };
+                        bf.aux[0] = 0;
+                        if serialize {
+                            let wc = self.append(Opcode::SWaitcnt);
+                            wc.aux[0] = 0;
+                        }
+                    }
+                }
+
+                if !serialize {
+                    let wc1 = self.append(Opcode::SWaitcnt);
+                    wc1.aux[0] = 0;
+                }
+            }
+
+            self.vs_fetch_ready = true;
+        }
+
+        // The fetch result lands in a Fixed contiguous VGPR range. Register the
+        // dest as a Fixed ValEntry at vs_attr_vbase(base) + component, the C++
+        // at :1341. The single-attribute case has vbase 0, so it degenerates to
+        // v0 + component, the shape the C++ had before it introduced
+        // `vs_attr_vbase_of` (`:1338`).
+        let vb = self.vs_attr_vbase_of(base).unwrap_or(0);
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&intr.def),
+            temp: vb + comp,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        });
+        Ok(())
+    }
 }
 
 /// Select a NIR shader into the semantic IR, ported from the C++ `select_nir`
 /// (`lg1xx_aco_isel.cpp:3716`). This is the walk skeleton: the entry checks,
-/// the single-block requirement, the VTF pre-scan, the control-flow walk, the
+/// the single-block requirement, the pre-scans, the control-flow walk, the
 /// per-instruction dispatch and the `s_endpgm` terminator. The instruction
-/// bodies, the constant collection and its wiring into the walk, the VS vertex
-/// fetch, the FS interpolation, the textures, the exports, the ALU ops and the
-/// control flow land in later slices. Until they do, every instruction the
-/// dispatch does not skip is rejected with a [`Select`] reason, so a
+/// bodies beyond the VS vertex fetch, the constant collection and its wiring
+/// into the walk, the FS interpolation, the textures, the exports, the ALU ops
+/// and the control flow land in later slices. Until they do, every instruction
+/// the dispatch does not skip is rejected with a [`Select`] reason, so a
 /// single-block shader whose instructions are all skips still selects into a
 /// program ending in `s_endpgm`.
 ///
 /// The `attr_src_formats` argument is the VS vertex-fetch format array the real
-/// isel reads. This skeleton does not use it yet.
+/// isel reads, one `pipe_format` per attribute location. The attribute pre-scan
+/// consumes it, and an empty slice runs the conservative inference.
 ///
 /// # Errors
 ///
 /// A [`Select`] naming the unsupported NIR feature, or the empty-body and
 /// multi-block rejections the skeleton makes before the walk.
-pub fn select_nir(nir: &nir_shader, _attr_src_formats: &[u32]) -> Result<Program, Select> {
+pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program, Select> {
     // The C++ `if (!nir) return false` at :3723 is dropped: a `&nir_shader` is
     // non-null by construction.
     let Some(func_impl) = nir::entrypoint(nir) else {
@@ -644,15 +1342,18 @@ pub fn select_nir(nir: &nir_shader, _attr_src_formats: &[u32]) -> Result<Program
     };
     c.cur_block = c.prog.add_block();
 
-    // The C++ runs the FS multi-tex survey, the FS WQM and m0/SRD prologues,
-    // the load_vertex_id / load_uniform / load_input pre-scans and the constant
-    // pass between the entry checks and the walk (:3748 to :4077). They land
-    // with the feature slices that consume them. The VTF pre-scan is the one
-    // pre-scan that lands here, because the mask-pool-base raise it carries is
-    // an invariant that must be live before any mask-pair allocation lands.
+    // The pre-scans between the entry checks and the walk, the C++ order: the
+    // load_vertex_id reservation (:3884), the VTF survey (:3913), the VS
+    // attribute layout (:3955). The load_uniform pre-scan (:3903) and the FS
+    // prologues land with the uniform and texture slices. The VTF pre-scan runs
+    // only under LG1XX_VTF, default off, and raises the mask-pool-base the
+    // allocator reads. The attribute pre-scan runs for every stage and wires
+    // attr_src_formats into the fetch the VS walk reads.
+    c.prescan_load_vertex_id(func_impl);
     if !c.is_fs && vs_tex_fetch_policy() {
         c.prescan_vtf(func_impl);
     }
+    c.prescan_vs_attributes(func_impl, attr_src_formats);
 
     // C++ :4078 pass 2: walk the body's control-flow nodes.
     for node in nir::iter_cf_nodes(func_impl) {
@@ -718,7 +1419,7 @@ fn select_block(c: &mut Isel, block: &nir_block) -> Result<(), Select> {
                     // returns Some. Reject defensively, no panic.
                     return Err(Select::UnsupportedInstrType(instr.type_));
                 };
-                select_alu(alu)?;
+                select_alu(c, alu)?;
             }
             nir_instr_type_nir_instr_type_tex => {
                 let Some(tex) = nir::as_tex(instr) else {
@@ -770,22 +1471,173 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
             }
             Ok(())
         }
-        // store_output, load_interpolated_input, load_input, load_uniform and
-        // terminate_if have emit functions that land with the export,
-        // interpolation, vertex-fetch, uniform and compare slices.
+        // The VS vertex fetch (C++ :3282). A non-fragment stage fetches through
+        // emit_buffer_load, an FS load_input is rejected until the
+        // interpolation slice.
+        nir_intrinsic_op_nir_intrinsic_load_input => c.emit_load_input(intr),
+        // store_output, load_interpolated_input, load_uniform and terminate_if
+        // have emit functions that land with the export, interpolation, uniform
+        // and compare slices.
         _ => Err(Select::UnsupportedIntrinsic(intr.intrinsic)),
     }
 }
 
 /// Dispatch one ALU instruction, the C++ `select_block` ALU case (`:3337`). The
-/// vecN ops emit nothing, the operand resolver reads them per component. The
-/// fetch-dest mov aliasing (`try_alias_fetch_mov`, C++ `:3202`) lands with the
-/// vertex-fetch slice, and `emit_alu` (C++ `:2356`) lands with the ALU slice.
-fn select_alu(alu: &nir_alu_instr) -> Result<(), Select> {
+/// vecN ops emit nothing, the operand resolver reads them per component. A
+/// scalar mov whose source traces back to a `Fixed` fetch dest aliases the same
+/// physical register instead of emitting a `v_mov_b32`, the C++
+/// `try_alias_fetch_mov` call (`:3343`). `emit_alu` (C++ `:2356`) lands with the
+/// ALU slice, so every other ALU op is rejected here.
+fn select_alu(c: &mut Isel, alu: &nir_alu_instr) -> Result<(), Select> {
     if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
         return Ok(());
     }
+    if try_alias_fetch_mov(c, alu) {
+        return Ok(());
+    }
     Err(Select::UnsupportedAluOp(alu.op))
+}
+
+/// Walk the vecN pack and mov chain to resolve component `comp` of `def` to the
+/// scalar `load_input` def that actually produces that channel, the C++
+/// `resolve_fetch_scalar` (`lg1xx_aco_isel.cpp:3149`). `nir_lower_io_to_scalar`
+/// splits a vec3 attribute into three scalar `load_input`s and repacks them
+/// with vecN, so a mov source is the pack, not the `load_input` itself. Returns
+/// `None` when the chain does not bottom out at a scalar `load_input`.
+///
+/// The C++ reads `nir_op_infos[alu->op].num_inputs` to bound the vecN
+/// component, but that extern static needs the linked NIR library the cargo
+/// tests lack, a `RUST_PORT.md` 6.2 watch item, so this derives the count from
+/// the enum position: vec2 has two inputs, vec3 three, vec4 four, exactly the
+/// `num_inputs` values the C++ reads for those ops.
+fn resolve_fetch_scalar(def: &nir_def, comp: u32) -> Option<&nir_def> {
+    let instr = nir::def_instr(def);
+    if instr.type_ == nir_instr_type_nir_instr_type_intrinsic {
+        let lintr = nir::as_intrinsic(instr)?;
+        return (lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_input).then_some(def);
+    }
+    if instr.type_ != nir_instr_type_nir_instr_type_alu {
+        return None;
+    }
+    let alu = nir::as_alu(instr)?;
+    if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
+        // The vecN input count is the enum position from vec2 plus two.
+        let num_inputs = alu.op - nir_op_nir_op_vec2 + 2;
+        if comp >= num_inputs {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(num_inputs) reads num_inputs nir_alu_src elements from it. For
+        // a vecN op the array holds exactly num_inputs elements (the enum position
+        // plus two), so the slice stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(usize::try_from(num_inputs).ok()?) }
+            .get(usize::try_from(comp).ok()?)?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        return resolve_fetch_scalar(src_def, u32::from(src.swizzle[0]));
+    }
+    if alu.op == nir_op_nir_op_mov {
+        if comp >= 4 {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(1) reads the single nir_alu_src at its head. A mov carries one
+        // source, so the element stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(1) }.first()?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        let swizzle = usize::try_from(comp).ok()?;
+        return resolve_fetch_scalar(src_def, u32::from(src.swizzle[swizzle]));
+    }
+    None
+}
+
+/// Register a scalar mov whose source traces back to a `Fixed` fetch dest as an
+/// alias of the same physical register, instead of emitting a `v_mov_b32`, the
+/// C++ `try_alias_fetch_mov` (`lg1xx_aco_isel.cpp:3202`). `nir_lower_io_to_scalar`
+/// leaves a per-component pack mov (`%4 = mov %3.x`) in the NIR, and a plain
+/// `emit_alu` would allocate a new temp and move the fetch dest into it, so the
+/// export source would sit behind a move instead of reading the fetch dest
+/// directly. Aliasing registers the mov def as a `Fixed` VGPR `ValEntry` on the
+/// same physical register, so a later operand resolve reads the fetch dest, the
+/// closed-source form (the C++ finding-3 comment at `:3176`).
+///
+/// The overlap guard keeps it sound: the alias lets the consumer read the
+/// physical register directly, so it is only allowed when the source register is
+/// not overwritten by any later fetch dest. Otherwise it conservatively rejects
+/// and keeps the original `v_mov_b32` snapshot, byte-identical to the
+/// pre-change form. Only the VS path aliases, the FS fixed VGPR file is shared
+/// with the interp and MIMG results this overlap model does not cover.
+fn try_alias_fetch_mov(c: &mut Isel, alu: &nir_alu_instr) -> bool {
+    if alu.op != nir_op_nir_op_mov {
+        return false;
+    }
+    if c.is_fs {
+        return false;
+    }
+    // Only a scalar mov aliases: a vector mov's channels can land in different
+    // physical registers, which one alias ValEntry cannot express.
+    if alu.def.bit_size != 32 || alu.def.num_components != 1 {
+        return false;
+    }
+    // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+    // as_slice(1) reads the single nir_alu_src at its head. A mov carries one
+    // source, so the element stays within the alu allocation.
+    let Some(asrc) = unsafe { alu.src.as_slice(1) }.first() else {
+        return false;
+    };
+    // SAFETY: asrc.src.ssa is either NULL, which as_ref yields None for, or a
+    // pointer to the source def the shader owns for as long as alu.
+    let Some(src_def) = (unsafe { asrc.src.ssa.as_ref() }) else {
+        return false;
+    };
+    // The scalar load_input channel 0 of the mov source traces back to.
+    let Some(ld) = resolve_fetch_scalar(src_def, u32::from(asrc.swizzle[0])) else {
+        return false;
+    };
+    if ld.num_components != 1 {
+        return false;
+    }
+    let Some(v) = c.ctx_val(ld) else {
+        return false;
+    };
+    if !v.fixed || v.reg_class != RegClass::Vgpr {
+        return false;
+    }
+    let reg = v.temp;
+    // The attribute index of the source fetch, then the later-fetch overlap
+    // check: reject when reg falls inside any later attribute's dest range, so a
+    // consumer on an overlapped slot keeps the v_mov snapshot.
+    let instr = nir::def_instr(ld);
+    let Some(lintr) = nir::as_intrinsic(instr) else {
+        // INFALLIBLE: resolve_fetch_scalar returns Some only for a load_input
+        // def, so instr is always an intrinsic. Reject defensively, no panic.
+        return false;
+    };
+    // The C++ reads base unchecked. A load_input maps the base flag, so a read
+    // fails only on a negative const_index, invalid NIR, which this rejects
+    // defensively instead of wrapping like the C++.
+    let Some(ibase) = nir::intrinsic_base(lintr) else {
+        return false;
+    };
+    let Some(a) = c.vs_attr_bases.iter().position(|&b| b == ibase) else {
+        return false;
+    };
+    for k in a + 1..c.vs_attr_vbase.len() {
+        let w = buffer_load_format_width(c.vs_attr_comps[k], c.vs_attr_conservative[k]);
+        if reg >= c.vs_attr_vbase[k] && reg < c.vs_attr_vbase[k] + w {
+            return false;
+        }
+    }
+    c.vals.push(ValEntry {
+        def: std::ptr::from_ref(&alu.def),
+        temp: reg,
+        reg_class: RegClass::Vgpr,
+        fixed: true,
+    });
+    true
 }
 
 /// The pure parse of the `LG1XX_ACO_BARRIER` value, `None` when unset. The C++
@@ -822,15 +1674,96 @@ fn vs_tex_fetch_policy() -> bool {
     vs_tex_fetch_policy_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
 }
 
+/// The pure parse of the `LG1XX_VS_SRD_SGPR` value, `None` when unset. The C++
+/// `lg1xx_vs_srd_sgpr` (`:3673`) returns `!(v && v[0] && strcmp(v, "0") == 0)`,
+/// the default-on shape, so unset and empty are on and only an explicit "0"
+/// turns it off. Bytes mirror the C++ `getenv` raw-byte read.
+fn vs_srd_sgpr_from_value(raw: Option<&[u8]>) -> bool {
+    !raw.is_some_and(|v| !v.is_empty() && v == b"0")
+}
+
+/// The pure parse of the `LG1XX_VS_SRD_SGPR_N4` value, `None` when unset. The
+/// C++ `lg1xx_vs_srd_sgpr_n4` (`:3685`) returns `v && v[0] && strcmp(v, "0") != 0`,
+/// the default-off whole-value shape, so unset, empty and "0" are off and any
+/// other value is on.
+fn vs_srd_sgpr_n4_from_value(raw: Option<&[u8]>) -> bool {
+    raw.is_some_and(|v| !v.is_empty() && v != b"0")
+}
+
+/// The pure parse of the `LG1XX_TEST_D4_SINGLE_FETCH` value, `None` when unset.
+/// The C++ `lg1xx_test_d4_single_fetch` (`:1022`) returns `v && v[0] &&
+/// v[0] != '0'`, the default-off first-byte shape, so unlike the whole-value
+/// knobs an explicitly empty value is off and "01" reads the first byte '0' as
+/// off.
+fn test_d4_single_fetch_from_value(raw: Option<&[u8]>) -> bool {
+    raw.is_some_and(|v| v.first().is_some_and(|&b| b != b'0'))
+}
+
+/// The pure parse of the three `LG1XX_VS_SRD_*ALLATTR*` values, each `None` when
+/// unset. The C++ `lg1xx_vs_srd_allattr_sgpr` (`:3704`) computes
+/// `on_a = !(a && a[0] && a[0] == '0')` (default on, only a leading '0' turns
+/// off), `on_c = c && c[0] && c[0] != '0'` and `on_g = g && g[0] && g[0] != '0'`
+/// (both default off), and returns `(on_a && !on_c) || on_g`, so all three unset
+/// is on. Bytes mirror the C++ `getenv` raw-byte read.
+fn vs_srd_allattr_sgpr_from_value(a: Option<&[u8]>, c: Option<&[u8]>, g: Option<&[u8]>) -> bool {
+    let on_a = a.is_none_or(|v| v.first() != Some(&b'0'));
+    let on_c = c.is_some_and(|v| v.first().is_some_and(|&b| b != b'0'));
+    let on_g = g.is_some_and(|v| v.first().is_some_and(|&b| b != b'0'));
+    (on_a && !on_c) || on_g
+}
+
+/// The VS SRD SGPR-pair policy for the two-attribute path, the C++
+/// `lg1xx_vs_srd_sgpr` (`:3673`). Default on: attr1's SRD lands at s[12:15] and
+/// only an explicit "0" moves it to s[4:7]. The `var_os` read hands the parse
+/// the raw bytes the C++ `getenv` sees.
+fn vs_srd_sgpr() -> bool {
+    let raw = std::env::var_os("LG1XX_VS_SRD_SGPR");
+    vs_srd_sgpr_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
+/// The VS SRD SGPR-pair policy for the four-or-more-attribute path, the C++
+/// `lg1xx_vs_srd_sgpr_n4` (`:3685`). Default off. The `var_os` read and the
+/// value semantics live in [`vs_srd_sgpr_n4_from_value`].
+fn vs_srd_sgpr_n4() -> bool {
+    let raw = std::env::var_os("LG1XX_VS_SRD_SGPR_N4");
+    vs_srd_sgpr_n4_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
+/// The D4 single-fetch test knob, the C++ `lg1xx_test_d4_single_fetch` (`:1022`).
+/// Default off: an N-or-more-attribute VS fetches every attribute. When on it
+/// emits only the attr0 fetch. The `var_os` read and the first-byte semantics
+/// live in [`test_d4_single_fetch_from_value`].
+fn test_d4_single_fetch() -> bool {
+    let raw = std::env::var_os("LG1XX_TEST_D4_SINGLE_FETCH");
+    test_d4_single_fetch_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
+/// The VS SRD SGPR-pair policy for the four-or-more-attribute path that does not
+/// depend on the N4 gate, the C++ `lg1xx_vs_srd_allattr_sgpr` (`:3704`). Default
+/// on with all three env vars unset. The `var_os` reads and the value semantics
+/// live in [`vs_srd_allattr_sgpr_from_value`].
+fn vs_srd_allattr_sgpr() -> bool {
+    let a = std::env::var_os("LG1XX_VS_SRD_SGPR_ALLATTR");
+    let c = std::env::var_os("LG1XX_VS_SRD_ALLATTR_CHAIN_ONLY");
+    let g = std::env::var_os("LG1XX_VS_SRD_ALLATTR_SGPR_ONLY");
+    vs_srd_allattr_sgpr_from_value(
+        a.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+        c.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+        g.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{
         alu_fixture, alu_vec_fixture, block, entrypoint_shader, instr, intrinsic_fixture,
-        leak_with, load_const_fixture, store_output_fixture, tex_fixture, wire_empty, wire_forward,
+        leak_with, leak_with_tail, load_const_fixture, load_input_fixture, store_output_fixture,
+        tex_fixture, wire_empty, wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
-        nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr, nir_instr_type_nir_instr_type_call,
+        nir_alu_instr, nir_alu_src, nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr,
+        nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_call,
         nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_jump,
         nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
         nir_instr_type_nir_instr_type_undef, nir_intrinsic_op_nir_intrinsic_barrier,
@@ -842,8 +1775,8 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
         nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
-        nir_intrinsic_op_nir_intrinsic_store_pixel_local, nir_op_nir_op_fadd, nir_op_nir_op_vec2,
-        nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
+        nir_intrinsic_op_nir_intrinsic_store_pixel_local, nir_op_nir_op_fadd, nir_op_nir_op_mov,
+        nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
         nir_texop_nir_texop_txd,
     };
 
@@ -853,6 +1786,20 @@ mod tests {
         let mut c = Isel::default();
         c.cur_block = c.prog.add_block();
         c
+    }
+
+    /// The knob env vars are process-global and the cargo tests run in parallel
+    /// threads, so a test that flips a knob and every test that reads that knob,
+    /// in emit, prescan or select, take this lock, keeping one test's knob window
+    /// from overlapping another test's knob read.
+    static ENV_KNOB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Lock [`ENV_KNOB_LOCK`], recovering a poisoned guard so one test's failed
+    /// assert cannot cascade into the next test that takes the lock.
+    fn lock_env_knobs() -> std::sync::MutexGuard<'static, ()> {
+        ENV_KNOB_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]
@@ -1157,22 +2104,68 @@ mod tests {
     }
 
     #[test]
+    fn select_intrinsic_rejects_an_fs_load_input() {
+        // The FS flat-varying interp path is a recorded deferral, so an FS
+        // load_input rejects with UnsupportedIntrinsic until the interpolation
+        // slice (lg1xx_aco_isel.cpp:1420). Inverting the is_fs guard in
+        // emit_load_input would fetch the FS onto the VS registers and return
+        // Ok, and dropping the reject arm would too, both failing this.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let intr = load_input_fixture(0, 0);
+        assert_eq!(
+            select_intrinsic(&mut c, intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_load_input
+            ))
+        );
+    }
+
+    #[test]
+    fn select_intrinsic_fetches_a_vs_load_input() {
+        // A VS load_input routes through the emit_load_input non-fragment arm
+        // to emit_buffer_load (lg1xx_aco_isel.cpp:1415), so the fetch runs and
+        // the dest registers as a Fixed VGPR ValEntry at vbase(0) + comp(0) =
+        // v0. Dropping the load_input dispatch arm in select_intrinsic would
+        // reject with UnsupportedIntrinsic and leave the table empty.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let intr = load_input_fixture(0, 0);
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        // The N=1 single-attribute fetch: s_load, v_add, waitcnt, buffer_load,
+        // waitcnt, the closed-source vs_text.bin sequence.
+        assert_eq!(c.prog.blocks[0].instructions.len(), 5);
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, 0);
+        assert!(c.vals[0].fixed);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+    }
+
+    #[test]
     fn select_alu_skips_vecn() {
         // vec2 through vec4 emit nothing, the operand resolver reads them per
         // component.
+        let mut c = Isel::default();
         let v2 = alu_fixture(nir_op_nir_op_vec2);
         let v3 = alu_fixture(nir_op_nir_op_vec3);
         let v4 = alu_fixture(nir_op_nir_op_vec4);
-        assert_eq!(select_alu(v2), Ok(()));
-        assert_eq!(select_alu(v3), Ok(()));
-        assert_eq!(select_alu(v4), Ok(()));
+        assert_eq!(select_alu(&mut c, v2), Ok(()));
+        assert_eq!(select_alu(&mut c, v3), Ok(()));
+        assert_eq!(select_alu(&mut c, v4), Ok(()));
     }
 
     #[test]
     fn select_alu_rejects_other_ops() {
+        let mut c = Isel::default();
         let fadd = alu_fixture(nir_op_nir_op_fadd);
         assert_eq!(
-            select_alu(fadd),
+            select_alu(&mut c, fadd),
             Err(Select::UnsupportedAluOp(nir_op_nir_op_fadd))
         );
     }
@@ -1246,6 +2239,22 @@ mod tests {
         assert_eq!(MAX_VIRTUAL_REGS, 4096);
         assert_eq!(MASK_PAIR_POOL_BASE, 18);
         assert_eq!(MASK_PAIR_POOL_BASE % 2, 0);
+    }
+
+    #[test]
+    fn the_vs_fetch_constants_match_the_cpp_values() {
+        // Literal pins against the C++ fixed-register ABI the closed-source
+        // vs_text.bin N=1 fetch is matched byte for byte (lg1xx_aco_isel.cpp
+        // :1190, :1191, :1195, :1197, :1250, :270). The emit tests reference
+        // these same constants, so a value change would move the emission and
+        // the assertions together, and this literal pin is the only check that
+        // catches the drift from the closed-source layout.
+        assert_eq!(VS_VERTEX_ID_VGPR, 0);
+        assert_eq!(VS_VBO_SRD_SGPR, 8);
+        assert_eq!(VS_VERTEX_OFFSET_SGPR, 10);
+        assert_eq!(VS_ATTR0_SRD_SGPR, 0);
+        assert_eq!(VS_SRD_REUSE_SBASE_SGPR, 8);
+        assert_eq!(VS_ATTR_VADDR_DEFAULT, 7);
     }
 
     #[test]
@@ -1843,5 +2852,936 @@ mod tests {
         let mut c = Isel::default();
         c.count_constants(impl_);
         assert_eq!(c.consts.len(), 0);
+    }
+
+    // ==================== slice 5: the VS vertex fetch ====================
+
+    #[test]
+    fn src_format_comps_matches_the_cpp_mapping() {
+        // Literal pins against the C++ src_format_comps (lg1xx_aco_isel.cpp:3005):
+        // the four float formats map one to one and an unknown format returns 0,
+        // which the attribute pre-scan falls back to maxcomp with.
+        assert_eq!(src_format_comps(pipe_format_PIPE_FORMAT_R32_FLOAT), 1);
+        assert_eq!(src_format_comps(pipe_format_PIPE_FORMAT_R32G32_FLOAT), 2);
+        assert_eq!(src_format_comps(pipe_format_PIPE_FORMAT_R32G32B32_FLOAT), 3);
+        assert_eq!(
+            src_format_comps(pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT),
+            4
+        );
+        assert_eq!(src_format_comps(0), 0);
+        assert_eq!(src_format_comps(9999), 0);
+    }
+
+    #[test]
+    fn buffer_load_format_maps_comps_to_opcode_and_width() {
+        // The known mapping (lg1xx_aco_isel.cpp:1039, :1070): 1 to x, 2 to xy, 3
+        // and 4 to xyzw, and an unknown count falls back to xy. The conservative
+        // mapping treats 4 as ambiguous (st/mesa pads a vec2 or vec3 input to
+        // component 3) and maps it to xy.
+        assert_eq!(
+            buffer_load_format_for_comps(1, false),
+            Opcode::BufferLoadFormatX
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(2, false),
+            Opcode::BufferLoadFormatXy
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(3, false),
+            Opcode::BufferLoadFormatXyzw
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(4, false),
+            Opcode::BufferLoadFormatXyzw
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(0, false),
+            Opcode::BufferLoadFormatXy
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(1, true),
+            Opcode::BufferLoadFormatX
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(3, true),
+            Opcode::BufferLoadFormatXyzw
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(2, true),
+            Opcode::BufferLoadFormatXy
+        );
+        assert_eq!(
+            buffer_load_format_for_comps(4, true),
+            Opcode::BufferLoadFormatXy
+        );
+        // The widths pair with the formats. A vec3 has a logical count of 3 but
+        // writes 4 registers, which the VADDR overlap and serialization rules read.
+        assert_eq!(buffer_load_format_width(1, false), 1);
+        assert_eq!(buffer_load_format_width(2, false), 2);
+        assert_eq!(buffer_load_format_width(3, false), 4);
+        assert_eq!(buffer_load_format_width(4, false), 4);
+        assert_eq!(buffer_load_format_width(0, false), 2);
+        assert_eq!(buffer_load_format_width(1, true), 1);
+        assert_eq!(buffer_load_format_width(3, true), 4);
+        assert_eq!(buffer_load_format_width(2, true), 2);
+        assert_eq!(buffer_load_format_width(4, true), 2);
+    }
+
+    #[test]
+    fn vs_srd_sgpr_from_value_matches_the_cpp_parse() {
+        // The C++ lg1xx_vs_srd_sgpr (lg1xx_aco_isel.cpp:3673) is the default-on
+        // whole-value shape: unset and empty are on and only an explicit "0"
+        // turns it off.
+        assert!(vs_srd_sgpr_from_value(None));
+        assert!(vs_srd_sgpr_from_value(Some(b"")));
+        assert!(!vs_srd_sgpr_from_value(Some(b"0")));
+        assert!(vs_srd_sgpr_from_value(Some(b"1")));
+        assert!(vs_srd_sgpr_from_value(Some(b"01")));
+        assert!(vs_srd_sgpr_from_value(Some(b"x")));
+    }
+
+    #[test]
+    fn vs_srd_sgpr_n4_from_value_matches_the_cpp_parse() {
+        // The C++ lg1xx_vs_srd_sgpr_n4 (:3685) is the default-off whole-value
+        // shape: unset, empty and "0" are off and any other value is on.
+        assert!(!vs_srd_sgpr_n4_from_value(None));
+        assert!(!vs_srd_sgpr_n4_from_value(Some(b"")));
+        assert!(!vs_srd_sgpr_n4_from_value(Some(b"0")));
+        assert!(vs_srd_sgpr_n4_from_value(Some(b"1")));
+        assert!(vs_srd_sgpr_n4_from_value(Some(b"01")));
+        assert!(vs_srd_sgpr_n4_from_value(Some(b"x")));
+    }
+
+    #[test]
+    fn test_d4_single_fetch_from_value_matches_the_cpp_parse() {
+        // The C++ lg1xx_test_d4_single_fetch (:1022) is the default-off first-byte
+        // shape: an explicitly empty value is off and "01" reads the first byte
+        // '0' as off, unlike the whole-value knobs.
+        assert!(!test_d4_single_fetch_from_value(None));
+        assert!(!test_d4_single_fetch_from_value(Some(b"")));
+        assert!(!test_d4_single_fetch_from_value(Some(b"0")));
+        assert!(!test_d4_single_fetch_from_value(Some(b"01")));
+        assert!(test_d4_single_fetch_from_value(Some(b"1")));
+        assert!(test_d4_single_fetch_from_value(Some(b"x")));
+    }
+
+    #[test]
+    fn vs_srd_allattr_sgpr_from_value_matches_the_cpp_parse() {
+        // The C++ lg1xx_vs_srd_allattr_sgpr (:3704) combines the three env vars:
+        // all three unset is on (the default), a leading '0' on the allattr var
+        // turns it off, and the chain-only or sgpr-only vars turn it off or on.
+        assert!(vs_srd_allattr_sgpr_from_value(None, None, None));
+        assert!(!vs_srd_allattr_sgpr_from_value(Some(b"0"), None, None));
+        assert!(!vs_srd_allattr_sgpr_from_value(None, Some(b"1"), None));
+        assert!(vs_srd_allattr_sgpr_from_value(None, Some(b"0"), None));
+        assert!(vs_srd_allattr_sgpr_from_value(None, None, Some(b"1")));
+    }
+
+    #[test]
+    fn prescan_vs_attributes_single_attribute_layout() {
+        // One distinct base (0) seen at components 0 and 1, so maxcomp is 2. No
+        // formats means the conservative inference, ncomp = maxcomp = 2. N=1, so
+        // the SRD pair is 0 and the VADDR keeps the default v7. Removing the
+        // conservative fallback would leave ncomp 0 here.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [&mut li0.instr.node, &mut li1.instr.node],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        assert_eq!(c.vs_attr_bases, vec![0]);
+        assert_eq!(c.vs_attr_vbase, vec![0]);
+        assert_eq!(c.vs_attr_comps, vec![2]);
+        assert_eq!(c.vs_attr_conservative, vec![true]);
+        assert_eq!(c.vs_attr_srd, vec![0]);
+        assert_eq!(c.vs_attr_vaddr, VS_ATTR_VADDR_DEFAULT);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_two_attribute_srd_pair() {
+        // prescan_vs_attributes reads LG1XX_VS_SRD_SGPR, so this test holds
+        // ENV_KNOB_LOCK against the knob-off test that flips it.
+        let _lock = lock_env_knobs();
+        // Two distinct bases (0 and 1), each a vec2. N=2 uses the desktop SRD
+        // pair: attr0 at s[0:3], attr1 at s[12:15] under the default-on
+        // LG1XX_VS_SRD_SGPR. The VADDR reuses vbase[1] = v2 for the 2attr-vec2
+        // case, and the dest ranges [0,2) and [2,4) do not overlap it.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        let li2 = load_input_fixture(1, 0);
+        let li3 = load_input_fixture(1, 1);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut li0.instr.node,
+                &mut li1.instr.node,
+                &mut li2.instr.node,
+                &mut li3.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        assert_eq!(c.vs_attr_bases, vec![0, 1]);
+        assert_eq!(c.vs_attr_vbase, vec![0, 2]);
+        assert_eq!(c.vs_attr_comps, vec![2, 2]);
+        assert_eq!(c.vs_attr_conservative, vec![true, true]);
+        assert_eq!(c.vs_attr_srd, vec![0, 12]);
+        assert_eq!(c.vs_attr_vaddr, 2);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_two_attribute_srd_pair_knob_off() {
+        // With LG1XX_VS_SRD_SGPR explicitly "0", the two-attribute path moves
+        // attr1's SRD to base 4 (s[4:7]) instead of the default-on base 12
+        // (s[12:15]). The knob is process-global, so this test holds
+        // ENV_KNOB_LOCK across the set, prescan and remove. Reverting the off
+        // branch to base 12 fails the srd assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the N=2 prescan test that reads the knob, and
+        // this pure-Rust test process reaches the environment only through
+        // std::env, which the stdlib serializes against this write.
+        unsafe {
+            std::env::set_var("LG1XX_VS_SRD_SGPR", "0");
+        }
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        let li2 = load_input_fixture(1, 0);
+        let li3 = load_input_fixture(1, 1);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut li0.instr.node,
+                &mut li1.instr.node,
+                &mut li2.instr.node,
+                &mut li3.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_VS_SRD_SGPR");
+        }
+        assert_eq!(c.vs_attr_bases, vec![0, 1]);
+        assert_eq!(c.vs_attr_srd, vec![0, 4]);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_known_format_overrides_maxcomp() {
+        // A known vec4 format at base 0 sets ncomp = 4 and clears the
+        // conservative flag, overriding the maxcomp fallback. N=1 keeps vaddr 7.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li = load_input_fixture(0, 0);
+        wire_forward(&mut b.instr_list, &mut [&mut li.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        let formats = [pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT];
+        c.prescan_vs_attributes(impl_, &formats);
+        assert_eq!(c.vs_attr_comps, vec![4]);
+        assert_eq!(c.vs_attr_conservative, vec![false]);
+        assert_eq!(c.vs_attr_vaddr, VS_ATTR_VADDR_DEFAULT);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_vaddr_moves_past_overlapped_dest() {
+        // Four attributes, each a vec3 (maxcomp 3, conservative width 4), so the
+        // vbase steps are [0, 3, 6, 9]. The default vaddr 7 falls inside attr2's
+        // dest range [6, 10), so it moves past every dest to dest_end 13. The
+        // 2/3-attribute paths do not trigger this and stay byte-identical.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 2);
+        let li1 = load_input_fixture(1, 2);
+        let li2 = load_input_fixture(2, 2);
+        let li3 = load_input_fixture(3, 2);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut li0.instr.node,
+                &mut li1.instr.node,
+                &mut li2.instr.node,
+                &mut li3.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        assert_eq!(c.vs_attr_vbase, vec![0, 3, 6, 9]);
+        assert_eq!(c.vs_attr_vaddr, 13);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_three_attribute_srd_layout() {
+        // Three distinct bases, each a vec2. N=3 is neither the two-attribute
+        // nor the four-or-more branch, so the SRD pairs fall to the default
+        // layout: attr0 s[0:3], attr1 s[12:15], attr2 s[8:11], the sbase-reuse
+        // pair the emit path loads after the v_add. Reverting the k>=2 arm to a
+        // different base fails the srd assertion.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        let li2 = load_input_fixture(1, 0);
+        let li3 = load_input_fixture(1, 1);
+        let li4 = load_input_fixture(2, 0);
+        let li5 = load_input_fixture(2, 1);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut li0.instr.node,
+                &mut li1.instr.node,
+                &mut li2.instr.node,
+                &mut li3.instr.node,
+                &mut li4.instr.node,
+                &mut li5.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        assert_eq!(c.vs_attr_bases, vec![0, 1, 2]);
+        assert_eq!(c.vs_attr_vbase, vec![0, 2, 4]);
+        assert_eq!(c.vs_attr_comps, vec![2, 2, 2]);
+        assert_eq!(c.vs_attr_srd, vec![0, 12, 8]);
+    }
+
+    #[test]
+    fn prescan_vs_attributes_four_attribute_srd_layout() {
+        // Four distinct bases, each a vec2. N=4 takes the four-or-more branch
+        // under the default-on LG1XX_VS_SRD_ALLATTR_SGPR knob: attr0 s[0:3],
+        // attr1 s[12:15], attr2 s[16:19], attr3 s[20:23]. Reverting the
+        // 16 + 4*(k-2) arm fails the srd assertion.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        let li2 = load_input_fixture(1, 0);
+        let li3 = load_input_fixture(1, 1);
+        let li4 = load_input_fixture(2, 0);
+        let li5 = load_input_fixture(2, 1);
+        let li6 = load_input_fixture(3, 0);
+        let li7 = load_input_fixture(3, 1);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut li0.instr.node,
+                &mut li1.instr.node,
+                &mut li2.instr.node,
+                &mut li3.instr.node,
+                &mut li4.instr.node,
+                &mut li5.instr.node,
+                &mut li6.instr.node,
+                &mut li7.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.prescan_vs_attributes(impl_, &[]);
+        assert_eq!(c.vs_attr_bases, vec![0, 1, 2, 3]);
+        assert_eq!(c.vs_attr_vbase, vec![0, 2, 4, 6]);
+        assert_eq!(c.vs_attr_comps, vec![2, 2, 2, 2]);
+        assert_eq!(c.vs_attr_srd, vec![0, 12, 16, 20]);
+    }
+
+    #[test]
+    fn prescan_load_vertex_id_reserves_v0() {
+        // A vertex shader with a load_vertex_id registers its def at v0 and
+        // raises next_vgpr to 1, so the allocator never hands v0 out as a temp.
+        // The C++ registers it as a non-fixed VGPR entry (lg1xx_aco_isel.cpp:3893).
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let vi = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_load_vertex_id);
+        wire_forward(&mut b.instr_list, &mut [&mut vi.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.prescan_load_vertex_id(impl_);
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, VS_VERTEX_ID_VGPR);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+        assert!(!c.vals[0].fixed);
+        assert_eq!(c.next_vgpr, 1);
+    }
+
+    #[test]
+    fn prescan_load_vertex_id_skips_fs() {
+        // An FS load_vertex_id is illegal GLSL that nir_lower_system_values can
+        // produce. The stage guard keeps it from registering at v0, which the FS
+        // barycentric coords also use (lg1xx_aco_isel.cpp:3892).
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let vi = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_load_vertex_id);
+        wire_forward(&mut b.instr_list, &mut [&mut vi.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.prescan_load_vertex_id(impl_);
+        assert!(c.vals.is_empty());
+        assert_eq!(c.next_vgpr, 0);
+    }
+
+    #[test]
+    fn emit_buffer_load_single_attribute_sequence() {
+        // The N=1 fetch is the byte-critical closed-source vs_text.bin reference:
+        // s_load_dwordx4 s[0:3] from s[8:9], v_add_u32 v0 with s10, waitcnt, the
+        // buffer_load at v0, waitcnt. A vec2 attribute fetches xy. The dest is
+        // registered as a Fixed VGPR ValEntry at vbase(0) + comp(0) = v0.
+        let mut c = ctx_with_block();
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let li = load_input_fixture(0, 0);
+        assert!(c.emit_buffer_load(li).is_ok());
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        assert_eq!(instrs.len(), 5);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Fixed {
+                phys: VS_ATTR0_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(
+            instrs[0].src[0],
+            Operand::Fixed {
+                phys: VS_VBO_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].opcode, Opcode::VAddU32);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: VS_VERTEX_ID_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            instrs[1].src[1],
+            Operand::Fixed {
+                phys: VS_VERTEX_OFFSET_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[2].opcode, Opcode::SWaitcnt);
+        assert_eq!(instrs[3].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(
+            instrs[3].dst,
+            Operand::Fixed {
+                phys: VS_VERTEX_ID_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            instrs[3].src[1],
+            Operand::Fixed {
+                phys: VS_ATTR0_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(
+            instrs[3].src[2],
+            Operand::Fixed {
+                phys: VS_VERTEX_ID_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[4].opcode, Opcode::SWaitcnt);
+        assert!(c.vs_fetch_ready);
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, 0);
+        assert!(c.vals[0].fixed);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+    }
+
+    #[test]
+    fn emit_buffer_load_two_attribute_sequence() {
+        // The N>=2 fetch prologue for the desktop 2attr layout: attr0 SRD to
+        // s[0:3], attr1 SRD (srd 12, not the sbase-overwrite value 8) before the
+        // v_add, the vertex index into vaddr = vbase[1] = v2, waitcnt, then one
+        // buffer_load per attribute and a single trailing waitcnt (no
+        // serialization for two vec2 attributes).
+        // The N>=2 emit reads the D4 knob, so this test holds ENV_KNOB_LOCK
+        // against the test that flips it.
+        let _lock = lock_env_knobs();
+        let mut c = ctx_with_block();
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_bases.push(1);
+        c.vs_attr_vbase.push(2);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(12);
+        c.vs_attr_vaddr = 2;
+        let li = load_input_fixture(0, 0);
+        assert!(c.emit_buffer_load(li).is_ok());
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        assert_eq!(instrs.len(), 7);
+        // attr0 SRD -> s[0:3]
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Fixed {
+                phys: VS_ATTR0_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        // attr1 SRD -> s[12:15], offset 0x10, before the v_add (srd != 8)
+        assert_eq!(instrs[1].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: 12,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].aux[0], 0x10);
+        // v_add_u32 v2, v0, s10
+        assert_eq!(instrs[2].opcode, Opcode::VAddU32);
+        assert_eq!(
+            instrs[2].dst,
+            Operand::Fixed {
+                phys: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        // waitcnt for the SRD loads
+        assert_eq!(instrs[3].opcode, Opcode::SWaitcnt);
+        // attr0 buffer_load xy v0, s[0:3], v2
+        assert_eq!(instrs[4].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(
+            instrs[4].dst,
+            Operand::Fixed {
+                phys: VS_VERTEX_ID_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            instrs[4].src[2],
+            Operand::Fixed {
+                phys: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        // attr1 buffer_load xy v2, s[12:15], v2
+        assert_eq!(instrs[5].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(
+            instrs[5].dst,
+            Operand::Fixed {
+                phys: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            instrs[5].src[1],
+            Operand::Fixed {
+                phys: 12,
+                class: RegClass::Sgpr
+            }
+        );
+        // trailing waitcnt (no serialization)
+        assert_eq!(instrs[6].opcode, Opcode::SWaitcnt);
+        // the dest registered is attr0's, at vbase(0) + comp(0) = v0
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, 0);
+        assert!(c.vals[0].fixed);
+    }
+
+    #[test]
+    fn emit_buffer_load_srd_reuse_lands_after_the_vertex_add() {
+        // The N>=2 fetch with a three-attribute layout {0,12,8}. The srd==8 pair
+        // reuses the sbase SGPRs and overwrites the s10 vertex offset, so the
+        // emit path must load it after the v_add that reads s10 (the C++ calls
+        // getting this order wrong a fatal uniform-client bug,
+        // lg1xx_aco_isel.cpp:4024). The srd!=8 pair (attr1, srd 12) loads before
+        // the v_add. Moving the srd==8 load above the v_add fails the index
+        // asserts. The N>=2 emit reads the D4 knob, so this holds ENV_KNOB_LOCK.
+        let _lock = lock_env_knobs();
+        let mut c = ctx_with_block();
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_bases.push(1);
+        c.vs_attr_vbase.push(2);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(12);
+        c.vs_attr_bases.push(2);
+        c.vs_attr_vbase.push(4);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(8);
+        c.vs_attr_vaddr = 7;
+        let li = load_input_fixture(0, 0);
+        assert!(c.emit_buffer_load(li).is_ok());
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        assert_eq!(instrs.len(), 9);
+        // attr0 SRD -> s[0:3]
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        // attr1 SRD -> s[12:15], srd != 8, before the v_add
+        assert_eq!(instrs[1].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: 12,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].aux[0], 0x10);
+        // v_add_u32 v7, v0, s10
+        assert_eq!(instrs[2].opcode, Opcode::VAddU32);
+        // attr2 SRD -> s[8:11], the sbase reuse, AFTER the v_add, offset 0x20
+        assert_eq!(instrs[3].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[3].dst,
+            Operand::Fixed {
+                phys: VS_SRD_REUSE_SBASE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[3].aux[0], 0x20);
+        // waitcnt for the SRD loads
+        assert_eq!(instrs[4].opcode, Opcode::SWaitcnt);
+        // one buffer_load per attribute, then the trailing waitcnt
+        assert_eq!(instrs[5].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(instrs[6].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(instrs[7].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(instrs[8].opcode, Opcode::SWaitcnt);
+    }
+
+    #[test]
+    fn emit_buffer_load_serializes_overlapped_dests() {
+        // Two vec3 attributes. The vbase steps by the logical count 3, but each
+        // fetch writes the conservative width 4, so attr0's dest [0,4) overlaps
+        // attr1's vbase 3 and the C++ serialization rule (:1284) puts a waitcnt
+        // after every buffer_load instead of one trailing one (the 3attr
+        // zero-writes bug). A vec2 pair would not overlap and stays unserialized.
+        // Forcing serialize off would move attr1's buffer_load into index 5 and
+        // fail the opcode asserts. The N>=2 emit reads the D4 knob, so this
+        // holds ENV_KNOB_LOCK.
+        let _lock = lock_env_knobs();
+        let mut c = ctx_with_block();
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(3);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_bases.push(1);
+        c.vs_attr_vbase.push(3);
+        c.vs_attr_comps.push(3);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(12);
+        c.vs_attr_vaddr = 7;
+        let li = load_input_fixture(0, 0);
+        assert!(c.emit_buffer_load(li).is_ok());
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        assert_eq!(instrs.len(), 8);
+        // attr0 SRD -> s[0:3], attr1 SRD -> s[12:15] before the v_add
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(instrs[1].opcode, Opcode::SLoadDwordx4);
+        // v_add_u32 v7, v0, s10, then the SRD waitcnt
+        assert_eq!(instrs[2].opcode, Opcode::VAddU32);
+        assert_eq!(instrs[3].opcode, Opcode::SWaitcnt);
+        // attr0 fetch, then a per-load serialization waitcnt (not a buffer_load)
+        assert_eq!(instrs[4].opcode, Opcode::BufferLoadFormatXyzw);
+        assert_eq!(instrs[5].opcode, Opcode::SWaitcnt);
+        // attr1 fetch, then its serialization waitcnt, and no trailing one
+        assert_eq!(instrs[6].opcode, Opcode::BufferLoadFormatXyzw);
+        assert_eq!(instrs[7].opcode, Opcode::SWaitcnt);
+    }
+
+    #[test]
+    fn emit_buffer_load_d4_single_fetch_skips_attr1_onward() {
+        // The LG1XX_TEST_D4_SINGLE_FETCH knob (the C++ lg1xx_test_d4_single_fetch,
+        // :1022) emits only the attr0 fetch for an N-or-more-attribute VS. With
+        // the knob on and two attributes, the attr1 SRD load and buffer_load are
+        // dropped, leaving 5 instructions instead of the 7 of the two-attribute
+        // sequence. Removing the !d4_single guards would emit all 7 and fail the
+        // count. The knob is process-global, so this test holds ENV_KNOB_LOCK
+        // across the set, emit and remove.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the N>=2 emit tests that read the D4 knob, and
+        // this pure-Rust test process reaches the environment only through
+        // std::env, which the stdlib serializes against this write.
+        unsafe {
+            std::env::set_var("LG1XX_TEST_D4_SINGLE_FETCH", "1");
+        }
+        let mut c = ctx_with_block();
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_bases.push(1);
+        c.vs_attr_vbase.push(2);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(12);
+        c.vs_attr_vaddr = 2;
+        let li = load_input_fixture(0, 0);
+        let emitted = c.emit_buffer_load(li);
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_TEST_D4_SINGLE_FETCH");
+        }
+        assert!(emitted.is_ok());
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        assert_eq!(instrs.len(), 5);
+        // attr0 SRD -> s[0:3], the only SRD load
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        // v_add_u32 v2, v0, s10, then the SRD waitcnt
+        assert_eq!(instrs[1].opcode, Opcode::VAddU32);
+        assert_eq!(instrs[2].opcode, Opcode::SWaitcnt);
+        // the only buffer_load, attr0 at v0, then the trailing waitcnt
+        assert_eq!(instrs[3].opcode, Opcode::BufferLoadFormatXy);
+        assert_eq!(
+            instrs[3].dst,
+            Operand::Fixed {
+                phys: VS_VERTEX_ID_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[4].opcode, Opcode::SWaitcnt);
+        // only attr0's dest is registered
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, 0);
+    }
+
+    #[test]
+    fn try_alias_fetch_mov_aliases_a_fixed_fetch_dest() {
+        // A scalar mov whose source is a load_input fetch dest registers the mov
+        // def as a Fixed VGPR alias of the same physical register, no v_mov. The
+        // fetch dest at attr0 comp 0 is v0 (fixed), and with one attribute there
+        // is no later fetch to overlap it. Removing the alias would leave only
+        // the fetch dest in the table.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let li = load_input_fixture(0, 0);
+        li.def.num_components = 1;
+        assert!(c.emit_buffer_load(li).is_ok());
+        let li_def: *mut nir_def = std::ptr::from_mut(&mut li.def);
+        let mov = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = li_def;
+            tail[0].swizzle[0] = 0;
+        });
+        assert!(try_alias_fetch_mov(&mut c, mov));
+        // The alias entry is the mov def at the same physical register v0.
+        assert_eq!(c.vals.len(), 2);
+        assert_eq!(c.vals[1].temp, 0);
+        assert!(c.vals[1].fixed);
+        assert_eq!(c.vals[1].reg_class, RegClass::Vgpr);
+    }
+
+    #[test]
+    fn try_alias_fetch_mov_rejects_an_overlapped_fetch_dest() {
+        // emit_buffer_load reads the D4 knob, so this test holds ENV_KNOB_LOCK.
+        let _lock = lock_env_knobs();
+        // attr0 is a vec3 (conservative width 4, dest [0,4)) and attr1 steps to
+        // vbase 3 with a vec2 (dest [3,5)). A mov whose source is attr0's fetch
+        // dest at comp 3 reads reg 3, which falls inside attr1's dest range, so
+        // the alias is rejected and the original v_mov snapshot is kept. Removing
+        // the overlap check would push the alias here.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(3);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_bases.push(1);
+        c.vs_attr_vbase.push(3);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(12);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let li = load_input_fixture(0, 3); // attr0 comp 3 -> reg 3
+        li.def.num_components = 1;
+        assert!(c.emit_buffer_load(li).is_ok());
+        assert_eq!(c.vals[0].temp, 3);
+        let li_def: *mut nir_def = std::ptr::from_mut(&mut li.def);
+        let mov = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = li_def;
+            tail[0].swizzle[0] = 0;
+        });
+        assert!(!try_alias_fetch_mov(&mut c, mov));
+        // No alias entry was pushed. Only the fetch dest remains.
+        assert_eq!(c.vals.len(), 1);
+    }
+
+    #[test]
+    fn try_alias_fetch_mov_rejects_a_non_fetch_source() {
+        // A mov whose source is a load_const, not a load_input chain, does not
+        // resolve to a fetch scalar, so no alias is registered. Removing the
+        // resolve_fetch_scalar call would still reject here (the src is not a
+        // fixed VGPR entry), but the non-scalar path stays pinned.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        let lc = load_const_fixture(&[42]);
+        let lc_def: *mut nir_def = std::ptr::from_mut(&mut lc.def);
+        let mov = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = lc_def;
+            tail[0].swizzle[0] = 0;
+        });
+        assert!(!try_alias_fetch_mov(&mut c, mov));
+        assert!(c.vals.is_empty());
+    }
+
+    #[test]
+    fn try_alias_fetch_mov_rejects_fs_and_vector_defs() {
+        // An FS mov never aliases, the FS fixed VGPR file is shared with the
+        // interp and MIMG results the overlap model does not cover, and a vector
+        // mov def (num_components != 1) cannot be expressed as one alias entry.
+        // Each case carries the full one-attribute fetch setup so its guard is
+        // the only reject: revert that guard and the alias succeeds, failing the
+        // assert, the negative control for each guard.
+        //
+        // FS case: is_fs true rejects at the FS guard, before the fetch lookups.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let li = load_input_fixture(0, 0);
+        li.def.num_components = 1;
+        assert!(c.emit_buffer_load(li).is_ok());
+        let li_def: *mut nir_def = std::ptr::from_mut(&mut li.def);
+        let mov = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = li_def;
+            tail[0].swizzle[0] = 0;
+        });
+        assert!(!try_alias_fetch_mov(&mut c, mov));
+        //
+        // Vector case: is_fs false and a vector mov def rejects at the scalar guard.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.vs_attr_bases.push(0);
+        c.vs_attr_vbase.push(0);
+        c.vs_attr_comps.push(2);
+        c.vs_attr_conservative.push(true);
+        c.vs_attr_srd.push(0);
+        c.vs_attr_vaddr = VS_ATTR_VADDR_DEFAULT;
+        let li = load_input_fixture(0, 0);
+        li.def.num_components = 1;
+        assert!(c.emit_buffer_load(li).is_ok());
+        let li_def: *mut nir_def = std::ptr::from_mut(&mut li.def);
+        let mov = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 2;
+            tail[0].src.ssa = li_def;
+            tail[0].swizzle[0] = 0;
+        });
+        assert!(!try_alias_fetch_mov(&mut c, mov));
+    }
+
+    #[test]
+    fn resolve_fetch_scalar_walks_the_vecn_pack_to_the_load_input() {
+        // A vec2 pack whose sources are two scalar load_inputs: component 1 of
+        // the pack resolves to the second load_input, and the C++ num_inputs
+        // bound (derived from the enum position here) rejects component 2. The
+        // mov branch is covered by its own mov-chain test below.
+        let li0 = load_input_fixture(0, 0);
+        let li1 = load_input_fixture(0, 1);
+        let defs: [*mut nir_def; 2] = [
+            std::ptr::from_mut(&mut li0.def),
+            std::ptr::from_mut(&mut li1.def),
+        ];
+        let pack = alu_vec_fixture(nir_op_nir_op_vec2, &defs, 0);
+        let comp1 = resolve_fetch_scalar(&pack.def, 1).expect("comp 1 resolves");
+        assert!(std::ptr::eq(comp1, std::ptr::from_ref(&li1.def)));
+        assert!(resolve_fetch_scalar(&pack.def, 2).is_none());
+    }
+
+    #[test]
+    fn resolve_fetch_scalar_walks_a_mov_chain_to_the_load_input() {
+        // The C++ resolve_fetch_scalar mov branch (lg1xx_aco_isel.cpp:3168)
+        // reads swizzle[comp] and recurses, reached when a mov's source is
+        // itself a mov. A mov-of-mov chain bottoming at a scalar load_input
+        // resolves to that load_input. Reverting the mov branch to a bare None
+        // fails the expect here, the negative control.
+        let li = load_input_fixture(0, 0);
+        li.def.num_components = 1;
+        let li_def: *mut nir_def = std::ptr::from_mut(&mut li.def);
+        let inner = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = li_def;
+            tail[0].swizzle[0] = 0;
+        });
+        let inner_def: *mut nir_def = std::ptr::from_mut(&mut inner.def);
+        let outer = leak_with_tail(1, move |p: &mut nir_alu_instr, tail: &mut [nir_alu_src]| {
+            p.instr.type_ = nir_instr_type_nir_instr_type_alu;
+            p.op = nir_op_nir_op_mov;
+            p.def.bit_size = 32;
+            p.def.num_components = 1;
+            tail[0].src.ssa = inner_def;
+            tail[0].swizzle[0] = 0;
+        });
+        let resolved = resolve_fetch_scalar(&outer.def, 0).expect("comp 0 resolves");
+        assert!(std::ptr::eq(resolved, std::ptr::from_ref(&li.def)));
+    }
+
+    #[test]
+    fn the_vecn_ops_are_consecutive_for_the_num_inputs_derivation() {
+        // resolve_fetch_scalar derives the vecN input count as the enum
+        // position from vec2 plus two, because nir_op_infos is an extern the
+        // cargo tests cannot link. That is correct only while vec2, vec3 and
+        // vec4 stay consecutive, so this pins the premise a bindings
+        // regeneration would have to keep (RUST_PORT.md 6.2).
+        assert_eq!(nir_op_nir_op_vec3 - nir_op_nir_op_vec2, 1);
+        assert_eq!(nir_op_nir_op_vec4 - nir_op_nir_op_vec3, 1);
     }
 }

@@ -34,7 +34,7 @@ use lg1xx_nir_bindings::generated::{
     nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
     nir_instr_type_nir_instr_type_tex, nir_intrinsic_index_flag,
-    nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
+    nir_intrinsic_index_flag_NIR_INTRINSIC_BASE, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
     nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_load_const_instr,
     nir_phi_instr, nir_shader, nir_tex_instr, nir_undef_instr,
 };
@@ -237,6 +237,14 @@ pub(crate) fn intrinsic_component(intr: &nir_intrinsic_instr) -> Option<u32> {
     intrinsic_index(intr, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT)
 }
 
+/// The `base` `const_index` value, the `nir_intrinsic_base` accessor
+/// (`nir_intrinsics_indices.h:30`), which the VS attribute pre-scan reads for
+/// the `load_input` attribute location, the gallium vertex-element slot.
+#[must_use]
+pub(crate) fn intrinsic_base(intr: &nir_intrinsic_instr) -> Option<u32> {
+    intrinsic_index(intr, nir_intrinsic_index_flag_NIR_INTRINSIC_BASE)
+}
+
 /// The value source def of an intrinsic, `intr->src[0].ssa`, or `None` when
 /// `src[0].ssa` is null. It reads one `nir_src`, so the intrinsic must carry at
 /// least one source. The only caller reads it for `store_output`, which always
@@ -285,8 +293,11 @@ fn cast_if<T>(instr: &nir_instr, want: nir_instr_type) -> Option<&T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{intrinsic_component, intrinsic_index, intrinsic_src0_def, intrinsic_write_mask};
-    use crate::testutil::{load_const_fixture, store_output_fixture};
+    use super::{
+        intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_src0_def,
+        intrinsic_write_mask,
+    };
+    use crate::testutil::{load_const_fixture, load_input_fixture, store_output_fixture};
     use lg1xx_nir_bindings::generated::{
         nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS,
         nir_intrinsic_op_nir_intrinsic_store_output,
@@ -301,6 +312,19 @@ mod tests {
         let intr = store_output_fixture(0b1010, 0b11, std::ptr::null_mut());
         assert_eq!(intrinsic_write_mask(intr), Some(0b1010));
         assert_eq!(intrinsic_component(intr), Some(0b11));
+    }
+
+    #[test]
+    fn intrinsic_base_reads_the_load_input_base_slot() {
+        // The load_input row maps BASE to slot 1 and COMPONENT to
+        // slot 3, a different component slot than store_output uses, so the
+        // base accessor reads const_index[0], the slot the fixture fills, and
+        // is independent of the component at const_index[2]. An accessor that
+        // read the component slot instead would surface 2 here, and one that
+        // read the write-mask slot would find a zero slot and reject.
+        let intr = load_input_fixture(7, 2);
+        assert_eq!(intrinsic_base(intr), Some(7));
+        assert_eq!(intrinsic_component(intr), Some(2));
     }
 
     #[test]
