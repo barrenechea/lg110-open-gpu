@@ -9,14 +9,14 @@
 //! The constant collection that fills the pool and the materialization
 //! machinery, the VS vertex fetch with its `load_vertex_id` and attribute
 //! pre-scans, the fetch emission and the scalar mov alias dispatch, landed in
-//! earlier slices. This slice lands the FS barycentric interpolation. The
+//! earlier slices. This slice lands the FS texture sampling. The
 //! allocation hands
 //! out consecutive virtual temp ids, the invariant the register allocator's
 //! wide-def aliasing assumes.
 //!
 //! The instruction bodies, the wiring of the collection into the walk, the
-//! textured-FS diffuse deferral, the textures, the exports, the ALU ops and the
-//! control flow are later slices. Until they land, every instruction the
+//! exports, the ALU ops and the control flow are later slices. Until they land,
+//! every instruction the
 //! dispatch does not accept is rejected with a [`Select`] reason, so a
 //! single-block shader whose instructions are all skips still selects into a
 //! program ending in `s_endpgm`, and the pipeline and the C bridge remain
@@ -42,9 +42,11 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
     nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
-    nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_texop,
-    pipe_format_PIPE_FORMAT_R32_FLOAT, pipe_format_PIPE_FORMAT_R32G32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32B32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
+    nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_tex_instr,
+    nir_texop, nir_texop_nir_texop_tex, nir_texop_nir_texop_txb, nir_texop_nir_texop_txf,
+    nir_texop_nir_texop_txl, pipe_format_PIPE_FORMAT_R32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
 
 use crate::nir;
@@ -131,10 +133,53 @@ const FS_INTERP_PARAM_SGPR: u32 = 9;
 /// `lg1xx_aco_isel.cpp:994`.
 const FS_INTERP_RESULT_VGPR: u32 = 2;
 
+/// The FS texture descriptor table pointer, the hardware-ABI s[6:7] (driver slot
+/// 106/107), the base the texture SRD content loads read from. Ported from
+/// `lg1xx_aco_isel.cpp:796`.
+const FS_DESC_TABLE_SGPR: u32 = 6;
+/// The FS image SRD content base, the hardware-ABI s[8:15], where the unit-0
+/// `s_load_dwordx8` lands the 8-dword image SRD the MIMG reads as srsrc=s8. The
+/// closed-source `fs_text.bin` MIMG reads SRD content, not an SRD VA pointer.
+/// Ported from `lg1xx_aco_isel.cpp:795`, `:1721`.
+const FS_IMAGE_SRD_SGPR: u32 = 8;
+/// The FS sampler SRD content base, the hardware-ABI s[0:3], where the
+/// `s_load_dwordx4` lands the 4-dword sampler SRD the MIMG reads as ssamp=s0.
+/// Ported from `lg1xx_aco_isel.cpp:800`, `:1722`.
+const FS_SAMPLER_SRD_SGPR: u32 = 0;
+/// The low FS exec save base, the hardware-ABI s[4:5], where the WQM prologue
+/// saves exec and the MIMG epilogue restores it when the UBO fix and the MIMG
+/// exec knob are both off. The T-FS-UBO-FIX knob defaults on, so a plain
+/// compile uses [`FS_EXEC_SAVE_HI_SGPR`] instead. Ported from
+/// `lg1xx_aco_isel.cpp:1699`, `:3811`.
+const FS_EXEC_SAVE_SGPR: u32 = 4;
+/// The T-FS-UBO-FIX and T-FS-MIMG-EXEC FS exec save base, the hardware-ABI
+/// s[62:63]. s62/63 have no other FIXED use in the tree (s0-3 SRD scratch, s4:5
+/// uniform, s6:7 descriptor table, s8:9 VBO SRD, s9 interp, s10 vertex offset,
+/// s16 probe), so moving exec there leaves s[4:5] to the FS uniform base. Ported
+/// from `lg1xx_aco_isel.cpp:1656`, `:1699`.
+const FS_EXEC_SAVE_HI_SGPR: u32 = 62;
+/// The MIMG group exec probe SGPR, the hardware-ABI s16, where the MIMG group
+/// saves exec before the quad-mask unroll and restores it after. Ported from
+/// `lg1xx_aco_isel.cpp:1705`, `:1736`.
+const FS_MIMG_PROBE_SGPR: u32 = 16;
+/// The FS texture unit stride in the descriptor table, 0x40 bytes, the distance
+/// between unit k's image SRD and unit k+1's. Ported from
+/// `lg1xx_aco_isel.cpp:789`.
+const FS_TEX_UNIT_STRIDE: u32 = 0x40;
+/// The sampler SRD offset within one FS texture unit, 0x30 bytes past the unit's
+/// image SRD base. Ported from `lg1xx_aco_isel.cpp:790`.
+const FS_TEX_SAMPLER_OFFSET: u32 = 0x30;
+
+/// The four exec masks the MIMG group's quad unroll runs, one per 16-lane
+/// half-wave quad group, their union covering the wave32. The MIMG group emits
+/// four `s_mov_b32 exec, mask` plus `image_sample` pairs, one per mask. Ported
+/// from `lg1xx_aco_isel.cpp:1712`.
+const FS_MIMG_QUAD_MASKS: [u32; 4] = [0xf000_f000, 0x0f00_0f00, 0x00f0_00f0, 0x000f_000f];
+
 /// Why instruction selection rejected a shader. The C++ `select_nir` returns a
 /// bare false. The reasons are a Rust addition so a failure names the
 /// unsupported NIR feature (`RUST_PORT.md` 6.2 isel watch item). Each variant
-/// cites the C++ rejection point it stands in for.
+/// cites the C++ rejection point or the unlanded C++ branch it stands in for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Select {
     /// The shader has no entrypoint function, the C++
@@ -165,9 +210,16 @@ pub enum Select {
     /// An ALU op the walk does not handle. The C++ `emit_alu` (`:2356`) lands
     /// with the ALU slice.
     UnsupportedAluOp(nir_op),
-    /// A texture instruction. The C++ `emit_tex` (`:1748`) lands with the
-    /// texture slice.
+    /// A texture op this slice does not emit, a bias/lod sample (`txb`, `txl`)
+    /// for example. The C++ `emit_tex` (`:1748`) rejects them by default.
     UnsupportedTexOp(nir_texop),
+    /// The VS-VTF closed loop is on (`vs_vtf_on`) but the VTF MIMG branch the
+    /// C++ `emit_tex` takes under it (`lg1xx_aco_isel.cpp:1802`) has not
+    /// landed, so a VS texture sample would otherwise fall through to the FS
+    /// single-unit path, whose WQM epilogue, quad unroll and FS SRD offsets are
+    /// wrong for a vertex stage. The reject names the gap instead of emitting
+    /// them, the branch lands with the VS-VTF slice.
+    VsVtfNotLanded,
 }
 
 /// One entry of the constant pool: a raw constant bit pattern the walk has to
@@ -196,7 +248,7 @@ pub struct ConstEntry {
 /// result) rather than an SSA temp the register allocator assigns. `def` is
 /// the def pointer `ctx_val` compares, the C++ `v.def == def` pointer
 /// compare.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct ValEntry {
     /// The def this entry maps, compared by address in [`Isel::ctx_val`].
     def: *const nir_def,
@@ -218,15 +270,9 @@ struct ValEntry {
 /// `v_interp_p1` (the I barycentric, slot 0) is out, so [`Isel::flush_interp_p2`]
 /// emits the `v_interp_p2` (the J barycentric, slot 1) that accumulates onto the
 /// same dst. The non-textured eager path emits p1 during the walk and leaves
-/// this true. The textured-FS diffuse path (a consumer-point deferral, lands
-/// with the textures slice) leaves it false.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the consumer-point flush that reads these lands with the ALU, export and texture slices"
-    )
-)]
+/// this true. The textured-FS diffuse path, a consumer-point deferral past the
+/// WQM epilogue and the MIMG, leaves it false and [`Isel::resolve_vgpr_operand`]
+/// emits the p1 at the consumer.
 #[derive(Debug)]
 struct PendingInterp {
     /// The def this interp fills, compared by address in the consumer flush.
@@ -242,17 +288,17 @@ struct PendingInterp {
 }
 
 /// The isel compilation context: the virtual temp allocation state and the
-/// per-shader state the walk carries. The instruction bodies that consume the
-/// texture and interpolation state land with their slices. The field names
-/// mirror the C++ `Isel` members (`lg1xx_aco_isel.cpp:216`, `:217`, `:222` for
-/// the next_ counters, `:241` and `:244` for the vs_ flags), so the shared
-/// next_ prefix marks each counter as the next id or base to hand out in its
-/// register file, and the shared vs_ prefix marks each flag as vertex-shader
-/// texture-fetch state.
+/// per-shader state the walk carries. The field names mirror the C++ `Isel`
+/// members (`lg1xx_aco_isel.cpp:216`, `:217`, `:222` for the next_ counters,
+/// `:241` and `:244` for the vs_ flags, `:230` to `:237` for the fs_ flags), so
+/// the shared next_ prefix marks each counter as the next id or base to hand out
+/// in its register file, the shared vs_ prefix marks each flag as vertex-shader
+/// texture-fetch state, and the shared fs_ prefix marks each flag as
+/// fragment-shader texture or interpolation state.
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "these five bools are the independent flags of the C++ Isel context (is_fs, vs_has_tex, vs_vtf_on, vs_fetch_ready and m0_ready), not mutually exclusive states, so a state-machine enum does not fit"
+    reason = "these bools are the independent flags of the C++ Isel context (is_fs, vs_has_tex, vs_vtf_on, vs_fetch_ready, fs_srd_ready, fs_mimg_ready, fs_has_tex and m0_ready), not mutually exclusive states, so a state-machine enum does not fit"
 )]
 pub struct Isel {
     /// The next virtual VGPR temp id to hand out.
@@ -330,6 +376,25 @@ pub struct Isel {
     /// C++ `c.m0_ready` (`:223`). [`Isel::emit_m0_setup`] emits
     /// `s_mov_b32 m0, s9` only on the first call.
     m0_ready: bool,
+    /// The FS image and sampler SRD content load prologue has been emitted once,
+    /// the C++ `c.fs_srd_ready` (`:230`). [`Isel::emit_fs_srd`] emits the unit-0
+    /// `s_load_dwordx8` and `s_load_dwordx4` only on the first call.
+    fs_srd_ready: bool,
+    /// The FS WQM epilogue and the 4x MIMG quad unroll have been emitted once,
+    /// the C++ `c.fs_mimg_ready` (`:231`). [`Isel::emit_fs_mimg_group`] emits
+    /// them only on the first call, the single-texture path emits one group.
+    fs_mimg_ready: bool,
+    /// The fragment shader has a texture instruction, the C++ `c.fs_has_tex`
+    /// (`:236`), set by the textured-FS prologue. A non-texture-coordinate
+    /// interpolation (a diffuse) is then fully deferred past the WQM epilogue
+    /// and the MIMG, landing on v0.
+    fs_has_tex: bool,
+    /// The FS texture-coordinate interpolation defs, the C++ `c.tex_coord_defs`
+    /// (`:237`). The textured-FS prologue registers the `load_interpolated_input`
+    /// defs that feed the 2D coord through [`resolve_interp_def`], and
+    /// [`Isel::is_tex_coord`] reads them so [`Isel::emit_interp`] tells a texture
+    /// coord (eager p1) from a diffuse (deferred p1 and p2).
+    tex_coord_defs: Vec<*const nir_def>,
 }
 
 impl Default for Isel {
@@ -355,6 +420,10 @@ impl Default for Isel {
             vals: Vec::new(),
             pending_interps: Vec::new(),
             m0_ready: false,
+            fs_srd_ready: false,
+            fs_mimg_ready: false,
+            fs_has_tex: false,
+            tex_coord_defs: Vec::new(),
         }
     }
 }
@@ -414,8 +483,9 @@ pub fn is_inline_const(bits: u32) -> bool {
 /// value of its bits lies in the `[-16, 64]` range and a float immediate
 /// otherwise. A non-inline pattern still becomes an integer immediate here.
 /// The only caller that passes one is `materialize_const_sgpr`, reached from
-/// the non-inline branch of `emit_const_body`, which both
-/// `materialize_const_vgpr` and `materialize_constants` call, and its
+/// the non-inline branch of `emit_const_body` (which both
+/// `materialize_const_vgpr` and `materialize_constants` call) and from the
+/// non-inline or zero branch of `materialize_tex_const_coord`, and its
 /// `s_mov_b32` is the SOP1 family that carries a 32-bit literal. The VOP
 /// paths materialize first. Ported from `lg1xx_aco_isel.cpp` `const_operand`
 /// (`:380`).
@@ -1078,27 +1148,29 @@ impl Isel {
         self.m0_ready = true;
     }
 
-    /// Emit the FS barycentric interpolation `v_interp_p1` for a
-    /// `load_interpolated_input`, the C++ `emit_interp`
-    /// (`lg1xx_aco_isel.cpp:960`). `v_interp_p1` (the I barycentric, slot 0) and
-    /// `v_interp_p2` (the J barycentric, slot 1) both write the same dst, p2
-    /// accumulating onto p1. This is the non-textured eager path: p1 emits now,
-    /// the dest is a fixed VGPR from v2 (raise `next_vgpr` past the v0/v1
-    /// barycentric hardware inputs), and the dest is registered as a `Fixed`
-    /// `ValEntry` and a `PendingInterp` whose `p1_emitted` is set. The
-    /// `v_interp_p2` is deferred to [`Isel::flush_interp_p2`], which a consumer
-    /// calls before it reads the accumulated value, so every p1 precedes every
-    /// p2. The textured-FS diffuse deferral (p1 and p2 both deferred past the
-    /// WQM epilogue and MIMG, landing on v0) and the `fs_has_tex` and
-    /// `is_tex_coord` machinery land with the textures slice.
+    /// Emit the FS barycentric interpolation for a `load_interpolated_input`, the
+    /// C++ `emit_interp` (`lg1xx_aco_isel.cpp:960`). `v_interp_p1` (the I
+    /// barycentric, slot 0) and `v_interp_p2` (the J barycentric, slot 1) both
+    /// write the same dst, p2 accumulating onto p1. There are two paths. The
+    /// eager path, a non-textured FS or a texture coordinate, emits p1 now, the
+    /// dest is a fixed VGPR from v2 (raise `next_vgpr` past the v0/v1 barycentric
+    /// hardware inputs), and the dest is registered as a `Fixed` `ValEntry` and a
+    /// `PendingInterp` whose `p1_emitted` is set, the `v_interp_p2` deferred to
+    /// [`Isel::flush_interp_p2`]. The deferred path, a non-texture-coordinate
+    /// interpolation (a diffuse) in a textured FS, emits neither p1 nor p2 now,
+    /// the dest is v0 (free after the MIMG byte1=2, the closed-source dc020000),
+    /// and the `PendingInterp` carries `p1_emitted` false, so the p1 lands at the
+    /// consumer point after the WQM epilogue and the MIMG (3attr FS interpolation
+    /// issue B). The texture-coord versus diffuse decision reads
+    /// [`Isel::is_tex_coord`].
     ///
     /// # Errors
     ///
     /// [`Select::UnsupportedIntrinsic`] when the stage is not a fragment shader
     /// (the C++ `!is_fs` guard), when `attr` or `chan` overflows the 8-bit
-    /// `attr<<2|chan` field, or when the result VGPR would reach [`MAX_REGS`],
-    /// the three C++ false returns, reported through the one reason the walk
-    /// carries for an intrinsic it cannot emit here.
+    /// `attr<<2|chan` field, or when the eager result VGPR would reach
+    /// [`MAX_REGS`], the three C++ false returns, reported through the one reason
+    /// the walk carries for an intrinsic it cannot emit here.
     fn emit_interp(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
         // The interp is FS-only, it reads the barycentric v0/v1 and m0. Valid
         // NIR never puts a load_interpolated_input in a VS, the C++ guards the
@@ -1106,6 +1178,16 @@ impl Isel {
         if !self.is_fs {
             return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
         }
+        // D1: an FS flat load_input, a convergent varying nir_opt_varyings
+        // promoted to a flat slot, takes the eager p1/p2 and never the deferred
+        // path, the deferred results share v0 and p1 is only emitted at the
+        // load_interpolated_input consumer point, which does not hold for a flat
+        // load. The closed-source same-FS attr4 interpolation also lands first
+        // (p1 dw7-8 / p2 dw9-10, before the MIMG).
+        let is_flat_load = intr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_input;
+        // A textured-FS interpolation that is not a texture coordinate is a
+        // diffuse, fully deferred past the WQM epilogue and the MIMG.
+        let deferred = self.fs_has_tex && !is_tex_coord(self, &intr.def) && !is_flat_load;
         // The C++ reads base and component unchecked, this port falls back to 0
         // on a negative const_index the way emit_buffer_load does.
         let attr = nir::intrinsic_base(intr).unwrap_or(0);
@@ -1115,25 +1197,30 @@ impl Isel {
         if attr > 63 || chan > 3 {
             return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
         }
-        // v0 and v1 are the FS barycentric I/J hardware inputs, the interp
-        // results start at v2, so raise next_vgpr past them. The non-textured
-        // FS is never deferred (fs_has_tex lands with the textures slice), so
-        // p1 emits now and the result is a fixed VGPR.
-        if self.next_vgpr < FS_INTERP_RESULT_VGPR {
-            self.next_vgpr = FS_INTERP_RESULT_VGPR;
-        }
-        let phys = self.next_vgpr;
-        self.next_vgpr += 1;
-        if phys >= MAX_REGS {
-            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
-        }
+        let (phys, p1_emitted) = if deferred {
+            // The deferred result lands on v0, free after the MIMG byte1=2.
+            (0, false)
+        } else {
+            // v0 and v1 are the FS barycentric I/J hardware inputs, the interp
+            // results start at v2, so raise next_vgpr past them and the eager
+            // result is a fixed VGPR.
+            if self.next_vgpr < FS_INTERP_RESULT_VGPR {
+                self.next_vgpr = FS_INTERP_RESULT_VGPR;
+            }
+            let phys = self.next_vgpr;
+            self.next_vgpr += 1;
+            if phys >= MAX_REGS {
+                return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+            }
+            (phys, true)
+        };
         let def = std::ptr::from_ref(&intr.def);
         self.pending_interps.push(PendingInterp {
             def,
             attr,
             chan,
             phys,
-            p1_emitted: true,
+            p1_emitted,
         });
         self.vals.push(ValEntry {
             def,
@@ -1141,14 +1228,16 @@ impl Isel {
             reg_class: RegClass::Vgpr,
             fixed: true,
         });
-        let p1 = self.append(Opcode::InterpP1);
-        p1.dst = Operand::Fixed {
-            phys,
-            class: RegClass::Vgpr,
-        };
-        p1.aux[0] = attr;
-        p1.aux[1] = chan;
-        p1.aux[2] = 0; // slot 0 = p10 = the I barycentric
+        if p1_emitted {
+            let p1 = self.append(Opcode::InterpP1);
+            p1.dst = Operand::Fixed {
+                phys,
+                class: RegClass::Vgpr,
+            };
+            p1.aux[0] = attr;
+            p1.aux[1] = chan;
+            p1.aux[2] = 0; // slot 0 = p10 = the I barycentric
+        }
         Ok(())
     }
 
@@ -1156,20 +1245,11 @@ impl Isel {
     /// already out, the C++ `flush_interp_p2` (`lg1xx_aco_isel.cpp:935`). All p1
     /// precede all p2, the closed-source `p1u,p1v,p2u,p2v` order, so by the time
     /// a consumer reads the accumulated value the J term is in. The C++ returns
-    /// true unconditionally, so this is infallible.
-    ///
-    /// The consumer that calls this (the operand resolution, the ALU, the
-    /// texture and the export paths) lands in a later slice, so the lib build
-    /// has no caller until then. The expectation is gated to the non-test build
-    /// because the unit tests call this directly, which a plain `expect` would
-    /// leave unfulfilled, and therefore denied, in the test target.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the consumer-point flush that calls this lands with the ALU, export and texture slices"
-        )
-    )]
+    /// true unconditionally, so this is infallible. A fully-deferred interp (a
+    /// diffuse, `p1_emitted` false) is left in place for its consumer to emit the
+    /// p1 first. The consumers are [`Isel::resolve_vgpr_operand`], which flushes
+    /// it for a non-textured FS, and [`Isel::emit_tex`], which flushes the coord
+    /// interps' p2 before the MIMG group.
     fn flush_interp_p2(&mut self) {
         let mut i = 0;
         while i < self.pending_interps.len() {
@@ -1214,6 +1294,599 @@ impl Isel {
             )),
             FsFlatMode::Interp => self.emit_interp(intr),
             FsFlatMode::Legacy => self.emit_buffer_load(intr),
+        }
+    }
+
+    /// Resolve component `comp` of `def` to a semantic VGPR operand, materializing
+    /// the owning instruction (an interpolation or a `load_input`) when the value
+    /// table does not hold it yet, the C++ `resolve_vgpr_operand`
+    /// (`lg1xx_aco_isel.cpp:1450`). A constant folds to its bits then to a
+    /// materialized VGPR, the R1 Form 2 on-demand materialization of a constant
+    /// the pool misses. The intrinsic interp/fetch/vertex-id case registers the
+    /// dest, runs the FS interpolation flush consumer, and reads the entry back.
+    /// The vecN ALU recurses per component, a tex result reads its Fixed RGBA
+    /// tuple base, and a phi reads its registered temp. This slice lands the
+    /// cases the texture path reaches, the full ALU source resolution
+    /// (`resolve_src`) and the exports land with their slices, so a `load_uniform`
+    /// (its emit is the uniform slice) resolves to `None`. A `None` is "cannot
+    /// resolve", the caller maps it to its reject reason.
+    ///
+    /// The vecN component bound is [`vecn_num_inputs`], the enum-position
+    /// count. The C++ `resolve_interp_def` and `resolve_fetch_scalar` read
+    /// `nir_op_infos[alu->op].num_inputs` for it, but that extern needs the
+    /// linked NIR library the cargo tests lack, a `RUST_PORT.md` 6.2 watch
+    /// item. The C++ counterpart of this function indexes `alu->src[comp]`
+    /// with no bound, so the bound here is a defensive addition.
+    #[expect(
+        non_upper_case_globals,
+        reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ resolve_vgpr_operand switch cases (lg1xx_aco_isel.cpp:1471 to :1566), so the pattern names stay lowercase to match both"
+    )]
+    fn resolve_vgpr_operand(&mut self, def: &nir_def, comp: u32) -> Option<Operand> {
+        if let Some(bits) = def_const_bits(def, comp) {
+            // A pool miss materializes on demand (R1 Form 2), the constant pool
+            // only covers the store_output channels plus the VGPR phi in-edges.
+            let vgpr = self
+                .ctx_const_vgpr(bits)
+                .or_else(|| self.materialize_const_vgpr(bits))?;
+            return Some(Operand::Temp {
+                id: vgpr,
+                class: RegClass::Vgpr,
+            });
+        }
+        let instr = nir::def_instr(def);
+        match instr.type_ {
+            nir_instr_type_nir_instr_type_intrinsic => {
+                let lintr = nir::as_intrinsic(instr)?;
+                match lintr.intrinsic {
+                    nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+                    | nir_intrinsic_op_nir_intrinsic_load_input
+                    | nir_intrinsic_op_nir_intrinsic_load_vertex_id => {
+                        if self.ctx_val(def).is_none() {
+                            // A load_vertex_id must have been reserved by the
+                            // pre-scan, a miss is unresolvable. A load_input
+                            // routes through emit_load_input, the interp
+                            // through emit_interp.
+                            if lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_vertex_id {
+                                return None;
+                            }
+                            if lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_input {
+                                self.emit_load_input(lintr).ok()?;
+                            } else {
+                                self.emit_interp(lintr).ok()?;
+                            }
+                        }
+                        // The FS interpolation flush consumer. A fully-deferred
+                        // interp (a diffuse) emits its p1 now that it is being
+                        // consumed, after the WQM epilogue and the MIMG for the
+                        // textured path. A D1 FS flat load_input under the interp
+                        // knob produces p1/p2 like an interp, so it flushes too.
+                        let fs_flat_interp = lintr.intrinsic
+                            == nir_intrinsic_op_nir_intrinsic_load_input
+                            && self.is_fs
+                            && fs_flat_mode() == FsFlatMode::Interp;
+                        if lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+                            || fs_flat_interp
+                        {
+                            let def_ptr = std::ptr::from_ref(def);
+                            // INFALLIBLE: collect the matching indices first so
+                            // the p1 emission below does not borrow
+                            // pending_interps while append mutates the program,
+                            // the two fields the C++ loop touches without aliasing.
+                            let matching: Vec<usize> = self
+                                .pending_interps
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, pi)| std::ptr::eq(pi.def, def_ptr) && !pi.p1_emitted)
+                                .map(|(index, _)| index)
+                                .collect();
+                            for index in matching {
+                                let attr = self.pending_interps[index].attr;
+                                let chan = self.pending_interps[index].chan;
+                                let phys = self.pending_interps[index].phys;
+                                let p1 = self.append(Opcode::InterpP1);
+                                p1.dst = Operand::Fixed {
+                                    phys,
+                                    class: RegClass::Vgpr,
+                                };
+                                p1.aux[0] = attr;
+                                p1.aux[1] = chan;
+                                p1.aux[2] = 0; // slot 0 = p10 = the I barycentric
+                                self.pending_interps[index].p1_emitted = true;
+                            }
+                            // A non-textured FS keeps the historical order, flush
+                            // p2 here so the accumulated J term is live before
+                            // the consumer. A textured FS leaves p2 pending, its
+                            // MIMG group and the ALU flush it.
+                            if !self.fs_has_tex {
+                                self.flush_interp_p2();
+                            }
+                        }
+                        let entry = *self.ctx_val(def)?;
+                        Some(val_entry_operand(&entry, 0))
+                    }
+                    // A load_uniform resolves to None here, its
+                    // emit_uniform_load lands with the uniform slice, and so does
+                    // every other intrinsic this resolver does not handle.
+                    _ => None,
+                }
+            }
+            nir_instr_type_nir_instr_type_alu => {
+                let alu = nir::as_alu(instr)?;
+                if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
+                    // A vecN resolves per component, the source component and
+                    // its swizzle pick the operand.
+                    let num_inputs = vecn_num_inputs(alu.op);
+                    if comp >= num_inputs {
+                        return None;
+                    }
+                    // SAFETY: alu.src is the flexible array at the end of the alu
+                    // instr, and as_slice(num_inputs) reads num_inputs nir_alu_src
+                    // elements from it. For a vecN op the array holds exactly
+                    // num_inputs elements, so the slice stays within the alu
+                    // allocation.
+                    let src = unsafe { alu.src.as_slice(usize::try_from(num_inputs).ok()?) }
+                        .get(usize::try_from(comp).ok()?)?;
+                    // SAFETY: src.src.ssa is either NULL, which as_ref yields None
+                    // for, or a pointer to the source def the shader owns for as
+                    // long as alu.
+                    let src_def = unsafe { src.src.ssa.as_ref() }?;
+                    return self.resolve_vgpr_operand(src_def, u32::from(src.swizzle[0]));
+                }
+                // A non-vec ALU result should have been materialized in the
+                // constant pass, so read the registered entry.
+                let entry = *self.ctx_val(def)?;
+                Some(val_entry_operand(&entry, 0))
+            }
+            // A loop-head phi (registered by select_loop, the control-flow slice
+            // lands it) and a tex result (the MIMG width-4 RGBA tuple at a Fixed
+            // base) both look the def up and read component comp past its base.
+            nir_instr_type_nir_instr_type_phi | nir_instr_type_nir_instr_type_tex => {
+                let entry = *self.ctx_val(def)?;
+                Some(val_entry_operand(&entry, comp))
+            }
+            _ => None,
+        }
+    }
+
+    /// Materialize a constant texture coordinate pair on demand, the R8 path,
+    /// the C++ `materialize_tex_const_coord` (`lg1xx_aco_isel.cpp:1580`). Only
+    /// constants reachable from the `store_output` channels are collected by
+    /// `count_constants`, so a constant used only as a tex coord misses the pool
+    /// and this lands it. MIMG reads the u,v pair from consecutive VGPRs starting
+    /// at the coord base, so the pair lands on two FIXED physical registers, the
+    /// shared `next_vgpr` counter keeps the numbers unique and at or above v2 so
+    /// the barycentric inputs v0/v1 stay reserved. An inline constant moves
+    /// directly (`v_mov_b32 v, imm`), an inline 0 (an inline 0x80 in src0 is
+    /// illegal, phaseR) and a non-inline constant go through `s_mov_b32` (the SOP1
+    /// literal) plus `v_mov_b32 v, s`. Returns `None` when the register bound is
+    /// reached, the C++ "spill unsupported".
+    fn materialize_tex_const_coord(&mut self, bu: u32, bv: u32) -> Option<(Operand, Operand)> {
+        if self.next_vgpr < FS_INTERP_RESULT_VGPR {
+            self.next_vgpr = FS_INTERP_RESULT_VGPR; // reserve v0/v1 (FS barycentric I/J)
+        }
+        let base = self.next_vgpr;
+        self.next_vgpr += 2;
+        if base + 1 >= MAX_REGS {
+            return None;
+        }
+        let bits = [bu, bv];
+        for index in 0..2u32 {
+            // INFALLIBLE: index is 0 or 1, a valid index into the two-element
+            // bits array.
+            let bit = bits[usize::try_from(index).unwrap_or(0)];
+            // A non-inline or zero source lands the s_mov_b32 (the SOP1 literal)
+            // before the v_mov_b32 reads it, def-before-use, an inline constant
+            // moves directly. The C++ materialize_tex_const_coord appends the
+            // v_mov_b32 before that s_mov_b32, a temp read before its def that
+            // the scheduler rejects (it keeps identity order and checks legality,
+            // lg1xx_aco_scheduler.cpp:8), so this keeps the def-before-use order
+            // the C++ materialize_const_vgpr documents (lg1xx_aco_isel.cpp:429).
+            let src = if bit != 0 && is_inline_const(bit) {
+                const_operand(bit)
+            } else {
+                // 0.0 (the inline 0x80 in src0 is illegal) or non-inline: the
+                // SOP1 literal materializes to an SGPR.
+                let sgpr = self.materialize_const_sgpr(bit)?;
+                Operand::Temp {
+                    id: sgpr,
+                    class: RegClass::Sgpr,
+                }
+            };
+            let mov = self.append(Opcode::VMovB32);
+            mov.dst = Operand::Fixed {
+                phys: base + index,
+                class: RegClass::Vgpr,
+            };
+            mov.src[0] = src;
+        }
+        Some((
+            Operand::Fixed {
+                phys: base,
+                class: RegClass::Vgpr,
+            },
+            Operand::Fixed {
+                phys: base + 1,
+                class: RegClass::Vgpr,
+            },
+        ))
+    }
+
+    /// Resolve a texture coord pair, the C++ `resolve_tex_coord`
+    /// (`lg1xx_aco_isel.cpp:1614`). The historical path (an interpolated coord, or
+    /// a constant already materialized for `store_output`) is byte-identical, a
+    /// constant that was never materialized falls back to
+    /// [`Isel::materialize_tex_const_coord`]. Returns `None` when neither path
+    /// resolves the pair.
+    fn resolve_tex_coord(&mut self, coord: &nir_def) -> Option<(Operand, Operand)> {
+        // The C++ gates component 1 on component 0 with && (lg1xx_aco_isel.cpp:1617),
+        // and resolve_vgpr_operand emits, so when component 0 fails, component 1 is
+        // skipped to avoid emitting instructions the reference does not.
+        if let Some(uop) = self.resolve_vgpr_operand(coord, 0) {
+            if let Some(vop) = self.resolve_vgpr_operand(coord, 1) {
+                return Some((uop, vop));
+            }
+        }
+        let bu = def_const_bits(coord, 0)?;
+        let bv = def_const_bits(coord, 1)?;
+        self.materialize_tex_const_coord(bu, bv)
+    }
+
+    /// Emit the texture SRD content load for one unit, the C++ `emit_tex_srd`
+    /// (`lg1xx_aco_isel.cpp:786`). The image SRD 8dw lands at s[8:15] and the
+    /// sampler SRD 4dw at s[0:3], both read from the descriptor-table pointer
+    /// s[6:7], unit-relative offsets image `0x40*unit` and sampler
+    /// `0x40*unit+0x30`. The MIMG reads SRD content, not an SRD VA pointer. The
+    /// VS-VTF offsets (image `0x200`, sampler `0x230`, bases s24/s16) and the
+    /// multi-unit result pool land with their slices, this is the FS single-unit
+    /// path. Infallible, the C++ returns true unconditionally.
+    fn emit_tex_srd(&mut self, unit: u32) {
+        let img_off = FS_TEX_UNIT_STRIDE * unit;
+        let smp_off = FS_TEX_UNIT_STRIDE * unit + FS_TEX_SAMPLER_OFFSET;
+        let ld8 = self.append(Opcode::SLoadDwordx8);
+        ld8.dst = Operand::Fixed {
+            phys: FS_IMAGE_SRD_SGPR,
+            class: RegClass::Sgpr,
+        };
+        ld8.src[0] = Operand::Fixed {
+            phys: FS_DESC_TABLE_SGPR,
+            class: RegClass::Sgpr,
+        };
+        ld8.aux[0] = img_off;
+        let ld4 = self.append(Opcode::SLoadDwordx4);
+        ld4.dst = Operand::Fixed {
+            phys: FS_SAMPLER_SRD_SGPR,
+            class: RegClass::Sgpr,
+        };
+        ld4.src[0] = Operand::Fixed {
+            phys: FS_DESC_TABLE_SGPR,
+            class: RegClass::Sgpr,
+        };
+        ld4.aux[0] = smp_off;
+    }
+
+    /// Emit the unit-0 texture SRD content load once, the idempotent wrapper the
+    /// FS texture prologue and `emit_tex` call, the C++ `emit_fs_srd`
+    /// (`lg1xx_aco_isel.cpp:808`). The bytes are identical to the pre-knob form
+    /// (FS immediates 0x00/0x30). Infallible.
+    fn emit_fs_srd(&mut self) {
+        if self.fs_srd_ready {
+            return;
+        }
+        self.emit_tex_srd(0);
+        self.fs_srd_ready = true;
+    }
+
+    /// Emit the WQM epilogue and the 4x MIMG quad unroll, the C++
+    /// `emit_fs_mimg_group` (`lg1xx_aco_isel.cpp:1689`). The sequence exits
+    /// whole-quad mode (`s_and_b64 exec, exec, s[4:5]` or s[62:63] under the
+    /// exec-save knob), waits for the SRD content, saves exec to s16, runs four
+    /// `s_mov_b32 exec, mask` plus `image_sample` pairs (each running one quad
+    /// group), restores exec and waits for the MIMG result. The four image
+    /// samples carry `srsrc`=s8, `ssamp`=s0, `dmask`=0xF and `vdata`=`result_base`,
+    /// the only differences are the exec masks, whose union covers the wave32.
+    /// `reserve=true` (the multi-tex path) declares the result lanes and v0/v1 as
+    /// Fixed sources for RA precolouring, zero encoding impact, the assembler
+    /// reads only dst and aux of an `image_sample`, `reserve=false` (the
+    /// single-tex path) adds none and is byte-identical. Infallible.
+    fn emit_fs_mimg_group(&mut self, vaddr: Operand, result_base: u32, reserve: bool) {
+        let epi = self.append(Opcode::SAndB64);
+        epi.dst = Operand::Special(SpecialReg::Exec);
+        epi.src[0] = Operand::Special(SpecialReg::Exec);
+        // T-FS-MIMG-EXEC: the exec save moves to s[62:63] under the knob so
+        // s[4:5] stays the FS uniform base, the WQM prologue save and this
+        // epilogue restore read the same base, fs_exec_save_sgpr owns the pick.
+        epi.src[1] = Operand::Fixed {
+            phys: fs_exec_save_sgpr(),
+            class: RegClass::Sgpr,
+        };
+
+        let wc1 = self.append(Opcode::SWaitcnt);
+        wc1.aux[0] = 0; // wait for the SRD content (lgkmcnt)
+
+        // The closed-source compiler artifact, a redundant s16 zero before the
+        // exec save, kept byte-identical.
+        let zero = self.append(Opcode::SMovB32);
+        zero.dst = Operand::Fixed {
+            phys: FS_MIMG_PROBE_SGPR,
+            class: RegClass::Sgpr,
+        };
+        zero.src[0] = Operand::ImmI32(0);
+
+        let save = self.append(Opcode::SMovB32);
+        save.dst = Operand::Fixed {
+            phys: FS_MIMG_PROBE_SGPR,
+            class: RegClass::Sgpr,
+        };
+        save.src[0] = Operand::Special(SpecialReg::Exec);
+
+        // Each mask runs one 16-lane half-wave quad group, the four masks' union
+        // covers the wave32. The mask is a 32-bit pattern, the s_mov_b32 carries
+        // it as a signed immediate the way the C++ imm_i32 does.
+        for index in 0..4u32 {
+            let mask = self.append(Opcode::SMovB32);
+            mask.dst = Operand::Special(SpecialReg::Exec);
+            // INFALLIBLE: index is 0 to 3, a valid index into FS_MIMG_QUAD_MASKS.
+            let mask_bits = FS_MIMG_QUAD_MASKS[usize::try_from(index).unwrap_or(0)];
+            mask.src[0] = Operand::ImmI32(const_bits_to_i32(mask_bits));
+
+            let img = self.append(Opcode::ImageSample);
+            img.dst = vaddr; // vaddr = the coord base
+            img.src[0] = vaddr;
+            img.aux[0] = FS_IMAGE_SRD_SGPR; // srsrc = s8 (image SRD content)
+            img.aux[1] = FS_SAMPLER_SRD_SGPR; // ssamp = s0 (sampler SRD content)
+            img.aux[2] = 0xF; // dmask = RGBA
+            img.aux[3] = result_base; // vdata, the result base
+            if reserve {
+                // RA precolour declaration, zero encoding impact: the four MIMG
+                // each claim one result lane, the first two also pin v0/v1, the
+                // deferred-interp fixed landing spots.
+                img.src[1] = Operand::Fixed {
+                    phys: result_base + index,
+                    class: RegClass::Vgpr,
+                };
+                if index < 2 {
+                    // INFALLIBLE: index is 0 or 1 here, so 2 + index is 2 or 3,
+                    // within the four-element src array.
+                    img.src[2 + usize::try_from(index).unwrap_or(0)] = Operand::Fixed {
+                        phys: index,
+                        class: RegClass::Vgpr,
+                    };
+                }
+            }
+        }
+
+        let restore = self.append(Opcode::SMovB32);
+        restore.dst = Operand::Special(SpecialReg::Exec);
+        restore.src[0] = Operand::Fixed {
+            phys: FS_MIMG_PROBE_SGPR,
+            class: RegClass::Sgpr,
+        };
+
+        let wc2 = self.append(Opcode::SWaitcnt);
+        wc2.aux[0] = 0; // wait for the MIMG result before the exp
+    }
+
+    /// Emit a texture sample (`nir_tex`) as MIMG `image_sample`, the C++
+    /// `emit_tex` (`lg1xx_aco_isel.cpp:1748`). The coord is a vec2 (u,v) resolved
+    /// from interpolated inputs. This is the FS single-unit path: the VS-VTF
+    /// branch rejects under `vs_vtf_on` until the VS-VTF slice lands it, a VS
+    /// texture sample would otherwise fall through to this FS path, wrong for a
+    /// vertex stage. The G-MultiTex branch (`fs_multi_tex`) lands with its slice.
+    /// The bias/lod texops (`txb`, `txl`) reject by default (R3-B), the
+    /// `LG1XX_ACO_TEXBIAS=degrade` opt-in lands later. Any other texop
+    /// (`txs`, `txf_lz`, `txg`, `lod`, ...) rejects too.
+    ///
+    /// # Errors
+    ///
+    /// [`Select::VsVtfNotLanded`] under `vs_vtf_on`, the VTF branch not landed.
+    /// [`Select::UnsupportedTexOp`] for a bias/lod or other unsupported texop, and
+    /// for a coord neither [`Isel::resolve_tex_coord`] nor the constant fallback
+    /// resolves, the C++ false returns, the stderr trace tags dropped because this
+    /// crate has no stderr sink.
+    fn emit_tex(&mut self, tex: &nir_tex_instr) -> Result<(), Select> {
+        // R3-B: txb (bias) and txl (explicit lod) have no isel path, the default
+        // rejects them. The degrade policy (sample at the implicit lod, dropping
+        // the bias/lod operand) waits, no closed-source MIMG bias sample exists
+        // yet. Other texops also reject. The bias_like split mirrors the C++
+        // if/else-if (lg1xx_aco_isel.cpp:1761) and is the scaffold the degrade
+        // policy lands in, both branches reject until then.
+        let bias_like = tex.op == nir_texop_nir_texop_txb || tex.op == nir_texop_nir_texop_txl;
+        if !bias_like && tex.op != nir_texop_nir_texop_tex && tex.op != nir_texop_nir_texop_txf {
+            return Err(Select::UnsupportedTexOp(tex.op));
+        }
+        if bias_like {
+            return Err(Select::UnsupportedTexOp(tex.op));
+        }
+        // VS-VTF: the C++ takes the VTF MIMG path under vs_vtf_on
+        // (lg1xx_aco_isel.cpp:1802), a branch this port has not landed. Letting
+        // a VS texture sample fall through to the FS path below would emit the
+        // WQM epilogue, quad unroll and FS SRD offsets, wrong for a vertex
+        // stage, so reject instead. With vs_vtf_on off the FS path below is the
+        // faithful behavior, the C++ default routes a VS tex through it too.
+        if self.vs_vtf_on {
+            return Err(Select::VsVtfNotLanded);
+        }
+
+        // The coord is src[0], a vec2 (u,v). Resolving the interp coords flushes
+        // the deferred p2 (all p1 before all p2) through
+        // resolve_vgpr_operand's consumer, so by the time MIMG reads v2/v3 the J
+        // term is accumulated.
+        // SAFETY: tex.src points at num_srcs nir_tex_src elements, and a tex or
+        // txf carries the coord at src[0], so the first element is in range. The
+        // C++ reads tex->src[0].src.ssa without a num_srcs check.
+        let tex_src = unsafe { &*tex.src };
+        // SAFETY: tex_src.src.ssa is either NULL, which as_ref yields None for,
+        // or a pointer to the coord def the shader owns for as long as tex.
+        let coord = unsafe { tex_src.src.ssa.as_ref() };
+        let Some(coord) = coord else {
+            return Err(Select::UnsupportedTexOp(tex.op));
+        };
+        let (uop, _vop) = self
+            .resolve_tex_coord(coord)
+            .ok_or(Select::UnsupportedTexOp(tex.op))?;
+        // Flush the coord interps' p2 now, before the MIMG group reads them.
+        self.flush_interp_p2();
+
+        // MIMG result base: a fully-deferred interp (a diffuse) still waiting for
+        // its post-MIMG consumption sends the result to the coord base and keeps
+        // v0/v1 for the diffuse, otherwise the result lands on v0 (the m3q
+        // single-texture uv green path, 3attr FS interpolation issue A).
+        let has_deferred = self.pending_interps.iter().any(|pi| !pi.p1_emitted);
+        // The coord base must be a physical register, the MIMG vaddr and the
+        // result base read it as a number. A None or an immediate coord
+        // rejects, the C++ false return.
+        let (Operand::Fixed { phys: uop_base, .. } | Operand::Temp { id: uop_base, .. }) = uop
+        else {
+            return Err(Select::UnsupportedTexOp(tex.op));
+        };
+        let result_base = if has_deferred { uop_base } else { 0 };
+
+        // The SRD content load (idempotent, normally already emitted in the
+        // prologue so the SRD lands before the interp, matching the closed-source
+        // fs_text.bin dw[3..6] before dw[7..10]).
+        self.emit_fs_srd();
+
+        // WQM epilogue + 4x MIMG quad unroll, once per FS (the closed-source
+        // fs_text.bin dw[11..31]). The single-texture path emits one group.
+        if !self.fs_mimg_ready {
+            self.emit_fs_mimg_group(uop, result_base, false);
+            self.fs_mimg_ready = true;
+        }
+
+        // Register the tex def to the result base as a Fixed ValEntry, 0 = v0..v3
+        // (m3q), the coord base = v2..v5 (attr3 keeps v0/v1 I/J for the post-MIMG
+        // diffuse interp, 3attr FS interpolation issues A/C).
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&tex.def),
+            temp: result_base,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        });
+        Ok(())
+    }
+
+    /// Emit the FS WQM prologue, the closed-source `fs_text.bin` dw[0..1], before
+    /// the main walk. It enters whole-quad mode so the MIMG derivative and
+    /// helper-lane semantics are correct: `s_mov_b64 s[4:5], exec` saves the
+    /// original exec, `s_wqm_b64 exec, exec` makes exec the whole quad. s[4:5]
+    /// and exec are fixed hardware registers, encoded directly, not through the
+    /// RA. T-FS-WQM-SKIP and T-FS-UBO-FIX together emit the prologue only when the
+    /// FS really contains a MIMG, matching the closed no-MIMG conditionals FS
+    /// that has none, so a helper lane exp never writes an uncovered pixel. The
+    /// C++ scan (`:3800`) walks every block, the port's body is singular, so the
+    /// scan covers the one block.
+    fn fs_wqm_prologue(&mut self, func_impl: &nir_function_impl) {
+        // T-FS-UBO-FIX: the conditional form is on when LG1XX_FS_WQM_PROLOGUE
+        // starts with '0' or the UBO fix is on (the default).
+        let wqm_raw = std::env::var_os("LG1XX_FS_WQM_PROLOGUE");
+        let wqm_cond = wqm_prologue_cond_from_value(
+            wqm_raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+            fs_ubo_fix(),
+        );
+        let mut fs_has_tex_pre = false;
+        if wqm_cond {
+            for node in nir::iter_cf_nodes(func_impl) {
+                if let Some(block) = nir::as_block(node) {
+                    for instr in nir::iter_instrs(block) {
+                        if instr.type_ == nir_instr_type_nir_instr_type_tex {
+                            fs_has_tex_pre = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !wqm_cond || fs_has_tex_pre {
+            // T-FS-MIMG-EXEC: the save base matches emit_fs_mimg_group's epilogue,
+            // s[62:63] under the knob so s[4:5] stays the FS uniform base,
+            // fs_exec_save_sgpr owns the pick for both sites.
+            let sv = self.append(Opcode::SMovB64);
+            sv.dst = Operand::Fixed {
+                phys: fs_exec_save_sgpr(),
+                class: RegClass::Sgpr,
+            };
+            sv.src[0] = Operand::Special(SpecialReg::Exec);
+
+            let wqm = self.append(Opcode::SWqmB64);
+            wqm.dst = Operand::Special(SpecialReg::Exec);
+            wqm.src[0] = Operand::Special(SpecialReg::Exec);
+        }
+    }
+
+    /// Emit the FS textured/interp prologue, the closed-source `fs_text.bin`
+    /// dw[2..6], before the main walk. When the FS has an interpolation it emits
+    /// `s_mov_b32 m0, s9`, when it has a `nir_tex` it emits the unit-0 SRD content
+    /// load, so m0 and the SRD land before the interp (the closed order: m0 dw2,
+    /// SRD dw3..6, interp dw7..10). It also sets `fs_has_tex` and registers the
+    /// texture-coord interp defs into `tex_coord_defs` through
+    /// [`resolve_interp_def`], which follows the vecN/mov pack chain so both the
+    /// direct `vec2(load_interp.x, load_interp.y)` and the packed
+    /// `vec2(vec3(uv.x, uv.y, diffuse).xy)` forms are recognised, the diffuse
+    /// (`vec3.z`) not registered. The C++ scan (`:3830`) walks the start block,
+    /// the port's body is singular, so the start block is the whole body.
+    #[expect(
+        non_upper_case_globals,
+        reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ textured/interp prologue scan (lg1xx_aco_isel.cpp:3830), so the pattern names stay lowercase to match both"
+    )]
+    fn fs_textured_interp_prologue(&mut self, block: &nir_block) {
+        let fs_flat_interp = fs_flat_mode() == FsFlatMode::Interp;
+        let mut need_m0 = false;
+        let mut need_srd = false;
+        for instr in nir::iter_instrs(block) {
+            match instr.type_ {
+                nir_instr_type_nir_instr_type_intrinsic => {
+                    if let Some(intr) = nir::as_intrinsic(instr) {
+                        if intr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+                        {
+                            need_m0 = true;
+                        }
+                        // D1: a flat load_input under the interp knob also goes
+                        // through p1/p2, so it needs m0, and emit_interp fills m0
+                        // lazily, this lands it in the prologue to match the
+                        // closed m0-before-interp order.
+                        if fs_flat_interp
+                            && intr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_input
+                        {
+                            need_m0 = true;
+                        }
+                    }
+                }
+                nir_instr_type_nir_instr_type_tex => {
+                    need_srd = true;
+                    self.fs_has_tex = true;
+                    if let Some(tex) = nir::as_tex(instr) {
+                        // SAFETY: tex.src points at num_srcs nir_tex_src elements
+                        // and a tex carries the coord at src[0], so the first
+                        // element is in range. The C++ reads tex->src[0].src.ssa
+                        // without a num_srcs check.
+                        let tex_src = unsafe { &*tex.src };
+                        // SAFETY: tex_src.src.ssa is either NULL, which as_ref
+                        // yields None for, or a pointer to the coord def the
+                        // shader owns for as long as tex.
+                        let coord = unsafe { tex_src.src.ssa.as_ref() };
+                        if let Some(coord) = coord {
+                            // Register the load_interpolated_input defs that feed
+                            // the 2D coord (u, v), bounded by the coord's
+                            // component count the way the C++ loop is.
+                            let limit = u32::from(coord.num_components).min(2);
+                            for ch in 0..limit {
+                                if let Some(d) = resolve_interp_def(coord, ch) {
+                                    self.tex_coord_defs.push(std::ptr::from_ref(d));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if need_m0 {
+            self.emit_m0_setup();
+        }
+        // G-MultiTex: the multi-unit path emits the SRD load per nir_tex, so the
+        // prologue skips it. That path is deferred, fs_multi_tex is always false
+        // here, so the unit-0 load emits.
+        if need_srd {
+            self.emit_fs_srd();
         }
     }
 
@@ -1547,13 +2220,26 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
     };
     c.cur_block = c.prog.add_block();
 
+    // The FS prologues before the main walk, the C++ order: the WQM prologue
+    // (:3791), the textured/interp prologue (:3826). They emit the whole-quad
+    // exec save, m0 and the unit-0 SRD content load ahead of the interp, and set
+    // fs_has_tex and the texture-coord defs the walk's emit_interp reads. The
+    // load_uniform pre-scan (:3903) lands with the uniform slice.
+    if c.is_fs {
+        c.fs_wqm_prologue(func_impl);
+        // The C++ textured/interp prologue scans the start block (:3830), the
+        // body is singular, so the first cf node is the whole body.
+        if let Some(block) = nir::iter_cf_nodes(func_impl).find_map(nir::as_block) {
+            c.fs_textured_interp_prologue(block);
+        }
+    }
+
     // The pre-scans between the entry checks and the walk, the C++ order: the
     // load_vertex_id reservation (:3884), the VTF survey (:3913), the VS
-    // attribute layout (:3955). The load_uniform pre-scan (:3903) and the FS
-    // prologues land with the uniform and texture slices. The VTF pre-scan runs
-    // only under LG1XX_VTF, default off, and raises the mask-pool-base the
-    // allocator reads. The attribute pre-scan runs for every stage and wires
-    // attr_src_formats into the fetch the VS walk reads.
+    // attribute layout (:3955). The VTF pre-scan runs only under LG1XX_VTF,
+    // default off, and raises the mask-pool-base the allocator reads. The
+    // attribute pre-scan runs for every stage and wires attr_src_formats into the
+    // fetch the VS walk reads.
     c.prescan_load_vertex_id(func_impl);
     if !c.is_fs && vs_tex_fetch_policy() {
         c.prescan_vtf(func_impl);
@@ -1632,8 +2318,8 @@ fn select_block(c: &mut Isel, block: &nir_block) -> Result<(), Select> {
                     // as_tex returns Some. Reject defensively, no panic.
                     return Err(Select::UnsupportedInstrType(instr.type_));
                 };
-                // The C++ emit_tex (:1748) lands with the texture slice.
-                return Err(Select::UnsupportedTexOp(tex.op));
+                // The C++ emit_tex (:1748), the FS single-unit texture sample.
+                c.emit_tex(tex)?;
             }
             other => return Err(Select::UnsupportedInstrType(other)),
         }
@@ -1704,6 +2390,114 @@ fn select_alu(c: &mut Isel, alu: &nir_alu_instr) -> Result<(), Select> {
     Err(Select::UnsupportedAluOp(alu.op))
 }
 
+/// The vecN input count for a vec2..vec4 op, the enum position from vec2 plus
+/// two, vec2 two inputs, vec3 three, vec4 four. The C++ reads
+/// `nir_op_infos[alu->op].num_inputs`, but that extern static needs the linked
+/// NIR library the cargo tests lack, a `RUST_PORT.md` 6.2 watch item, so this
+/// derives the count from the enum position, the premise
+/// `the_vecn_ops_are_consecutive_for_the_num_inputs_derivation` pins. Callers
+/// gate the vec2..vec4 range, so the subtraction cannot underflow.
+#[must_use]
+fn vecn_num_inputs(op: nir_op) -> u32 {
+    op - nir_op_nir_op_vec2 + 2
+}
+
+/// Resolve coordinate channel `comp` of `def` down to the
+/// `load_interpolated_input` def that actually produces it, following the vecN
+/// and mov pack ALUs, the C++ `resolve_interp_def`
+/// (`lg1xx_aco_isel.cpp:879`). This is what the textured-FS prologue uses to
+/// register the texture-coord interps: a real GLSL packed-varying FS feeds
+/// `nir_tex` a coord that, after `nir_lower_io_to_scalar`, is
+/// `vec2 (vec3(uv.x, uv.y, diffuse)).xy`, so the vec2's sources are the vec3
+/// pack def, not the `load_interpolated_input` defs, and a single-level
+/// `coord->src[i].ssa` walk stops one level short. It mirrors
+/// `resolve_vgpr_operand`'s vecN lowering (comp to `src[comp].swizzle[0]`). A D1
+/// FS flat `load_input` under the interp knob also resolves, it goes through
+/// p1/p2 like an interp, so it can be recognised as a texture coord. Returns
+/// `None` when the channel does not resolve to an interp, a constant, an ALU
+/// result or the diffuse interp.
+///
+/// The C++ reads `nir_op_infos[alu->op].num_inputs` to bound the vecN component,
+/// but that extern static needs the linked NIR library the cargo tests lack, a
+/// `RUST_PORT.md` 6.2 watch item, so this derives the count from the enum
+/// position, the same workaround [`resolve_fetch_scalar`] uses.
+fn resolve_interp_def(def: &nir_def, comp: u32) -> Option<&nir_def> {
+    let instr = nir::def_instr(def);
+    if instr.type_ == nir_instr_type_nir_instr_type_intrinsic {
+        let lintr = nir::as_intrinsic(instr)?;
+        return (lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_interpolated_input
+            || (lintr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_input
+                && fs_flat_mode() == FsFlatMode::Interp))
+            .then_some(def);
+    }
+    if instr.type_ != nir_instr_type_nir_instr_type_alu {
+        return None;
+    }
+    let alu = nir::as_alu(instr)?;
+    if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
+        let num_inputs = vecn_num_inputs(alu.op);
+        if comp >= num_inputs {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(num_inputs) reads num_inputs nir_alu_src elements from it. For
+        // a vecN op the array holds exactly num_inputs elements (the enum position
+        // plus two), so the slice stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(usize::try_from(num_inputs).ok()?) }
+            .get(usize::try_from(comp).ok()?)?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        return resolve_interp_def(src_def, u32::from(src.swizzle[0]));
+    }
+    if alu.op == nir_op_nir_op_mov {
+        if comp >= 4 {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(1) reads the single nir_alu_src at its head. A mov carries one
+        // source, so the element stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(1) }.first()?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        let swizzle = usize::try_from(comp).ok()?;
+        return resolve_interp_def(src_def, u32::from(src.swizzle[swizzle]));
+    }
+    None
+}
+
+/// True if `def` is one of the FS texture-coordinate interps, the defs registered
+/// by the textured-FS prologue, consumed by `nir_tex`, the C++ `is_tex_coord`
+/// (`lg1xx_aco_isel.cpp:924`). [`Isel::emit_interp`] reads it to tell a texture
+/// coord (eager p1) from a diffuse (deferred p1 and p2).
+#[must_use]
+fn is_tex_coord(c: &Isel, def: &nir_def) -> bool {
+    let target = std::ptr::from_ref(def);
+    c.tex_coord_defs.iter().any(|&d| std::ptr::eq(d, target))
+}
+
+/// Turn a value-table entry into a semantic operand, component `comp` past the
+/// entry's register, the C++ `val_entry_operand` (`lg1xx_aco_isel.cpp:704`). A
+/// `Fixed` entry (a hardware-ABI register such as an FS interp result or a MIMG
+/// result) becomes a [`Operand::Fixed`], an SSA temp entry becomes an
+/// [`Operand::Temp`].
+#[must_use]
+fn val_entry_operand(v: &ValEntry, comp: u32) -> Operand {
+    let reg = v.temp + comp;
+    if v.fixed {
+        Operand::Fixed {
+            phys: reg,
+            class: v.reg_class,
+        }
+    } else {
+        Operand::Temp {
+            id: reg,
+            class: v.reg_class,
+        }
+    }
+}
+
 /// Walk the vecN pack and mov chain to resolve component `comp` of `def` to the
 /// scalar `load_input` def that actually produces that channel, the C++
 /// `resolve_fetch_scalar` (`lg1xx_aco_isel.cpp:3149`). `nir_lower_io_to_scalar`
@@ -1727,8 +2521,7 @@ fn resolve_fetch_scalar(def: &nir_def, comp: u32) -> Option<&nir_def> {
     }
     let alu = nir::as_alu(instr)?;
     if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
-        // The vecN input count is the enum position from vec2 plus two.
-        let num_inputs = alu.op - nir_op_nir_op_vec2 + 2;
+        let num_inputs = vecn_num_inputs(alu.op);
         if comp >= num_inputs {
             return None;
         }
@@ -2005,14 +2798,112 @@ fn fs_flat_mode() -> FsFlatMode {
     fs_flat_mode_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
 }
 
+/// Whether a raw environment value matches a lower-case target the way the C++
+/// `|0x20` byte trick does, the value must be exactly `target` long and every
+/// byte, OR'd with 0x20, must equal the target byte. The C++
+/// `lg1xx_fs_ubo_env_off` (`:1664`) compares "off", "no" and "false" this way,
+/// checking each character and then the terminating NUL, so the value is the
+/// exact target and nothing longer.
+#[must_use]
+fn env_value_matches_ci(v: &[u8], target: &[u8]) -> bool {
+    v.len() == target.len() && v.iter().zip(target).all(|(b, t)| (b | 0x20) == *t)
+}
+
+/// The pure parse of the `LG1XX_FS_UBO_FIX` value into the "turn off" predicate,
+/// `None` when unset. The C++ `lg1xx_fs_ubo_env_off` (`:1664`) returns false for
+/// an unset or empty value, so the UBO fix stays on, and true only for the exact
+/// strings "0", "off", "no" and "false", each case-insensitive through the
+/// `|0x20` byte trick. Bytes mirror the C++ `getenv` raw-byte read.
+#[must_use]
+fn fs_ubo_env_off_from_value(raw: Option<&[u8]>) -> bool {
+    let Some(v) = raw.filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    v == b"0"
+        || env_value_matches_ci(v, b"off")
+        || env_value_matches_ci(v, b"no")
+        || env_value_matches_ci(v, b"false")
+}
+
+/// The pure parse of the `LG1XX_FS_UBO_FIX` value, `None` when unset. The C++
+/// `lg1xx_fs_ubo_fix` (`:1674`) returns `!lg1xx_fs_ubo_env_off(...)`, the
+/// default-on shape, so only an explicit "0", "off", "no" or "false" turns the
+/// FS uniform base fix off. The value semantics live in
+/// [`fs_ubo_env_off_from_value`].
+#[must_use]
+fn fs_ubo_fix_from_value(raw: Option<&[u8]>) -> bool {
+    !fs_ubo_env_off_from_value(raw)
+}
+
+/// The FS uniform base fix for this compile, the C++ `lg1xx_fs_ubo_fix`
+/// (`:1674`). Default on: it moves the exec save to s[62:63] and gates the WQM
+/// prologue on the FS really containing a MIMG. The `var_os` read hands the parse
+/// the raw bytes the C++ `getenv` sees.
+fn fs_ubo_fix() -> bool {
+    let raw = std::env::var_os("LG1XX_FS_UBO_FIX");
+    fs_ubo_fix_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
+/// The pure parse of the `LG1XX_FS_MIMG_EXEC` value together with the UBO fix,
+/// `None` when unset. The C++ `lg1xx_fs_mimg_exec_hi` (`:1682`) returns
+/// `(mimg_ev && mimg_ev[0] && strcmp(mimg_ev, "0") != 0) || lg1xx_fs_ubo_fix()`,
+/// so the exec save moves to s[62:63] when `LG1XX_FS_MIMG_EXEC` is set to a
+/// non-empty value other than "0", or when the UBO fix is on. The two reads are
+/// independent env vars, so the UBO fix arrives as the resolved bool.
+#[must_use]
+fn fs_mimg_exec_hi_from_value(mimg_raw: Option<&[u8]>, ubo_fix: bool) -> bool {
+    let mimg_on = mimg_raw.is_some_and(|v| !v.is_empty() && v != b"0");
+    mimg_on || ubo_fix
+}
+
+/// Whether the FS exec save lives at s[62:63] for this compile, the C++
+/// `lg1xx_fs_mimg_exec_hi` (`:1682`). The WQM prologue save and the MIMG epilogue
+/// restore read the same value, so they must agree. The `var_os` reads and the
+/// value semantics live in [`fs_mimg_exec_hi_from_value`].
+fn fs_mimg_exec_hi() -> bool {
+    let mimg = std::env::var_os("LG1XX_FS_MIMG_EXEC");
+    fs_mimg_exec_hi_from_value(
+        mimg.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+        fs_ubo_fix(),
+    )
+}
+
+/// The FS exec save base for this compile. The T-FS-UBO-FIX knob defaults on,
+/// so `fs_mimg_exec_hi` is true with no env set and the effective base is the
+/// hardware-ABI s[62:63]. s[4:5] only when the UBO fix is explicitly off and
+/// `LG1XX_FS_MIMG_EXEC` is unset or "0". The WQM prologue save and the MIMG
+/// epilogue restore must read the same base, the C++ warns the two call sites
+/// stay same-source (`lg1xx_aco_isel.cpp:1679`), so this is the one owner of
+/// the selection.
+fn fs_exec_save_sgpr() -> u32 {
+    if fs_mimg_exec_hi() {
+        FS_EXEC_SAVE_HI_SGPR
+    } else {
+        FS_EXEC_SAVE_SGPR
+    }
+}
+
+/// The pure parse of the `LG1XX_FS_WQM_PROLOGUE` value together with the UBO fix,
+/// `None` when unset. The C++ WQM prologue gate (`:3797`) computes
+/// `wqm_cond = (wqm_ev && wqm_ev[0] == '0') || lg1xx_fs_ubo_fix()`, so the
+/// conditional form (emit the prologue only when the FS has a MIMG) is on when
+/// `LG1XX_FS_WQM_PROLOGUE` starts with '0' or the UBO fix is on. The prologue
+/// then emits when `!wqm_cond || fs_has_tex`, which the caller combines with the
+/// texture pre-scan.
+#[must_use]
+fn wqm_prologue_cond_from_value(wqm_raw: Option<&[u8]>, ubo_fix: bool) -> bool {
+    let wqm_zero = wqm_raw.is_some_and(|v| v.first() == Some(&b'0'));
+    wqm_zero || ubo_fix
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{
         alu_fixture, alu_vec_fixture, block, entrypoint_shader, instr, intrinsic_fixture,
         leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
-        load_interpolated_input_fixture, store_output_fixture, tex_fixture, wire_empty,
-        wire_forward,
+        load_interpolated_input_fixture, store_output_fixture, tex_coord_fixture, tex_fixture,
+        wire_empty, wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
         nir_alu_instr, nir_alu_src, nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr,
@@ -2290,8 +3181,8 @@ mod tests {
 
     #[test]
     fn select_block_rejects_a_tex_instr() {
-        // The texture emit function lands with the texture slice, so the block
-        // walk rejects a texture instruction with its tex op.
+        // select_block routes a tex instr to emit_tex, which rejects a txd (this
+        // slice emits only tex and txf) with its tex op, and the reject propagates.
         let b = block();
         let tex = tex_fixture(nir_texop_nir_texop_txd);
         wire_forward(&mut b.instr_list, &mut [&mut tex.instr.node]);
@@ -2685,6 +3576,962 @@ mod tests {
         assert_eq!(c.prog.blocks[0].instructions.len(), 0);
         assert_eq!(c.pending_interps.len(), 1);
         assert!(!c.pending_interps[0].p1_emitted);
+    }
+
+    // ---------------------------------------------------------------------
+    // Slice 7: FS texture sampling and the FS interpolation integration.
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn fs_ubo_env_off_from_value_matches_the_cpp_parse() {
+        // The pure parse of the LG1XX_FS_UBO_FIX "turn off" predicate, the C++
+        // lg1xx_fs_ubo_env_off (lg1xx_aco_isel.cpp:1664): an unset or empty
+        // value keeps the fix on (false), only the exact strings 0, off, no and
+        // false turn it off (true), each case-insensitive through the |0x20 byte
+        // trick. The negative control is dropping the |0x20 compare, which makes
+        // "OFF" read on and fails the true assertion.
+        assert!(!fs_ubo_env_off_from_value(None));
+        assert!(!fs_ubo_env_off_from_value(Some(b"")));
+        assert!(fs_ubo_env_off_from_value(Some(b"0")));
+        assert!(fs_ubo_env_off_from_value(Some(b"off")));
+        assert!(fs_ubo_env_off_from_value(Some(b"OFF")));
+        assert!(fs_ubo_env_off_from_value(Some(b"oFf")));
+        assert!(fs_ubo_env_off_from_value(Some(b"no")));
+        assert!(fs_ubo_env_off_from_value(Some(b"NO")));
+        assert!(fs_ubo_env_off_from_value(Some(b"false")));
+        assert!(fs_ubo_env_off_from_value(Some(b"FALSE")));
+        // Anything else keeps the fix on, including a prefix of an off word.
+        assert!(!fs_ubo_env_off_from_value(Some(b"1")));
+        assert!(!fs_ubo_env_off_from_value(Some(b"of")));
+        assert!(!fs_ubo_env_off_from_value(Some(b"offf")));
+        assert!(!fs_ubo_env_off_from_value(Some(b"01")));
+    }
+
+    #[test]
+    fn fs_ubo_fix_from_value_is_the_off_negation() {
+        // lg1xx_fs_ubo_fix (lg1xx_aco_isel.cpp:1674) is !lg1xx_fs_ubo_env_off,
+        // the default-on shape. Dropping the negation flips every case, failing
+        // the default-on assertion for an unset value.
+        assert!(fs_ubo_fix_from_value(None));
+        assert!(fs_ubo_fix_from_value(Some(b"")));
+        assert!(fs_ubo_fix_from_value(Some(b"1")));
+        assert!(!fs_ubo_fix_from_value(Some(b"0")));
+        assert!(!fs_ubo_fix_from_value(Some(b"off")));
+        assert!(!fs_ubo_fix_from_value(Some(b"no")));
+        assert!(!fs_ubo_fix_from_value(Some(b"false")));
+    }
+
+    #[test]
+    fn fs_mimg_exec_hi_from_value_matches_the_cpp_parse() {
+        // lg1xx_fs_mimg_exec_hi (lg1xx_aco_isel.cpp:1682):
+        // (mimg && mimg[0] && strcmp(mimg, "0") != 0) || lg1xx_fs_ubo_fix(). The
+        // exec save moves to s[62:63] when LG1XX_FS_MIMG_EXEC is a non-empty
+        // value other than "0", or when the UBO fix is on. The negative control
+        // is dropping the ubo_fix term, which makes an unset MIMG with the fix
+        // off read false and fails that assertion.
+        // MIMG on, fix irrelevant.
+        assert!(fs_mimg_exec_hi_from_value(Some(b"1"), false));
+        assert!(fs_mimg_exec_hi_from_value(Some(b"01"), false));
+        assert!(fs_mimg_exec_hi_from_value(Some(b"x"), true));
+        // MIMG "0" or empty is not on, so only the fix decides.
+        assert!(!fs_mimg_exec_hi_from_value(Some(b"0"), false));
+        assert!(fs_mimg_exec_hi_from_value(Some(b"0"), true));
+        assert!(!fs_mimg_exec_hi_from_value(Some(b""), false));
+        assert!(fs_mimg_exec_hi_from_value(Some(b""), true));
+        // MIMG unset, only the fix decides.
+        assert!(!fs_mimg_exec_hi_from_value(None, false));
+        assert!(fs_mimg_exec_hi_from_value(None, true));
+    }
+
+    #[test]
+    fn wqm_prologue_cond_from_value_matches_the_cpp_parse() {
+        // The C++ WQM prologue gate (lg1xx_aco_isel.cpp:3797):
+        // wqm_cond = (wqm && wqm[0] == '0') || lg1xx_fs_ubo_fix(). The conditional
+        // form (emit only when the FS has a MIMG) is on when
+        // LG1XX_FS_WQM_PROLOGUE starts with '0' or the UBO fix is on. The negative
+        // control is checking wqm[0] == '0' as the whole string "0", which makes
+        // "01" read on and fails that assertion.
+        assert!(wqm_prologue_cond_from_value(Some(b"0"), false));
+        assert!(wqm_prologue_cond_from_value(Some(b"01"), false));
+        assert!(wqm_prologue_cond_from_value(Some(b"0reject"), false));
+        assert!(wqm_prologue_cond_from_value(None, true));
+        assert!(wqm_prologue_cond_from_value(Some(b"1"), true));
+        // A leading non-'0' with the fix off is the unconditional form.
+        assert!(!wqm_prologue_cond_from_value(None, false));
+        assert!(!wqm_prologue_cond_from_value(Some(b"1"), false));
+        assert!(!wqm_prologue_cond_from_value(Some(b""), false));
+        assert!(!wqm_prologue_cond_from_value(Some(b"reject"), false));
+    }
+
+    #[test]
+    fn emit_tex_srd_emits_the_image_and_sampler_srd_loads() {
+        // emit_tex_srd (lg1xx_aco_isel.cpp:786): the image SRD 8dw s_load_dwordx8
+        // to s[8:15] at offset 0x40*unit and the sampler SRD 4dw
+        // s_load_dwordx4 to s[0:3] at 0x40*unit+0x30, both read from the
+        // descriptor-table pointer s[6:7]. Dropping either load shortens the
+        // sequence and fails the length and opcode assertions.
+        let mut c = ctx_with_block();
+        c.emit_tex_srd(0);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx8);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Fixed {
+                phys: FS_IMAGE_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(
+            instrs[0].src[0],
+            Operand::Fixed {
+                phys: FS_DESC_TABLE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[0].aux[0], 0); // image offset 0x40*0
+        assert_eq!(instrs[1].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Fixed {
+                phys: FS_SAMPLER_SRD_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(
+            instrs[1].src[0],
+            Operand::Fixed {
+                phys: FS_DESC_TABLE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].aux[0], FS_TEX_SAMPLER_OFFSET); // sampler offset 0x30
+        // A unit-1 load shifts both offsets by one stride, 0x40 and 0x70.
+        let mut c1 = ctx_with_block();
+        c1.emit_tex_srd(1);
+        let u1 = &c1.prog.blocks[0].instructions;
+        assert_eq!(u1[0].aux[0], FS_TEX_UNIT_STRIDE);
+        assert_eq!(u1[1].aux[0], FS_TEX_UNIT_STRIDE + FS_TEX_SAMPLER_OFFSET);
+    }
+
+    #[test]
+    fn emit_fs_srd_is_idempotent_and_unit_zero() {
+        // emit_fs_srd (lg1xx_aco_isel.cpp:808) is the idempotent unit-0 wrapper,
+        // the FS texture prologue and emit_tex call. A second call emits nothing.
+        // Dropping the fs_srd_ready guard emits a second pair and fails the count.
+        let mut c = ctx_with_block();
+        c.emit_fs_srd();
+        c.emit_fs_srd();
+        c.emit_fs_srd();
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert!(c.fs_srd_ready);
+    }
+
+    #[test]
+    fn emit_fs_mimg_group_emits_the_full_single_tex_sequence() {
+        // emit_fs_mimg_group (lg1xx_aco_isel.cpp:1689), reserve=false, the
+        // single-tex path: the s_and_b64 WQM epilogue, the SRD waitcnt, the s16
+        // zero and exec save, four s_mov_b32 exec plus image_sample pairs, the
+        // exec restore and the result waitcnt, 14 instructions. The save base
+        // follows the MIMG exec knob, so this pins LG1XX_FS_MIMG_EXEC=1 under the
+        // lock for the s[62:63] save. Dropping the epilogue or collapsing the
+        // quad unroll changes the length and fails the assertions.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the knob tests, and this pure-Rust test process
+        // reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_FS_MIMG_EXEC", "1");
+        }
+        let mut c = ctx_with_block();
+        let vaddr = Operand::Fixed {
+            phys: 2,
+            class: RegClass::Vgpr,
+        };
+        c.emit_fs_mimg_group(vaddr, 0, false);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 14);
+        // The WQM epilogue exits whole-quad mode, the save base is s[62:63].
+        assert_eq!(instrs[0].opcode, Opcode::SAndB64);
+        assert_eq!(instrs[0].dst, Operand::Special(SpecialReg::Exec));
+        assert_eq!(instrs[0].src[0], Operand::Special(SpecialReg::Exec));
+        assert_eq!(
+            instrs[0].src[1],
+            Operand::Fixed {
+                phys: FS_EXEC_SAVE_HI_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].opcode, Opcode::SWaitcnt);
+        assert_eq!(instrs[1].aux[0], 0);
+        // The closed-source artifact, a redundant s16 zero before the exec save.
+        assert_eq!(instrs[2].opcode, Opcode::SMovB32);
+        assert_eq!(
+            instrs[2].dst,
+            Operand::Fixed {
+                phys: FS_MIMG_PROBE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[2].src[0], Operand::ImmI32(0));
+        assert_eq!(instrs[3].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[3].src[0], Operand::Special(SpecialReg::Exec));
+        // Four mask plus image_sample pairs, the masks in wave32-union order.
+        let masks = [
+            const_bits_to_i32(0xf000_f000),
+            const_bits_to_i32(0x0f00_0f00),
+            const_bits_to_i32(0x00f0_00f0),
+            const_bits_to_i32(0x000f_000f),
+        ];
+        for (pair, mask) in masks.iter().enumerate() {
+            let mov = &instrs[4 + pair * 2];
+            let img = &instrs[5 + pair * 2];
+            assert_eq!(mov.opcode, Opcode::SMovB32);
+            assert_eq!(mov.dst, Operand::Special(SpecialReg::Exec));
+            assert_eq!(mov.src[0], Operand::ImmI32(*mask));
+            assert_eq!(img.opcode, Opcode::ImageSample);
+            assert_eq!(img.dst, vaddr);
+            assert_eq!(img.src[0], vaddr);
+            assert_eq!(img.aux[0], FS_IMAGE_SRD_SGPR); // srsrc = s8
+            assert_eq!(img.aux[1], FS_SAMPLER_SRD_SGPR); // ssamp = s0
+            assert_eq!(img.aux[2], 0xF); // dmask RGBA
+            assert_eq!(img.aux[3], 0); // vdata = result_base
+            // reserve=false adds no src declarations past src[0].
+            assert_eq!(img.src[1], Operand::None);
+        }
+        // The exec restore and the result waitcnt.
+        assert_eq!(instrs[12].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[12].dst, Operand::Special(SpecialReg::Exec));
+        assert_eq!(
+            instrs[12].src[0],
+            Operand::Fixed {
+                phys: FS_MIMG_PROBE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[13].opcode, Opcode::SWaitcnt);
+        assert_eq!(instrs[13].aux[0], 0);
+        // SAFETY: the key is a 'static str, the lock still guards the window, and
+        // the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_MIMG_EXEC");
+        }
+    }
+
+    #[test]
+    fn emit_fs_mimg_group_reserve_declares_the_result_lanes() {
+        // reserve=true (the multi-tex path) declares each image_sample's result
+        // lane and the first two v0/v1 as Fixed sources for RA precolouring, the
+        // C++ (lg1xx_aco_isel.cpp:1725-1731). Zero encoding impact, the assembler reads
+        // only dst and aux. Dropping the declarations leaves src[1] None and fails
+        // the assertions. The instruction count is identical to reserve=false.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the knob tests, and this pure-Rust test process
+        // reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_FS_MIMG_EXEC", "1");
+        }
+        let mut c = ctx_with_block();
+        let vaddr = Operand::Fixed {
+            phys: 2,
+            class: RegClass::Vgpr,
+        };
+        c.emit_fs_mimg_group(vaddr, 4, true);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 14);
+        for pair in 0..4 {
+            let img = &instrs[5 + pair * 2];
+            // Each MIMG claims one result lane at result_base + pair.
+            assert_eq!(
+                img.src[1],
+                Operand::Fixed {
+                    phys: 4 + u32::try_from(pair).expect("the pair index fits a u32"),
+                    class: RegClass::Vgpr
+                }
+            );
+            // The first two also pin v0 and v1, the deferred-interp spots.
+            if pair < 2 {
+                assert_eq!(
+                    img.src[2 + pair],
+                    Operand::Fixed {
+                        phys: u32::try_from(pair).expect("the pair index fits a u32"),
+                        class: RegClass::Vgpr
+                    }
+                );
+            }
+        }
+        // The last two MIMG leave src[2] and src[3] unclaimed.
+        assert_eq!(instrs[9].src[2], Operand::None);
+        assert_eq!(instrs[9].src[3], Operand::None);
+        assert_eq!(instrs[11].src[2], Operand::None);
+        assert_eq!(instrs[11].src[3], Operand::None);
+        // SAFETY: the key is a 'static str, the lock still guards the window, and
+        // the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_MIMG_EXEC");
+        }
+    }
+
+    #[test]
+    fn materialize_tex_const_coord_lands_an_inline_pair() {
+        // materialize_tex_const_coord (lg1xx_aco_isel.cpp:1580), the R8 path. Two
+        // inline constants move directly with v_mov_b32, the pair lands on two
+        // Fixed physical registers at or above v2 so the barycentric v0/v1 stay
+        // reserved. Dropping the next_vgpr raise lets the pair land on v0/v1 and
+        // fails the base assertion.
+        let mut c = ctx_with_block();
+        let (u, v) = c
+            .materialize_tex_const_coord(0x3f80_0000, 0x4000_0000)
+            .expect("the inline pair materializes");
+        assert_eq!(
+            u,
+            Operand::Fixed {
+                phys: FS_INTERP_RESULT_VGPR,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            v,
+            Operand::Fixed {
+                phys: FS_INTERP_RESULT_VGPR + 1,
+                class: RegClass::Vgpr
+            }
+        );
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::VMovB32);
+        assert_eq!(instrs[0].dst, u);
+        assert_eq!(instrs[0].src[0], const_operand(0x3f80_0000));
+        assert_eq!(instrs[1].dst, v);
+        assert_eq!(instrs[1].src[0], const_operand(0x4000_0000));
+        assert_eq!(c.next_vgpr, FS_INTERP_RESULT_VGPR + 2);
+    }
+
+    #[test]
+    fn materialize_tex_const_coord_zero_and_non_inline_use_sgpr() {
+        // An inline 0 (an inline 0x80 in src0 is illegal) and a non-inline constant
+        // go through s_mov_b32 (the SOP1 literal) plus v_mov_b32 v, s, the C++
+        // (lg1xx_aco_isel.cpp:1596). Treating a zero as inline emits a v_mov imm
+        // and fails the SGPR source assertion.
+        let mut c = ctx_with_block();
+        // 0x4049_0fdb is the float 1.25f, a non-inline constant, and 0 is the
+        // zero the inline path must reject.
+        let (u, v) = c
+            .materialize_tex_const_coord(0, 0x4049_0fdb)
+            .expect("the zero and non-inline pair materializes");
+        let instrs = &c.prog.blocks[0].instructions;
+        // Each source materializes its SGPR before the v_mov reads it, so the
+        // stream interleaves s_mov, v_mov, s_mov, v_mov.
+        assert_eq!(instrs.len(), 4);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32); // materialize 0 to an SGPR
+        assert_eq!(instrs[1].opcode, Opcode::VMovB32); // u <- that SGPR
+        assert_eq!(instrs[1].dst, u);
+        assert!(matches!(
+            instrs[1].src[0],
+            Operand::Temp {
+                class: RegClass::Sgpr,
+                ..
+            }
+        ));
+        assert_eq!(instrs[2].opcode, Opcode::SMovB32); // materialize 1.25f
+        assert_eq!(instrs[3].opcode, Opcode::VMovB32); // v <- that SGPR
+        assert_eq!(instrs[3].dst, v);
+        assert!(matches!(
+            instrs[3].src[0],
+            Operand::Temp {
+                class: RegClass::Sgpr,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn materialize_tex_const_coord_rejects_on_overflow() {
+        // A register bound reached returns None, the C++ "spill unsupported"
+        // (lg1xx_aco_isel.cpp:1587). Seeding next_vgpr at MAX_REGS-1 makes base
+        // MAX_REGS-1 and base+1 MAX_REGS, past the bound. Dropping the bound check
+        // returns Some and fails the None assertion.
+        let mut c = ctx_with_block();
+        c.next_vgpr = MAX_REGS - 1;
+        assert!(
+            c.materialize_tex_const_coord(0x3f80_0000, 0x4000_0000)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resolve_interp_def_reads_an_interp_directly() {
+        // resolve_interp_def (lg1xx_aco_isel.cpp:879) bottoms out at a
+        // load_interpolated_input def and returns it unchanged. A load_const has
+        // no interp chain and rejects. Dropping the intrinsic arm returns None and
+        // fails the Some assertion.
+        let intr = load_interpolated_input_fixture(0, 0);
+        let def = std::ptr::from_mut(&mut intr.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        let got = unsafe { resolve_interp_def(&*def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(def.cast_const()));
+        let lc = load_const_fixture(&[0x1111_1111]);
+        let lc_def = std::ptr::from_mut(&mut lc.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        assert!(unsafe { resolve_interp_def(&*lc_def, 0) }.is_none());
+    }
+
+    #[test]
+    fn resolve_interp_def_follows_a_vec2_pack() {
+        // A vec2 coord packs two load_interpolated_input defs, resolve_interp_def
+        // recurses into src[comp] with the source's swizzle and bottoms out at the
+        // interp (lg1xx_aco_isel.cpp:908). Dropping the vecN arm returns None and
+        // fails the Some assertions.
+        let lo = load_interpolated_input_fixture(0, 0);
+        let hi = load_interpolated_input_fixture(0, 1);
+        let lo_def = std::ptr::from_mut(&mut lo.def);
+        let hi_def = std::ptr::from_mut(&mut hi.def);
+        let pack = alu_vec_fixture(nir_op_nir_op_vec2, &[lo_def, hi_def], 0);
+        let pack_def = std::ptr::from_mut(&mut pack.def);
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        let resolved_lo = unsafe { resolve_interp_def(&*pack_def, 0) };
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        let resolved_hi = unsafe { resolve_interp_def(&*pack_def, 1) };
+        assert_eq!(
+            resolved_lo.map(std::ptr::from_ref),
+            Some(lo_def.cast_const())
+        );
+        assert_eq!(
+            resolved_hi.map(std::ptr::from_ref),
+            Some(hi_def.cast_const())
+        );
+    }
+
+    #[test]
+    fn resolve_interp_def_rejects_a_const_pack() {
+        // A vec2 of load_consts has no interp chain, the recursion bottoms out at a
+        // load_const and rejects (lg1xx_aco_isel.cpp:901). Following a const pack as
+        // an interp chain returns Some and fails the None assertion.
+        let one = load_const_fixture(&[0x1111_1111]);
+        let two = load_const_fixture(&[0x2222_2222]);
+        let const_pack = alu_vec_fixture(
+            nir_op_nir_op_vec2,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let const_pack_def = std::ptr::from_mut(&mut const_pack.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        assert!(unsafe { resolve_interp_def(&*const_pack_def, 0) }.is_none());
+    }
+
+    #[test]
+    fn resolve_interp_def_follows_a_mov_swizzle() {
+        // A mov repacks one source, resolve_interp_def reads src[0] and recurses
+        // with swizzle[comp] (lg1xx_aco_isel.cpp:918). A mov over an interp
+        // resolves to that interp. Dropping the mov arm returns None and fails the
+        // Some assertion.
+        let interp = load_interpolated_input_fixture(0, 0);
+        let interp_def = std::ptr::from_mut(&mut interp.def);
+        let mov = alu_vec_fixture(nir_op_nir_op_mov, &[interp_def], 0);
+        let mov_def = std::ptr::from_mut(&mut mov.def);
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        let got = unsafe { resolve_interp_def(&*mov_def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(interp_def.cast_const()));
+    }
+
+    #[test]
+    fn resolve_interp_def_rejects_an_out_of_range_component() {
+        // A vec2 has two inputs, component 2 is past the bound the enum-position
+        // count gives (lg1xx_aco_isel.cpp:908), so it rejects before the recursion.
+        // An off-by-one count (vec2 reading three inputs) reads src[2] out of the
+        // two-element array and fails the None assertion.
+        let u = load_interpolated_input_fixture(0, 0);
+        let v = load_interpolated_input_fixture(0, 1);
+        let u_def = std::ptr::from_mut(&mut u.def);
+        let v_def = std::ptr::from_mut(&mut v.def);
+        let vec2 = alu_vec_fixture(nir_op_nir_op_vec2, &[u_def, v_def], 0);
+        let vec2_def = std::ptr::from_mut(&mut vec2.def);
+        // SAFETY: the fixtures leak, so the def pointer stays valid.
+        assert!(unsafe { resolve_interp_def(&*vec2_def, 2) }.is_none());
+    }
+
+    #[test]
+    fn resolve_interp_def_reads_a_flat_load_under_the_interp_knob() {
+        // A flat load_input resolves only under the interp knob, the C++
+        // (lg1xx_aco_isel.cpp:895-896). The default is Interp, so this test holds
+        // ENV_KNOB_LOCK and clears the knob to pin it. Dropping the load_input
+        // carve-out returns None and fails the Some assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this mutation
+        // against the knob-flipping tests, and this pure-Rust test process reaches
+        // the environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+        let flat = load_input_fixture(0, 0);
+        let flat_def = std::ptr::from_mut(&mut flat.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        let got = unsafe { resolve_interp_def(&*flat_def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(flat_def.cast_const()));
+    }
+
+    #[test]
+    fn is_tex_coord_matches_the_registered_defs() {
+        // is_tex_coord (lg1xx_aco_isel.cpp:924) compares the def against the
+        // registered tex_coord_defs by address. An unregistered def is not a coord.
+        // Returning true unconditionally fails the false assertion.
+        let mut c = ctx_with_block();
+        let a = load_interpolated_input_fixture(0, 0);
+        let b = load_interpolated_input_fixture(0, 1);
+        let a_def = std::ptr::from_mut(&mut a.def);
+        let b_def = std::ptr::from_mut(&mut b.def);
+        c.tex_coord_defs.push(a_def);
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        assert!(is_tex_coord(&c, unsafe { &*a_def }));
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        assert!(!is_tex_coord(&c, unsafe { &*b_def }));
+    }
+
+    #[test]
+    fn val_entry_operand_reads_fixed_and_temp() {
+        // val_entry_operand (lg1xx_aco_isel.cpp:704) adds the component past the
+        // entry's register, a Fixed entry becomes Operand::Fixed and an SSA temp
+        // entry Operand::Temp. Flipping the fixed flag swaps the variant and fails.
+        let fixed = ValEntry {
+            def: std::ptr::null(),
+            temp: 2,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        };
+        let temp = ValEntry {
+            def: std::ptr::null(),
+            temp: 3,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        };
+        assert_eq!(
+            val_entry_operand(&fixed, 0),
+            Operand::Fixed {
+                phys: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            val_entry_operand(&fixed, 2),
+            Operand::Fixed {
+                phys: 4,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            val_entry_operand(&temp, 1),
+            Operand::Temp {
+                id: 4,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_tex_rejects_bias_and_lod() {
+        // R3-B: txb (bias) and txl (explicit lod) have no isel path, the default
+        // rejects them (lg1xx_aco_isel.cpp:1763), and so does a txd, which has no
+        // coord path in this slice. The coord is a real constant so dropping the
+        // reject emits an MIMG and returns Ok, a clean failure of the Err assertion,
+        // rather than reading a null coord.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let txb = tex_coord_fixture(nir_texop_nir_texop_txb, coord_def);
+        assert_eq!(
+            c.emit_tex(txb),
+            Err(Select::UnsupportedTexOp(nir_texop_nir_texop_txb))
+        );
+        let txl = tex_coord_fixture(nir_texop_nir_texop_txl, coord_def);
+        assert_eq!(
+            c.emit_tex(txl),
+            Err(Select::UnsupportedTexOp(nir_texop_nir_texop_txl))
+        );
+        let txd = tex_fixture(nir_texop_nir_texop_txd);
+        assert_eq!(
+            c.emit_tex(txd),
+            Err(Select::UnsupportedTexOp(nir_texop_nir_texop_txd))
+        );
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn emit_tex_rejects_a_vs_tex_under_vtf() {
+        // The C++ emit_tex branches to the VTF MIMG path under vs_vtf_on
+        // (lg1xx_aco_isel.cpp:1802), a branch this port has not landed. A VS
+        // texture sample under the VTF knob must reject instead of falling
+        // through to the FS path, whose WQM epilogue, quad unroll and FS SRD
+        // offsets are wrong for a vertex stage. The coord is a real constant so
+        // dropping the reject emits an MIMG and returns Ok, a clean failure of
+        // the Err assertion.
+        let mut c = ctx_with_block();
+        c.vs_vtf_on = true;
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        assert_eq!(c.emit_tex(tex), Err(Select::VsVtfNotLanded));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn emit_tex_emits_the_mimg_group_and_registers_the_def() {
+        // The FS single-unit emit_tex (lg1xx_aco_isel.cpp:1748) with a constant
+        // coord: resolve_tex_coord materializes the u,v pair, emit_fs_srd loads the
+        // unit-0 SRD, emit_fs_mimg_group runs once behind fs_mimg_ready, and the tex
+        // def registers as a Fixed ValEntry at result_base, v0 with no deferred
+        // interp. Dropping the MIMG group or the registration fails the assertions.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        assert_eq!(c.emit_tex(tex), Ok(()));
+        assert!(c.fs_srd_ready);
+        assert!(c.fs_mimg_ready);
+        // The four MIMG image samples, the quad unroll, and the SRD content loads.
+        let block = &c.prog.blocks[0].instructions;
+        assert_eq!(
+            block
+                .iter()
+                .filter(|i| i.opcode == Opcode::ImageSample)
+                .count(),
+            4
+        );
+        assert!(block.iter().any(|i| i.opcode == Opcode::SLoadDwordx8));
+        assert!(block.iter().any(|i| i.opcode == Opcode::SLoadDwordx4));
+        // The tex def registers as a Fixed ValEntry at result_base 0.
+        assert_eq!(c.vals.len(), 1);
+        assert!(c.vals[0].fixed);
+        assert_eq!(c.vals[0].temp, 0);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+        assert!(std::ptr::eq(c.vals[0].def, std::ptr::from_ref(&tex.def)));
+    }
+
+    #[test]
+    fn emit_tex_result_base_is_v0_without_a_deferred_interp() {
+        // Without a deferred interp the MIMG result lands on v0, the m3q
+        // single-texture path (lg1xx_aco_isel.cpp:1861-1867). Seeding next_vgpr at 3
+        // still, the const coord materializes to temp 3 but result_base is 0.
+        // Collapsing result_base to the coord base always fails this.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.next_vgpr = 3;
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        assert_eq!(c.emit_tex(tex), Ok(()));
+        assert_eq!(c.vals[0].temp, 0);
+        assert!(c.pending_interps.is_empty());
+    }
+
+    #[test]
+    fn emit_tex_result_base_keeps_v0_v1_for_a_deferred_interp() {
+        // A fully-deferred interp (a diffuse) pending sends the MIMG result to the
+        // coord base instead of v0, keeping v0/v1 for the post-MIMG diffuse (the
+        // C++ result_base logic, lg1xx_aco_isel.cpp:1861-1867). Seeding next_vgpr at 3
+        // makes the const coord materialize to temp 3, so result_base is 3 with a
+        // deferred interp. Collapsing the two to always-0 fails this.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.next_vgpr = 3;
+        c.pending_interps.push(PendingInterp {
+            def: std::ptr::null(),
+            attr: 0,
+            chan: 0,
+            phys: 0,
+            p1_emitted: false,
+        });
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        assert_eq!(c.emit_tex(tex), Ok(()));
+        // result_base is the coord base 3, not v0, and the deferred interp stays.
+        assert_eq!(c.vals[0].temp, 3);
+        assert_eq!(c.pending_interps.len(), 1);
+        assert!(!c.pending_interps[0].p1_emitted);
+    }
+
+    #[test]
+    fn fs_wqm_prologue_emits_for_an_fs_with_a_tex() {
+        // The WQM prologue (lg1xx_aco_isel.cpp:3791) saves exec with s_mov_b64 then
+        // enters whole-quad mode with s_wqm_b64, and under the UBO fix (default on)
+        // it emits only when the FS has a nir_tex. This pins the default knobs and
+        // builds an FS with a tex. Dropping the prologue emits nothing and fails the
+        // count.
+        let _lock = lock_env_knobs();
+        // The knob vars are process-global, this clears the three the WQM prologue
+        // and the MIMG exec read so the test pins the default. ENV_KNOB_LOCK
+        // serializes the mutation against the knob tests.
+        for key in [
+            "LG1XX_FS_UBO_FIX",
+            "LG1XX_FS_MIMG_EXEC",
+            "LG1XX_FS_WQM_PROLOGUE",
+        ] {
+            // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this
+            // mutation against the knob tests, and this pure-Rust test process
+            // reaches the environment only through std::env.
+            unsafe {
+                std::env::remove_var(key);
+            }
+        }
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let tex = tex_fixture(nir_texop_nir_texop_tex);
+        wire_forward(&mut b.instr_list, &mut [&mut tex.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.fs_wqm_prologue(impl_);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB64);
+        // The exec save lands in the SGPR pair the MIMG exec knob picks, s[62:63]
+        // under the default (the UBO fix on), src is exec.
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Fixed {
+                phys: FS_EXEC_SAVE_HI_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[0].src[0], Operand::Special(SpecialReg::Exec));
+        assert_eq!(instrs[1].opcode, Opcode::SWqmB64);
+        assert_eq!(instrs[1].dst, Operand::Special(SpecialReg::Exec));
+    }
+
+    #[test]
+    fn fs_wqm_prologue_skips_a_texless_fs_under_the_ubo_fix() {
+        // Under the UBO fix (default on) the WQM prologue is conditional, it emits
+        // only when the FS has a nir_tex (lg1xx_aco_isel.cpp:3799-3805). A texless FS
+        // emits nothing, matching the closed no-MIMG conditionals FS that has none.
+        // Dropping the fs_has_tex gate emits the prologue for a texless FS and fails
+        // the count.
+        let _lock = lock_env_knobs();
+        // The knob vars are process-global, this clears the three the WQM prologue
+        // and the MIMG exec read so the test pins the default. ENV_KNOB_LOCK
+        // serializes the mutation against the knob tests.
+        for key in [
+            "LG1XX_FS_UBO_FIX",
+            "LG1XX_FS_MIMG_EXEC",
+            "LG1XX_FS_WQM_PROLOGUE",
+        ] {
+            // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this
+            // mutation against the knob tests, and this pure-Rust test process
+            // reaches the environment only through std::env.
+            unsafe {
+                std::env::remove_var(key);
+            }
+        }
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let lc = load_const_fixture(&[0x1111_1111]);
+        wire_forward(&mut b.instr_list, &mut [&mut lc.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let mut c = ctx_with_block();
+        c.fs_wqm_prologue(impl_);
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn fs_textured_interp_prologue_lands_m0_and_srd() {
+        // The textured/interp prologue (lg1xx_aco_isel.cpp:3826): an FS block with a
+        // load_interpolated_input emits m0, and with a nir_tex emits the unit-0 SRD
+        // content load and sets fs_has_tex, m0 landing before the SRD. Dropping the
+        // m0 or SRD emission fails the count and order assertions.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this mutation
+        // against the knob tests, and this pure-Rust test process reaches the
+        // environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+        let b = block();
+        let interp = load_interpolated_input_fixture(0, 0);
+        let coord = load_const_fixture(&[0x3f80_0000, 0x3f00_0000]);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [&mut interp.instr.node, &mut tex.instr.node],
+        );
+        let mut c = ctx_with_block();
+        c.fs_textured_interp_prologue(b);
+        assert!(c.fs_has_tex);
+        let instrs = &c.prog.blocks[0].instructions;
+        // m0 (s_mov_b32 m0, s9) then the SRD pair, m0 before the SRD.
+        assert_eq!(instrs.len(), 3);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[0].dst, Operand::Special(SpecialReg::M0));
+        assert_eq!(instrs[1].opcode, Opcode::SLoadDwordx8);
+        assert_eq!(instrs[2].opcode, Opcode::SLoadDwordx4);
+    }
+
+    #[test]
+    fn fs_textured_interp_prologue_registers_the_coord_interps() {
+        // The prologue registers the texture coord interp defs into tex_coord_defs
+        // through resolve_interp_def, which follows the vec2 pack to the two
+        // load_interpolated_input sources (lg1xx_aco_isel.cpp:3856-3862). Dropping the
+        // registration leaves tex_coord_defs empty and is_tex_coord fails.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this mutation
+        // against the knob tests, and this pure-Rust test process reaches the
+        // environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_FS_FLAT_INTERP");
+        }
+        let b = block();
+        let lo = load_interpolated_input_fixture(0, 0);
+        let hi = load_interpolated_input_fixture(0, 1);
+        let lo_def = std::ptr::from_mut(&mut lo.def);
+        let hi_def = std::ptr::from_mut(&mut hi.def);
+        let coord = alu_vec_fixture(nir_op_nir_op_vec2, &[lo_def, hi_def], 0);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        let tex = tex_coord_fixture(nir_texop_nir_texop_tex, coord_def);
+        wire_forward(&mut b.instr_list, &mut [&mut tex.instr.node]);
+        let mut c = ctx_with_block();
+        c.fs_textured_interp_prologue(b);
+        assert_eq!(c.tex_coord_defs.len(), 2);
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        assert!(is_tex_coord(&c, unsafe { &*lo_def }));
+        // SAFETY: the fixtures leak, so the def pointers stay valid.
+        assert!(is_tex_coord(&c, unsafe { &*hi_def }));
+    }
+
+    #[test]
+    fn emit_interp_defers_a_diffuse_in_a_textured_fs() {
+        // In a textured FS an interp that is not a texture coord is a diffuse, fully
+        // deferred past the WQM epilogue and the MIMG (lg1xx_aco_isel.cpp:976): it
+        // takes phys 0, p1_emitted false, and emits no p1 now. A texture coord stays
+        // eager. Dropping the deferral emits a p1 on v2 and fails the assertions.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.fs_has_tex = true;
+        let diffuse = load_interpolated_input_fixture(3, 1);
+        assert_eq!(select_intrinsic(&mut c, diffuse), Ok(()));
+        // m0 only, no p1, the pending interp deferred on phys 0.
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 1);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(instrs[0].dst, Operand::Special(SpecialReg::M0));
+        assert_eq!(c.pending_interps.len(), 1);
+        assert!(!c.pending_interps[0].p1_emitted);
+        assert_eq!(c.pending_interps[0].phys, 0);
+        // A texture coord stays eager even in a textured FS.
+        let mut c2 = ctx_with_block();
+        c2.is_fs = true;
+        c2.fs_has_tex = true;
+        let coord = load_interpolated_input_fixture(0, 0);
+        let coord_def = std::ptr::from_mut(&mut coord.def);
+        c2.tex_coord_defs.push(coord_def);
+        assert_eq!(select_intrinsic(&mut c2, coord), Ok(()));
+        // m0 + p1, eager on v2.
+        let instrs2 = &c2.prog.blocks[0].instructions;
+        assert_eq!(instrs2.len(), 2);
+        assert_eq!(instrs2[1].opcode, Opcode::InterpP1);
+        assert!(c2.pending_interps[0].p1_emitted);
+    }
+
+    #[test]
+    fn resolve_vgpr_operand_emits_a_deferred_p1_at_the_consumer() {
+        // A fully-deferred interp (a diffuse) emits its p1 when its consumer
+        // resolves it, after the MIMG for the textured path (lg1xx_aco_isel.cpp:1501).
+        // Seeding a deferred pending interp and resolving its def emits the p1 now
+        // and flips p1_emitted. A textured FS leaves p2 pending. Dropping the
+        // consumer emit leaves the p1 out and fails.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.fs_has_tex = true;
+        let diffuse = load_interpolated_input_fixture(3, 1);
+        let diffuse_def = std::ptr::from_mut(&mut diffuse.def);
+        c.pending_interps.push(PendingInterp {
+            def: diffuse_def,
+            attr: 3,
+            chan: 1,
+            phys: 0,
+            p1_emitted: false,
+        });
+        c.vals.push(ValEntry {
+            def: diffuse_def,
+            temp: 0,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        });
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        let op = c.resolve_vgpr_operand(unsafe { &*diffuse_def }, 0);
+        assert_eq!(
+            op,
+            Some(Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr
+            })
+        );
+        // The p1 was emitted with the pending entry's attr and chan, the p2 stays.
+        let block = &c.prog.blocks[0].instructions;
+        assert_eq!(
+            block
+                .iter()
+                .filter(|i| i.opcode == Opcode::InterpP1)
+                .count(),
+            1
+        );
+        assert_eq!(
+            block
+                .iter()
+                .filter(|i| i.opcode == Opcode::InterpP2)
+                .count(),
+            0
+        );
+        assert!(c.pending_interps[0].p1_emitted);
+    }
+
+    #[test]
+    fn resolve_vgpr_operand_flushes_p2_in_a_non_textured_fs() {
+        // A non-textured FS keeps the historical order, flushing p2 at the consumer
+        // so the J term is live before it (lg1xx_aco_isel.cpp:1513). Seeding an eager
+        // pending interp (p1 out) in a non-textured FS and resolving its def emits
+        // the p2 and consumes the entry. Dropping the flush leaves it out and fails.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.fs_has_tex = false;
+        let interp = load_interpolated_input_fixture(0, 0);
+        let interp_def = std::ptr::from_mut(&mut interp.def);
+        c.pending_interps.push(PendingInterp {
+            def: interp_def,
+            attr: 0,
+            chan: 0,
+            phys: 2,
+            p1_emitted: true,
+        });
+        c.vals.push(ValEntry {
+            def: interp_def,
+            temp: 2,
+            reg_class: RegClass::Vgpr,
+            fixed: true,
+        });
+        // SAFETY: the fixture leaks, so the def pointer stays valid.
+        let op = c.resolve_vgpr_operand(unsafe { &*interp_def }, 0);
+        assert_eq!(
+            op,
+            Some(Operand::Fixed {
+                phys: 2,
+                class: RegClass::Vgpr
+            })
+        );
+        // The p2 was emitted and the pending consumed.
+        let block = &c.prog.blocks[0].instructions;
+        assert_eq!(
+            block
+                .iter()
+                .filter(|i| i.opcode == Opcode::InterpP2)
+                .count(),
+            1
+        );
+        assert!(c.pending_interps.is_empty());
     }
 
     #[test]

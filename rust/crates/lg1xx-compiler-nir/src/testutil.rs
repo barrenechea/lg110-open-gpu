@@ -22,7 +22,7 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
     nir_intrinsic_op_nir_intrinsic_store_output, nir_load_const_instr, nir_op, nir_shader, nir_src,
-    nir_tex_instr, nir_texop,
+    nir_tex_instr, nir_tex_src, nir_tex_src_type_nir_tex_src_coord, nir_texop,
 };
 
 /// Leak a default-constructed `T` after running `f` over it, and return a
@@ -109,6 +109,28 @@ pub(crate) fn tex_fixture(op: nir_texop) -> &'static mut nir_tex_instr {
     leak_with(|p: &mut nir_tex_instr| {
         p.instr.type_ = nir_instr_type_nir_instr_type_tex;
         p.op = op;
+    })
+}
+
+/// A `nir_tex_instr` for `op` whose `src[0]` carries the coord def, the shape a
+/// `nir_texop_tex` or `nir_texop_txf` carries, a vec2 (u, v) coordinate at
+/// src[0]. `num_srcs` is 1 and `coord_components` 2, set for fixture realism.
+/// The caller keeps the coord def alive, the fixtures leak, for as long as the
+/// returned instruction is read.
+pub(crate) fn tex_coord_fixture(
+    op: nir_texop,
+    coord_def: *mut nir_def,
+) -> &'static mut nir_tex_instr {
+    let src = leak_with(|s: &mut nir_tex_src| {
+        s.src.ssa = coord_def;
+        s.src_type = nir_tex_src_type_nir_tex_src_coord;
+    });
+    leak_with(|p: &mut nir_tex_instr| {
+        p.instr.type_ = nir_instr_type_nir_instr_type_tex;
+        p.op = op;
+        p.num_srcs = 1;
+        p.coord_components = 2;
+        p.src = std::ptr::from_mut(src);
     })
 }
 
