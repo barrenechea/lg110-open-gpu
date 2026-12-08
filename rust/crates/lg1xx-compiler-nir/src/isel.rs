@@ -2,19 +2,21 @@
 //!
 //! This module ports the C++ `lg1xx_aco_isel.cpp` `select_nir` walk, the NIR to
 //! semantic IR lowering for the VS and FS stages (`RUST_PORT.md` 6.2). The walk
-//! is large and lands incrementally from unit 13d. This slice lays the walk
-//! skeleton: the [`Isel`] compilation context with its virtual temp allocation,
-//! the reason-carrying [`Select`] error, the `select_nir` entry and terminator,
-//! the control-flow walk and the per-instruction dispatch. The allocation hands
-//! out consecutive virtual temp ids, the invariant the register allocator's
-//! wide-def aliasing assumes.
+//! is large and lands incrementally from unit 13d. The slices so far lay the
+//! walk skeleton: the [`Isel`] compilation context with its virtual temp
+//! allocation, the reason-carrying [`Select`] error, the `select_nir` entry
+//! and terminator, the control-flow walk and the per-instruction dispatch.
+//! This slice lands the constant materialization machinery over an empty
+//! pool. The allocation hands out consecutive virtual temp ids, the invariant
+//! the register allocator's wide-def aliasing assumes.
 //!
-//! The instruction bodies, the constant materialization, the VS vertex fetch,
-//! the FS interpolation, the textures, the exports, the ALU ops and the control
-//! flow are later slices. Until they land, every instruction the dispatch does
-//! not skip is rejected with a [`Select`] reason, so a single-block shader whose
-//! instructions are all skips still selects into a program ending in
-//! `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
+//! The instruction bodies, the constant collection and its wiring into the
+//! walk, the VS vertex fetch, the FS interpolation, the textures, the exports,
+//! the ALU ops and the control flow are later slices. Until they land, every
+//! instruction the dispatch does not skip is rejected with a [`Select`]
+//! reason, so a single-block shader whose instructions are all skips still
+//! selects into a program ending in `s_endpgm`, and the pipeline and the C
+//! bridge remain provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
 use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, Term};
@@ -104,6 +106,24 @@ pub enum Select {
     UnsupportedTexOp(nir_texop),
 }
 
+/// One entry of the constant pool: a raw constant bit pattern the walk has to
+/// materialize into a register, the virtual VGPR it lands in once materialized,
+/// and how many times the walk needs it. Ported from `lg1xx_aco_isel.cpp`
+/// `ConstEntry` (`:186`). `bits` is the raw 32-bit pattern, read back as an
+/// integer or a float by [`is_inline_const`] and [`const_operand`]. `vgpr` is
+/// the virtual VGPR temp id, `0` before materialization. `uses` is the use
+/// count `count_constants` accumulates, the sort key of
+/// `materialize_constants`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstEntry {
+    /// The raw 32-bit constant pattern.
+    pub bits: u32,
+    /// The virtual VGPR temp id the constant is materialized into.
+    pub vgpr: u32,
+    /// How many times the walk needs this constant.
+    pub uses: u32,
+}
+
 /// The isel compilation context: the virtual temp allocation state and the
 /// per-shader state the walk carries. The instruction bodies that consume the
 /// texture and interpolation state land with their slices. The field names
@@ -135,6 +155,18 @@ pub struct Isel {
     /// (`:244`). It raises the mask-pair pool base so the pool cannot clobber
     /// the VTF sampler and image SRDs.
     vs_vtf_on: bool,
+    /// The constant pool, the C++ `c.consts` (`:272`). `count_constants` fills
+    /// it from the `store_output` channels and `materialize_constants` turns it
+    /// into `v_mov`/`v_mul` moves. The collection that fills it lands with the
+    /// constant-collection slice, which settles the `nir_intrinsic_infos`
+    /// metadata access, so this slice lands the materialization machinery over
+    /// an empty pool.
+    consts: Vec<ConstEntry>,
+    /// The non-inline constant SGPR materializations, the C++ `c.sgpr_consts`
+    /// (`:273`), each a `(bits, sgpr temp)` pair. `materialize_const_sgpr`
+    /// dedups against it so a non-inline constant is materialized to an SGPR
+    /// once and reused.
+    sgpr_consts: Vec<(u32, u32)>,
 }
 
 impl Default for Isel {
@@ -148,8 +180,81 @@ impl Default for Isel {
             is_fs: false,
             vs_has_tex: false,
             vs_vtf_on: false,
+            consts: Vec::new(),
+            sgpr_consts: Vec::new(),
         }
     }
+}
+
+/// The bit patterns of the eight inline floats `is_inline_const` accepts,
+/// `±0.5`, `±1.0`, `±2.0`, `±4.0`. The C++ reinterprets the bits as a float and
+/// compares against these values, but the workspace lints deny strict float
+/// comparison, and each value has a unique bit pattern, so comparing the
+/// patterns directly is equivalent.
+const INLINE_FLOAT_BITS: [u32; 8] = [
+    0x3F00_0000, // 0.5
+    0xBF00_0000, // -0.5
+    0x3F80_0000, // 1.0
+    0xBF80_0000, // -1.0
+    0x4000_0000, // 2.0
+    0xC000_0000, // -2.0
+    0x4080_0000, // 4.0
+    0xC080_0000, // -4.0
+];
+
+/// Reinterpret raw constant bits as a signed 32-bit integer, the C++
+/// `static_cast<int32_t>(bits)`. The workspace lints deny `as` conversions, so
+/// this routes through the native-endian byte representation, the same
+/// bit-preserving two's-complement reinterpretation.
+#[must_use]
+fn const_bits_to_i32(bits: u32) -> i32 {
+    i32::from_ne_bytes(bits.to_ne_bytes())
+}
+
+/// The signed value of `bits` when it lies in the inline integer immediate
+/// range `[-16, 64]`, else `None`. `lg1xx_aco_isel.cpp` writes the range
+/// `s >= -16 && s <= 64` in both `is_inline_const` (`:370`) and
+/// `const_operand` (`:384`), so this port gives the range one owner.
+#[must_use]
+fn inline_int_value(bits: u32) -> Option<i32> {
+    let signed = const_bits_to_i32(bits);
+    (-16..=64).contains(&signed).then_some(signed)
+}
+
+/// Whether a raw constant bit pattern encodes inline as an operand immediate
+/// instead of needing a materialized register. Integers in `[-16, 64]` and the
+/// eight inline floats (`±0.5`, `±1.0`, `±2.0`, `±4.0`) encode inline. Every
+/// other pattern is materialized into an SGPR with `s_mov_b32`, the SOP1 family
+/// that carries a 32-bit literal, so no VOP instruction ever carries a raw
+/// `0xFF` field. The encoder forbids that literal on VOP3 and VOPC
+/// (`EncError::LiteralNotAllowed`) but allows it on VOP1 and VOP2, and the
+/// closed compiler emits at most one trailing literal word per instruction
+/// (GOV-0053 (6), `lg1xx_encoder.c:127-163`), and materializing keeps that
+/// invariant safe. Ported from `lg1xx_aco_isel.cpp` `is_inline_const` (`:367`).
+#[must_use]
+pub fn is_inline_const(bits: u32) -> bool {
+    inline_int_value(bits).is_some() || INLINE_FLOAT_BITS.contains(&bits)
+}
+
+/// Turn a raw constant bit pattern into the semantic operand the encoder
+/// consumes. An inline constant becomes an integer immediate when the signed
+/// value of its bits lies in the `[-16, 64]` range and a float immediate
+/// otherwise. A non-inline pattern still becomes an integer immediate here.
+/// The only caller that passes one is `materialize_const_sgpr`, reached from
+/// the non-inline branch of `emit_const_body`, which both
+/// `materialize_const_vgpr` and `materialize_constants` call, and its
+/// `s_mov_b32` is the SOP1 family that carries a 32-bit literal. The VOP
+/// paths materialize first. Ported from `lg1xx_aco_isel.cpp` `const_operand`
+/// (`:380`).
+#[must_use]
+pub fn const_operand(bits: u32) -> Operand {
+    if let Some(signed) = inline_int_value(bits) {
+        return Operand::ImmI32(signed);
+    }
+    if INLINE_FLOAT_BITS.contains(&bits) {
+        return Operand::ImmF32(f32::from_bits(bits));
+    }
+    Operand::ImmI32(const_bits_to_i32(bits))
 }
 
 impl Isel {
@@ -200,20 +305,153 @@ impl Isel {
         Some(pair)
     }
 
-    /// Append an instruction with default operands to the current block, the
-    /// C++ `Isel::append` (`:339`). Later slices set `dst`, `src` and `aux` on
-    /// the instruction they append. This skeleton only appends opcodes.
-    fn append(&mut self, opcode: Opcode) {
+    /// Append an instruction with default operands to the current block and
+    /// return a reference to it so the caller sets `dst`, `src` and `aux`, the
+    /// C++ `Isel::append` (`:339`) returning `Instruction &`.
+    fn append(&mut self, opcode: Opcode) -> &mut Instruction {
         // INFALLIBLE: callers set cur_block from Program::add_block before
         // appending, and add_block keeps blocks non-empty, so the index is in
         // range. A Default Isel has an empty program and must run add_block
         // before its first append.
-        self.prog.blocks[self.cur_block]
-            .instructions
-            .push(Instruction {
-                opcode,
-                ..Instruction::new()
-            });
+        let instructions = &mut self.prog.blocks[self.cur_block].instructions;
+        instructions.push(Instruction {
+            opcode,
+            ..Instruction::new()
+        });
+        // INFALLIBLE: the push above grew the vector by one, so the last index
+        // is always in range.
+        let last = instructions.len() - 1;
+        &mut instructions[last]
+    }
+
+    /// Look up the VGPR a constant bit pattern is materialized into, or `None`
+    /// when the pool does not hold it. Consult an entry only after
+    /// `materialize_constants` has assigned every `vgpr`, because an
+    /// unmaterialized entry carries the `0` sentinel and would read as a hit on
+    /// v0. Ported from `lg1xx_aco_isel.cpp` `ctx_const_vgpr` (`:396`), which
+    /// returns `-1` for a miss.
+    #[must_use]
+    pub fn ctx_const_vgpr(&self, bits: u32) -> Option<u32> {
+        self.consts
+            .iter()
+            .find(|entry| entry.bits == bits)
+            .map(|entry| entry.vgpr)
+    }
+
+    /// Materialize a constant into an SGPR with `s_mov_b32`, the SOP1 family
+    /// that carries a 32-bit literal, and cache the `(bits, sgpr temp)` pair so
+    /// the same pattern materializes once. Returns the SGPR temp id, or `None`
+    /// when the virtual SGPR space is exhausted. Ported from
+    /// `lg1xx_aco_isel.cpp` `materialize_const_sgpr` (`:407`).
+    #[must_use]
+    pub fn materialize_const_sgpr(&mut self, bits: u32) -> Option<u32> {
+        let cached = self
+            .sgpr_consts
+            .iter()
+            .find(|&&(cached_bits, _)| cached_bits == bits)
+            .map(|&(_, sgpr)| sgpr);
+        if let Some(sgpr) = cached {
+            return Some(sgpr);
+        }
+        let sgpr = self.alloc_sgpr()?;
+        let ins = self.append(Opcode::SMovB32);
+        ins.dst = Operand::Temp {
+            id: sgpr,
+            class: RegClass::Sgpr,
+        };
+        // The SOP1 literal path: const_operand's non-inline ImmI32 is the
+        // 32-bit literal s_mov_b32 encodes.
+        ins.src[0] = const_operand(bits);
+        self.sgpr_consts.push((bits, sgpr));
+        Some(sgpr)
+    }
+
+    /// Emit the instruction, or the `s_mov_b32` plus `v_mov_b32` pair, that
+    /// materializes `bits` into the already-allocated VGPR `vgpr`. This owns
+    /// the emission for `materialize_const_vgpr` and `materialize_constants`,
+    /// so the phaseR zero workaround has one owner. A zero constant becomes
+    /// `v_mul_f32 v, v0, 0`, because an inline 0 in `v_mov_b32`'s src0 is
+    /// skipped by the hardware (phaseR) while src1 is legal. An inline constant
+    /// becomes `v_mov_b32 v, imm`. A non-inline constant first materializes to
+    /// an SGPR with `s_mov_b32` and then moves it with `v_mov_b32 v, s`.
+    /// Returns `None` when the SGPR space runs out.
+    fn emit_const_body(&mut self, vgpr: u32, bits: u32) -> Option<()> {
+        if bits == 0 {
+            // v0 is a finite VGPR (the vertex id in a VS, barycentric I in an
+            // FS), so multiplying it by 0 yields the zero constant.
+            let mul = self.append(Opcode::VMulF32);
+            mul.dst = Operand::Temp {
+                id: vgpr,
+                class: RegClass::Vgpr,
+            };
+            mul.src[0] = Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr,
+            };
+            mul.src[1] = Operand::ImmI32(0);
+            return Some(());
+        }
+        let src = if is_inline_const(bits) {
+            const_operand(bits)
+        } else {
+            let sgpr = self.materialize_const_sgpr(bits)?;
+            Operand::Temp {
+                id: sgpr,
+                class: RegClass::Sgpr,
+            }
+        };
+        let mov = self.append(Opcode::VMovB32);
+        mov.dst = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        mov.src[0] = src;
+        Some(())
+    }
+
+    /// Materialize a constant into a VGPR on demand, appending to the pool
+    /// without reordering existing entries, so a shader whose constants are all
+    /// already materialized is byte-identical. The emission lives in
+    /// `emit_const_body`. Returns the VGPR temp id, or `None` when a virtual
+    /// register runs out. Ported from `lg1xx_aco_isel.cpp`
+    /// `materialize_const_vgpr` (`:432`).
+    #[must_use]
+    pub fn materialize_const_vgpr(&mut self, bits: u32) -> Option<u32> {
+        if let Some(vgpr) = self.ctx_const_vgpr(bits) {
+            return Some(vgpr);
+        }
+        let vgpr = self.alloc_vgpr()?;
+        self.emit_const_body(vgpr, bits)?;
+        self.consts.push(ConstEntry {
+            bits,
+            vgpr,
+            uses: 1,
+        });
+        Some(vgpr)
+    }
+
+    /// Pass 1b: sort the constant pool by `(uses ascending, bits ascending)` so
+    /// the emission order is deterministic, then materialize each entry with
+    /// `emit_const_body`. Returns false when a virtual register runs out.
+    /// Ported from `lg1xx_aco_isel.cpp` `materialize_constants` (`:2924`). The
+    /// producer that fills the pool, `count_constants`, lands with the
+    /// constant-collection slice.
+    #[must_use]
+    pub fn materialize_constants(&mut self) -> bool {
+        self.consts
+            .sort_by(|a, b| a.uses.cmp(&b.uses).then(a.bits.cmp(&b.bits)));
+        let count = self.consts.len();
+        for index in 0..count {
+            let Some(vgpr) = self.alloc_vgpr() else {
+                return false;
+            };
+            let bits = self.consts[index].bits;
+            self.consts[index].vgpr = vgpr;
+            if self.emit_const_body(vgpr, bits).is_none() {
+                return false;
+            }
+        }
+        true
     }
 
     /// Pre-scan the vertex shader for texture instructions and raise the
@@ -248,12 +486,12 @@ impl Isel {
 /// (`lg1xx_aco_isel.cpp:3716`). This is the walk skeleton: the entry checks,
 /// the single-block requirement, the VTF pre-scan, the control-flow walk, the
 /// per-instruction dispatch and the `s_endpgm` terminator. The instruction
-/// bodies, the constant materialization, the VS vertex fetch, the FS
-/// interpolation, the textures, the exports, the ALU ops and the control flow
-/// land in later slices. Until they do, every instruction the dispatch does not
-/// skip is rejected with a [`Select`] reason, so a single-block shader whose
-/// instructions are all skips still selects into a program ending in
-/// `s_endpgm`.
+/// bodies, the constant collection and its wiring into the walk, the VS vertex
+/// fetch, the FS interpolation, the textures, the exports, the ALU ops and the
+/// control flow land in later slices. Until they do, every instruction the
+/// dispatch does not skip is rejected with a [`Select`] reason, so a
+/// single-block shader whose instructions are all skips still selects into a
+/// program ending in `s_endpgm`.
 ///
 /// The `attr_src_formats` argument is the VS vertex-fetch format array the real
 /// isel reads. This skeleton does not use it yet.
@@ -889,5 +1127,456 @@ mod tests {
         assert_eq!(MAX_VIRTUAL_REGS, 4096);
         assert_eq!(MASK_PAIR_POOL_BASE, 18);
         assert_eq!(MASK_PAIR_POOL_BASE % 2, 0);
+    }
+
+    #[test]
+    fn is_inline_const_accepts_the_integer_range() {
+        // The inline integer immediate range [-16, 64], the C++
+        // `s >= -16 && s <= 64`, checked at both bounds and just outside them
+        // by bit pattern.
+        assert!(is_inline_const(0x0000_0005)); // 5
+        assert!(is_inline_const(0xFFFF_FFF0)); // -16, the lower bound
+        assert!(!is_inline_const(0xFFFF_FFEF)); // -17, just below
+        assert!(is_inline_const(0x0000_0000)); // 0
+        assert!(is_inline_const(0x0000_0040)); // 64, the upper bound
+        assert!(!is_inline_const(0x0000_0041)); // 65, just above
+    }
+
+    #[test]
+    fn is_inline_const_accepts_the_eight_floats() {
+        // The eight inline floats ±0.5, ±1.0, ±2.0, ±4.0 by bit pattern, pinned
+        // independently of the INLINE_FLOAT_BITS table they mirror. Patterns
+        // outside the eight, and one bit off 0.5, are not inline.
+        assert!(is_inline_const(0x3F00_0000)); // 0.5
+        assert!(is_inline_const(0xBF00_0000)); // -0.5
+        assert!(is_inline_const(0x3F80_0000)); // 1.0
+        assert!(is_inline_const(0xBF80_0000)); // -1.0
+        assert!(is_inline_const(0x4000_0000)); // 2.0
+        assert!(is_inline_const(0xC000_0000)); // -2.0
+        assert!(is_inline_const(0x4080_0000)); // 4.0
+        assert!(is_inline_const(0xC080_0000)); // -4.0
+        assert!(!is_inline_const(0x4040_0000)); // 3.0
+        assert!(!is_inline_const(0x4100_0000)); // 8.0
+        assert!(!is_inline_const(0x3F00_0001));
+    }
+
+    #[test]
+    fn const_operand_maps_inline_ints_and_floats() {
+        // An inline integer becomes ImmI32, an inline float becomes ImmF32.
+        assert_eq!(const_operand(0x0000_0005), Operand::ImmI32(5));
+        assert_eq!(const_operand(0xFFFF_FFF0), Operand::ImmI32(-16));
+        assert_eq!(const_operand(0x3F80_0000), Operand::ImmF32(1.0));
+        assert_eq!(const_operand(0xBF00_0000), Operand::ImmF32(-0.5));
+    }
+
+    #[test]
+    fn const_operand_maps_non_inline_to_imm_i32() {
+        // A non-inline pattern still becomes an ImmI32 of its raw bits, the
+        // SOP1 literal path. 1000 is outside [-16, 64] and is not one of
+        // the floats.
+        assert_eq!(const_operand(1000), Operand::ImmI32(1000));
+    }
+
+    #[test]
+    fn ctx_const_vgpr_finds_a_pooled_constant() {
+        let mut c = ctx_with_block();
+        c.consts.push(ConstEntry {
+            bits: 42,
+            vgpr: 7,
+            uses: 1,
+        });
+        assert_eq!(c.ctx_const_vgpr(42), Some(7));
+        assert_eq!(c.ctx_const_vgpr(43), None);
+    }
+
+    #[test]
+    fn materialize_const_sgpr_emits_and_dedups() {
+        // A non-inline pattern materializes to an SGPR with s_mov_b32, and
+        // a second request for the same pattern reuses the temp, no new
+        // instruction.
+        let mut c = ctx_with_block();
+        let bits = 0x4040_0000u32; // 3.0, non-inline
+        assert_eq!(c.materialize_const_sgpr(bits), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 1);
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::SMovB32);
+        assert_eq!(
+            ins.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(ins.src[0], const_operand(bits));
+        assert_eq!(c.materialize_const_sgpr(bits), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 1);
+        assert_eq!(c.sgpr_consts, vec![(bits, 0)]);
+    }
+
+    #[test]
+    fn materialize_const_vgpr_zero_uses_v_mul() {
+        // A zero constant becomes v_mul_f32 v, v0, 0, not a v_mov, because an
+        // inline 0 in src0 is skipped by the hardware (phaseR).
+        let mut c = ctx_with_block();
+        assert_eq!(c.materialize_const_vgpr(0), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 1);
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::VMulF32);
+        assert_eq!(
+            ins.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins.src[0],
+            Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins.src[1], Operand::ImmI32(0));
+        assert_eq!(
+            c.consts,
+            vec![ConstEntry {
+                bits: 0,
+                vgpr: 0,
+                uses: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn materialize_const_vgpr_inline_uses_v_mov() {
+        // An inline constant becomes v_mov_b32 v, imm.
+        let mut c = ctx_with_block();
+        assert_eq!(c.materialize_const_vgpr(5), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 1);
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::VMovB32);
+        assert_eq!(
+            ins.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins.src[0], Operand::ImmI32(5));
+    }
+
+    #[test]
+    fn materialize_const_vgpr_non_inline_uses_sgpr_then_v_mov() {
+        // A non-inline constant first materializes to an SGPR (s_mov_b32), then
+        // moves it into the VGPR (v_mov_b32 v, s).
+        let mut c = ctx_with_block();
+        let bits = 0x4040_0000u32; // 3.0, non-inline
+        assert_eq!(c.materialize_const_vgpr(bits), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 2);
+        let s_mov = &c.prog.blocks[0].instructions[0];
+        assert_eq!(s_mov.opcode, Opcode::SMovB32);
+        assert_eq!(
+            s_mov.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        let v_mov = &c.prog.blocks[0].instructions[1];
+        assert_eq!(v_mov.opcode, Opcode::VMovB32);
+        assert_eq!(
+            v_mov.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            v_mov.src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+    }
+
+    #[test]
+    fn materialize_const_vgpr_dedups_against_the_pool() {
+        // A second request for a pooled constant returns its VGPR without
+        // emitting another instruction.
+        let mut c = ctx_with_block();
+        assert_eq!(c.materialize_const_vgpr(5), Some(0));
+        assert_eq!(c.materialize_const_vgpr(5), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 1);
+        assert_eq!(c.consts.len(), 1);
+    }
+
+    #[test]
+    fn materialize_const_vgpr_appends_without_reordering() {
+        // Two different constants keep call order in the pool, 5 then 3, so
+        // a shader whose constants are all already materialized stays
+        // byte-identical.
+        let mut c = ctx_with_block();
+        assert_eq!(c.materialize_const_vgpr(5), Some(0));
+        assert_eq!(c.materialize_const_vgpr(3), Some(1));
+        assert_eq!(c.consts.len(), 2);
+        assert_eq!(c.consts[0].bits, 5);
+        assert_eq!(c.consts[1].bits, 3);
+    }
+
+    #[test]
+    fn materialize_constants_sorts_and_materializes() {
+        // The pool sorts by (uses asc, bits asc), then each entry gets a
+        // fresh VGPR and its v_mov. bits 3 with uses 1 comes before bits 5
+        // with uses 2.
+        let mut c = ctx_with_block();
+        c.consts.push(ConstEntry {
+            bits: 5,
+            vgpr: 0,
+            uses: 2,
+        });
+        c.consts.push(ConstEntry {
+            bits: 3,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(c.materialize_constants());
+        assert_eq!(
+            c.consts[0],
+            ConstEntry {
+                bits: 3,
+                vgpr: 0,
+                uses: 1
+            }
+        );
+        assert_eq!(
+            c.consts[1],
+            ConstEntry {
+                bits: 5,
+                vgpr: 1,
+                uses: 2
+            }
+        );
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::VMovB32);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[0].src[0], Operand::ImmI32(3));
+        assert_eq!(instrs[1].opcode, Opcode::VMovB32);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(instrs[1].src[0], Operand::ImmI32(5));
+    }
+
+    #[test]
+    fn materialize_constants_zero_uses_v_mul() {
+        // A zero entry in the pool takes the v_mul_f32 path.
+        let mut c = ctx_with_block();
+        c.consts.push(ConstEntry {
+            bits: 0,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(c.materialize_constants());
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::VMulF32);
+        assert_eq!(
+            ins.dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins.src[0],
+            Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins.src[1], Operand::ImmI32(0));
+    }
+
+    #[test]
+    fn materialize_constants_sorts_ties_by_bits() {
+        // Equal use counts sort by bits ascending.
+        let mut c = ctx_with_block();
+        c.consts.push(ConstEntry {
+            bits: 9,
+            vgpr: 0,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 2,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(c.materialize_constants());
+        assert_eq!(c.consts[0].bits, 2);
+        assert_eq!(c.consts[1].bits, 9);
+    }
+
+    #[test]
+    fn materialize_constants_sorts_uses_before_bits() {
+        // The primary sort key is uses, not bits. bits 5 with uses 1 must come
+        // before bits 3 with uses 2, the opposite of a bits-first order, so a
+        // comparator that dropped the uses key fails this test.
+        let mut c = ctx_with_block();
+        c.consts.push(ConstEntry {
+            bits: 3,
+            vgpr: 0,
+            uses: 2,
+        });
+        c.consts.push(ConstEntry {
+            bits: 5,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(c.materialize_constants());
+        assert_eq!(c.consts[0].bits, 5);
+        assert_eq!(c.consts[0].uses, 1);
+        assert_eq!(c.consts[1].bits, 3);
+        assert_eq!(c.consts[1].uses, 2);
+        // bits 5 (uses 1) materializes first into vgpr 0, bits 3 into vgpr 1.
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs[0].src[0], Operand::ImmI32(5));
+        assert_eq!(instrs[1].src[0], Operand::ImmI32(3));
+    }
+
+    #[test]
+    fn materialize_constants_non_inline_uses_sgpr_then_v_mov() {
+        // A non-inline pool entry takes the s_mov_b32 then v_mov_b32 path, the
+        // s_mov_b32 first so the SGPR is defined before the v_mov_b32 reads it,
+        // the reorder the C++ :2954 comment warns about.
+        let mut c = ctx_with_block();
+        let bits = 0x4040_0000u32; // 3.0, non-inline
+        c.consts.push(ConstEntry {
+            bits,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(c.materialize_constants());
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SMovB32);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[1].opcode, Opcode::VMovB32);
+        assert_eq!(
+            instrs[1].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            instrs[1].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.sgpr_consts, vec![(bits, 0)]);
+    }
+
+    #[test]
+    fn materialize_const_vgpr_dedups_non_inline() {
+        // A second request for a non-inline pooled constant returns the pooled
+        // VGPR and emits neither a second s_mov_b32 nor a second v_mov_b32, so
+        // the pool lookup holds. The sgpr_consts cache dedup is pinned by
+        // materialize_const_sgpr_emits_and_dedups.
+        let mut c = ctx_with_block();
+        let bits = 0x4040_0000u32; // 3.0, non-inline
+        assert_eq!(c.materialize_const_vgpr(bits), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 2);
+        assert_eq!(c.materialize_const_vgpr(bits), Some(0));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 2);
+        assert_eq!(c.sgpr_consts.len(), 1);
+        assert_eq!(c.consts.len(), 1);
+    }
+
+    #[test]
+    fn is_inline_const_rejects_nan_and_minus_zero() {
+        // NaN and -0.0 are the only values where a float comparison and bit
+        // equality could part ways, so they pin the bits-vs-float equivalence.
+        // C++ returns false for both (NaN == x is false, -0.0 is not one of the
+        // eight targets), so the pattern is not inline and const_operand falls
+        // to the ImmI32 literal arm.
+        assert!(!is_inline_const(0x7FC0_0000)); // a quiet NaN
+        assert!(!is_inline_const(0x8000_0000)); // -0.0
+        assert_eq!(const_operand(0x8000_0000), Operand::ImmI32(i32::MIN));
+    }
+
+    #[test]
+    fn materialize_const_sgpr_returns_none_when_sgpr_exhausted() {
+        // The SGPR exhaustion return, the C++ `return -1` at :415, is pinned so
+        // a future edit that softens the failure cannot pass unnoticed.
+        let mut c = ctx_with_block();
+        c.next_sgpr = MAX_VIRTUAL_REGS;
+        assert_eq!(c.materialize_const_sgpr(0x4040_0000), None);
+    }
+
+    #[test]
+    fn materialize_const_vgpr_returns_none_when_vgpr_exhausted() {
+        let mut c = ctx_with_block();
+        c.next_vgpr = MAX_VIRTUAL_REGS;
+        assert_eq!(c.materialize_const_vgpr(5), None);
+    }
+
+    #[test]
+    fn materialize_const_vgpr_returns_none_when_sgpr_exhausted() {
+        let mut c = ctx_with_block();
+        c.next_sgpr = MAX_VIRTUAL_REGS;
+        // 3.0 is non-inline, so emit_const_body reaches
+        // materialize_const_sgpr after the VGPR allocation succeeds, and the
+        // SGPR exhaustion propagates.
+        assert_eq!(c.materialize_const_vgpr(0x4040_0000), None);
+        // The emit runs before the pool push, so a failure leaves no phantom
+        // entry whose vgpr has no defining instruction.
+        assert_eq!(c.consts.len(), 0);
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn materialize_constants_returns_false_when_vgpr_exhausted() {
+        let mut c = ctx_with_block();
+        c.next_vgpr = MAX_VIRTUAL_REGS;
+        c.consts.push(ConstEntry {
+            bits: 5,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(!c.materialize_constants());
+    }
+
+    #[test]
+    fn materialize_constants_returns_false_when_sgpr_exhausted() {
+        let mut c = ctx_with_block();
+        c.next_sgpr = MAX_VIRTUAL_REGS;
+        // 3.0 is non-inline, so the VGPR allocation succeeds and
+        // emit_const_body reaches materialize_const_sgpr, whose exhaustion
+        // propagates through the .is_none() guard as the C++ return at :2958.
+        c.consts.push(ConstEntry {
+            bits: 0x4040_0000, // 3.0, non-inline
+            vgpr: 0,
+            uses: 1,
+        });
+        assert!(!c.materialize_constants());
     }
 }
