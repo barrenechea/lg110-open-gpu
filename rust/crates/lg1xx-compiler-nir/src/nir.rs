@@ -37,7 +37,7 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_index_flag_NIR_INTRINSIC_BASE, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
     nir_intrinsic_index_flag_NIR_INTRINSIC_IO_SEMANTICS,
     nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_load_const_instr,
-    nir_phi_instr, nir_shader, nir_tex_instr, nir_undef_instr,
+    nir_phi_instr, nir_shader, nir_src, nir_tex_instr, nir_undef_instr,
 };
 use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
@@ -287,6 +287,27 @@ pub(crate) fn intrinsic_src0_def(intr: &nir_intrinsic_instr) -> Option<&nir_def>
     // SAFETY: src0.ssa is either NULL, which as_ref yields None for, or a
     // pointer to the value def the shader owns for as long as intr.
     unsafe { src0.ssa.as_ref() }
+}
+
+/// The const `u32` of a `nir_src` when it reads a `load_const`, the
+/// `nir_src_as_const_value` read the uniform-offset fix makes of a `load_uniform`
+/// src[0] column offset (`lg1xx_aco_isel.cpp:1375`). `None` when the source is
+/// null or its def is not a `load_const`, the dynamic-offset case the C++ falls
+/// back to `base * 16` on. The C++ reads the first component, a uniform offset is
+/// a scalar const.
+pub(crate) fn src_const_u32(src: &nir_src) -> Option<u32> {
+    // SAFETY: src.ssa is either NULL, which as_ref yields None for, or a pointer
+    // to the def the shader owns for as long as src.
+    let def = unsafe { src.ssa.as_ref() }?;
+    let lc = as_load_const(def_instr(def))?;
+    // SAFETY: lc.value is the flexible array at the end of the load_const, and
+    // as_slice(1) reads one nir_const_value from it. A load_const def has at
+    // least one component, so the element is within the load_const allocation.
+    let values = unsafe { lc.value.as_slice(1) };
+    let value = values.first()?;
+    // SAFETY: value points at a nir_const_value the load_const wrote, and u32_
+    // is the member the C++ reads back as cv->u32 for the uniform offset.
+    Some(unsafe { value.u32_ })
 }
 
 /// The control-flow node as a block, or `None` when it is an `if` or `loop`.

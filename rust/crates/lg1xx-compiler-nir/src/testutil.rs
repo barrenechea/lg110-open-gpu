@@ -22,8 +22,9 @@ use lg1xx_nir_bindings::generated::{
     nir_instr_type_nir_instr_type_tex, nir_intrinsic_instr, nir_intrinsic_op,
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
-    nir_intrinsic_op_nir_intrinsic_store_output, nir_load_const_instr, nir_op, nir_shader, nir_src,
-    nir_tex_instr, nir_tex_src, nir_tex_src_type_nir_tex_src_coord, nir_texop,
+    nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_store_output,
+    nir_load_const_instr, nir_op, nir_shader, nir_src, nir_tex_instr, nir_tex_src,
+    nir_tex_src_type_nir_tex_src_coord, nir_texop,
 };
 
 /// Leak a default-constructed `T` after running `f` over it, and return a
@@ -317,5 +318,25 @@ pub(crate) fn load_interpolated_input_fixture(
         p.intrinsic = nir_intrinsic_op_nir_intrinsic_load_interpolated_input;
         p.const_index[0] = i32::try_from(base).expect("the test base fits an i32");
         p.const_index[1] = i32::try_from(component).expect("the test component fits an i32");
+    })
+}
+
+/// A `nir_intrinsic_instr` for `load_uniform` with `const_index[1]` the base, the
+/// slot the generated `index_map` row for `load_uniform` maps
+/// `NIR_INTRINSIC_BASE` to, which differs from `load_input` whose base sits at
+/// slot 0, so the fixture writes the slot this intrinsic's own `intrinsic_base`
+/// reads. `src[0]` carries `offset_def`, the column-offset source the
+/// T-UNIFORM-OFFSET-FIX reads through `nir_src_as_const_value`. Pass a
+/// [`load_const_fixture`] def for a static offset or a null pointer for the
+/// dynamic case the C++ falls back on. The source array holds one `nir_src`.
+pub(crate) fn load_uniform_fixture(
+    base: u32,
+    offset_def: *mut nir_def,
+) -> &'static mut nir_intrinsic_instr {
+    leak_with_tail(1, |p: &mut nir_intrinsic_instr, tail: &mut [nir_src]| {
+        p.instr.type_ = nir_instr_type_nir_instr_type_intrinsic;
+        p.intrinsic = nir_intrinsic_op_nir_intrinsic_load_uniform;
+        p.const_index[1] = i32::try_from(base).expect("the test base fits an i32");
+        tail[0].ssa = offset_def;
     })
 }

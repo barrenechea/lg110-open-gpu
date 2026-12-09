@@ -41,12 +41,12 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
-    nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
-    nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_shader, nir_tex_instr,
-    nir_texop, nir_texop_nir_texop_tex, nir_texop_nir_texop_txb, nir_texop_nir_texop_txf,
-    nir_texop_nir_texop_txl, pipe_format_PIPE_FORMAT_R32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
+    nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
+    nir_intrinsic_op_nir_intrinsic_store_output, nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2,
+    nir_op_nir_op_vec4, nir_shader, nir_tex_instr, nir_texop, nir_texop_nir_texop_tex,
+    nir_texop_nir_texop_txb, nir_texop_nir_texop_txf, nir_texop_nir_texop_txl,
+    pipe_format_PIPE_FORMAT_R32_FLOAT, pipe_format_PIPE_FORMAT_R32G32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32B32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
 
 use crate::nir;
@@ -146,6 +146,13 @@ const FS_IMAGE_SRD_SGPR: u32 = 8;
 /// `s_load_dwordx4` lands the 4-dword sampler SRD the MIMG reads as ssamp=s0.
 /// Ported from `lg1xx_aco_isel.cpp:800`, `:1722`.
 const FS_SAMPLER_SRD_SGPR: u32 = 0;
+/// The uniform virtual-address base, the hardware-ABI s[4:5], the descriptor
+/// pair the uniform `s_load_dwordx4` reads its base from. The C++
+/// `emit_uniform_load` uses it as the load sbase (`lg1xx_aco_isel.cpp:1398`).
+/// The T-FS-UBO-FIX knob defaults on, so the FS exec save moves to
+/// [`FS_EXEC_SAVE_HI_SGPR`] and leaves s[4:5] to this uniform base. Ported from
+/// `lg1xx_aco_isel.cpp:1398`.
+const UNIFORM_BASE_SGPR: u32 = 4;
 /// The low FS exec save base, the hardware-ABI s[4:5], where the WQM prologue
 /// saves exec and the MIMG epilogue restores it when the UBO fix and the MIMG
 /// exec knob are both off. The T-FS-UBO-FIX knob defaults on, so a plain
@@ -1316,6 +1323,58 @@ impl Isel {
         }
     }
 
+    /// Emit a `load_uniform` as an `s_load_dwordx4` from the s[4:5] uniform base
+    /// plus an `s_waitcnt`, the C++ `emit_uniform_load` (`lg1xx_aco_isel.cpp:1370`).
+    /// The byte offset is `base * 16`, and under the default-on `LG1XX_UNIFORM_OFF_FIX`
+    /// it adds the src[0] column offset as `(base + col) * 16`, falling back to
+    /// `base * 16` for a dynamic (non-const) offset, the T-UNIFORM-OFFSET-FIX fix.
+    /// The C++ warns once to stderr on the dynamic path, this crate has no stderr
+    /// sink so it just falls back. The dest is a fresh SGPR temp quad handed out by
+    /// `next_sgpr`, the register allocator keeps it off the FIXED registers. The
+    /// def registers as an SGPR `ValEntry`. Infallible, the C++ returns true
+    /// unconditionally, so this returns `()` like the other infallible emit
+    /// helpers.
+    fn emit_uniform_load(&mut self, intr: &nir_intrinsic_instr) {
+        // The C++ reads base unchecked. A load_uniform maps BASE, so a read fails
+        // only on a negative const_index, invalid NIR, which this falls back to 0
+        // defensively the way emit_buffer_load does.
+        let base = nir::intrinsic_base(intr).unwrap_or(0);
+        // The byte-offset math wraps like the C++ uint32_t multiply, so a huge
+        // base from invalid NIR wraps instead of tripping the debug overflow check.
+        let mut byte_off = base.wrapping_mul(16);
+        if uniform_off_fix() {
+            // SAFETY: as_slice(1) reads one nir_src from the flexible source array
+            // at the struct's src offset. A load_uniform always carries its offset
+            // source, so the element is within the allocation.
+            let src0 = unsafe { intr.src.as_slice(1) }.first();
+            if let Some(col) = src0.and_then(nir::src_const_u32) {
+                byte_off = base.wrapping_add(col).wrapping_mul(16);
+            }
+            // else: a dynamic offset, the C++ falls back to base * 16 (and warns
+            // once to stderr, this crate has no stderr sink).
+        }
+        let sidx = self.next_sgpr;
+        self.next_sgpr += 4;
+        let ld = self.append(Opcode::SLoadDwordx4);
+        ld.dst = Operand::Temp {
+            id: sidx,
+            class: RegClass::Sgpr,
+        };
+        ld.src[0] = Operand::Fixed {
+            phys: UNIFORM_BASE_SGPR,
+            class: RegClass::Sgpr,
+        };
+        ld.aux[0] = byte_off;
+        let wc = self.append(Opcode::SWaitcnt);
+        wc.aux[0] = 0; // lgkmcnt 0, wait for the SMEM load to land
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&intr.def),
+            temp: sidx,
+            reg_class: RegClass::Sgpr,
+            fixed: false,
+        });
+    }
+
     /// Route a `load_input` to the vertex-fetch or the interpolation path, the
     /// C++ `emit_load_input` (`lg1xx_aco_isel.cpp:1415`). A non-fragment stage
     /// fetches through [`Isel::emit_buffer_load`]. An FS `load_input` is a flat
@@ -1451,9 +1510,11 @@ impl Isel {
                         let entry = *self.ctx_val(def)?;
                         Some(val_entry_operand(&entry, 0))
                     }
-                    // A load_uniform resolves to None here, its
-                    // emit_uniform_load lands with the uniform slice, and so does
-                    // every other intrinsic this resolver does not handle.
+                    // A load_uniform resolves to None here. emit_uniform_load has
+                    // landed in select_intrinsic, but turning a uniform def into an
+                    // operand is resolve_uniform_operand's job, and that lands with
+                    // the control-flow consumers. Every other intrinsic this
+                    // resolver does not handle also resolves to None.
                     _ => None,
                 }
             }
@@ -2632,8 +2693,13 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
         nir_intrinsic_op_nir_intrinsic_load_interpolated_input => c.emit_interp(intr),
         // The store_output export (C++ :3274), emit_store_output.
         nir_intrinsic_op_nir_intrinsic_store_output => c.emit_store_output(intr),
-        // load_uniform and terminate_if have emit functions that land with the
-        // uniform and compare slices.
+        // The uniform load (C++ :3289), emit_uniform_load, the s_load_dwordx4
+        // from the s[4:5] uniform base. Infallible, so the arm wraps the Ok.
+        nir_intrinsic_op_nir_intrinsic_load_uniform => {
+            c.emit_uniform_load(intr);
+            Ok(())
+        }
+        // terminate_if has an emit function that lands with the compare slice.
         _ => Err(Select::UnsupportedIntrinsic(intr.intrinsic)),
     }
 }
@@ -3100,6 +3166,25 @@ fn exp_done_last_mrt() -> bool {
     exp_done_last_mrt_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
 }
 
+/// The pure parse of the `LG1XX_UNIFORM_OFF_FIX` value, `None` when unset. The C++
+/// `lg1xx_uniform_off_fix` (`:1363`) returns `!(v && v[0] && strcmp(v, "0") == 0)`,
+/// the default-on shape, so unset and empty are on and only an explicit "0" turns
+/// it off. When on, `emit_uniform_load` adds the `load_uniform` src[0] column
+/// offset to the byte offset, the T-UNIFORM-OFFSET-FIX fix. Bytes mirror the C++
+/// `getenv` raw-byte read.
+#[must_use]
+fn uniform_off_fix_from_value(raw: Option<&[u8]>) -> bool {
+    !raw.is_some_and(|v| !v.is_empty() && v == b"0")
+}
+
+/// The uniform-offset-fix policy, the C++ `lg1xx_uniform_off_fix` (`:1363`).
+/// Default on. The `var_os` read hands the parse the raw bytes the C++ `getenv`
+/// sees, and the value semantics live in [`uniform_off_fix_from_value`].
+fn uniform_off_fix() -> bool {
+    let raw = std::env::var_os("LG1XX_UNIFORM_OFF_FIX");
+    uniform_off_fix_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
 /// Whether a raw environment value matches a lower-case target the way the C++
 /// `|0x20` byte trick does, the value must be exactly `target` long and every
 /// byte, OR'd with 0x20, must equal the target byte. The C++
@@ -3204,8 +3289,9 @@ mod tests {
     use crate::testutil::{
         alu_fixture, alu_vec_fixture, block, entrypoint_shader, entrypoint_shader_fs, instr,
         intrinsic_fixture, leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
-        load_interpolated_input_fixture, store_output_fixture, store_output_fixture_with_location,
-        tex_coord_fixture, tex_fixture, wire_empty, wire_forward,
+        load_interpolated_input_fixture, load_uniform_fixture, store_output_fixture,
+        store_output_fixture_with_location, tex_coord_fixture, tex_fixture, wire_empty,
+        wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
         gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
@@ -3222,9 +3308,9 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_model,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
-        nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
-        nir_intrinsic_op_nir_intrinsic_store_output,
-        nir_intrinsic_op_nir_intrinsic_store_pixel_local, nir_op_nir_op_fadd, nir_op_nir_op_mov,
+        nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
+        nir_intrinsic_op_nir_intrinsic_store_pixel_local,
+        nir_intrinsic_op_nir_intrinsic_store_shared, nir_op_nir_op_fadd, nir_op_nir_op_mov,
         nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
         nir_texop_nir_texop_txd,
     };
@@ -3456,16 +3542,16 @@ mod tests {
 
     #[test]
     fn select_block_rejects_an_unsupported_intrinsic() {
-        // load_uniform has an emit function that lands with the uniform slice,
-        // so select_intrinsic rejects it through the block walk until then.
+        // store_shared has no emit arm in this port, so select_intrinsic
+        // rejects it through the block walk.
         let b = block();
-        let intr = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_load_uniform);
+        let intr = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_store_shared);
         wire_forward(&mut b.instr_list, &mut [&mut intr.instr.node]);
         let mut c = ctx_with_block();
         assert_eq!(
             select_block(&mut c, b),
             Err(Select::UnsupportedIntrinsic(
-                nir_intrinsic_op_nir_intrinsic_load_uniform
+                nir_intrinsic_op_nir_intrinsic_store_shared
             ))
         );
     }
@@ -3542,12 +3628,14 @@ mod tests {
 
     #[test]
     fn select_intrinsic_rejects_an_unhandled_intrinsic() {
+        // store_shared has no emit arm in this port, so select_intrinsic returns
+        // UnsupportedIntrinsic for it.
         let mut c = ctx_with_block();
-        let intr = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_load_uniform);
+        let intr = intrinsic_fixture(nir_intrinsic_op_nir_intrinsic_store_shared);
         assert_eq!(
             select_intrinsic(&mut c, intr),
             Err(Select::UnsupportedIntrinsic(
-                nir_intrinsic_op_nir_intrinsic_load_uniform
+                nir_intrinsic_op_nir_intrinsic_store_shared
             ))
         );
     }
@@ -6596,6 +6684,20 @@ mod tests {
     }
 
     #[test]
+    fn uniform_off_fix_from_value_matches_the_cpp_parse() {
+        // The default-on whole-value shape, the C++
+        // `!(v && v[0] && strcmp(v, "0") == 0)` (lg1xx_aco_isel.cpp:1363), so
+        // unset and empty are on and only an explicit "0" turns it off. A parse
+        // that flipped the default-on shape flips the None and empty assertions.
+        assert!(uniform_off_fix_from_value(None));
+        assert!(uniform_off_fix_from_value(Some(b"")));
+        assert!(!uniform_off_fix_from_value(Some(b"0")));
+        assert!(uniform_off_fix_from_value(Some(b"1")));
+        assert!(uniform_off_fix_from_value(Some(b"01")));
+        assert!(uniform_off_fix_from_value(Some(b"x")));
+    }
+
+    #[test]
     fn fs_color_index_maps_color_and_data0_to_zero_and_datai_to_i() {
         // FRAG_RESULT_COLOR and FRAG_RESULT_DATA0 give 0, DATAi gives i, and a
         // location that is not a color output gives -1. Dropping the COLOR or
@@ -6990,6 +7092,146 @@ mod tests {
             ))
         );
         assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn emit_uniform_load_with_a_static_offset_fixes_the_byte_offset() {
+        // The default-on T-UNIFORM-OFFSET-FIX path: base 2 plus a const column 3
+        // lands byte_off at (2 + 3) * 16 = 80, the dest is a fresh SGPR temp at
+        // s[0:3] from next_sgpr, the load base is the fixed s[4:5] uniform VA, and
+        // an s_waitcnt follows. Reverting the fix to base * 16 fails the aux
+        // assertion, and dropping the temp ValEntry fails the vals check. The
+        // knob is process-global, so this test holds ENV_KNOB_LOCK and clears it
+        // to pin the default-on state against the off-fix test below.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this
+        // mutation against the knob-flipping tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_UNIFORM_OFF_FIX");
+        }
+        let mut c = ctx_with_block();
+        let lc = load_const_fixture(&[3]);
+        let offset_def = std::ptr::from_mut(&mut lc.def);
+        let intr = load_uniform_fixture(2, offset_def);
+        c.emit_uniform_load(intr);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(
+            instrs[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(
+            instrs[0].src[0],
+            Operand::Fixed {
+                phys: UNIFORM_BASE_SGPR,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(instrs[0].aux[0], 80);
+        assert_eq!(instrs[1].opcode, Opcode::SWaitcnt);
+        assert_eq!(instrs[1].aux[0], 0);
+        // The def registers as an SGPR temp, not a fixed register.
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].temp, 0);
+        assert_eq!(c.vals[0].reg_class, RegClass::Sgpr);
+        assert!(!c.vals[0].fixed);
+        // next_sgpr advanced by the dwordx4 width.
+        assert_eq!(c.next_sgpr, 4);
+    }
+
+    #[test]
+    fn emit_uniform_load_dynamic_offset_falls_back_to_base_times_16() {
+        // A dynamic offset, a null src[0].ssa, falls back to base * 16 and drops
+        // the column, the GOV-0681 no-new-failure path that keeps emitting the
+        // load instead of rejecting the shader. Reverting the fallback to read a
+        // column or to reject fails the base * 16 aux assertion. The knob is
+        // process-global, so this test holds ENV_KNOB_LOCK against the off-fix
+        // test even though its assertion holds under both knob states.
+        let _lock = lock_env_knobs();
+        let mut c = ctx_with_block();
+        let intr = load_uniform_fixture(2, std::ptr::null_mut());
+        c.emit_uniform_load(intr);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(instrs[0].aux[0], 32);
+    }
+
+    #[test]
+    fn emit_uniform_load_off_fix_uses_base_times_16_only() {
+        // With LG1XX_UNIFORM_OFF_FIX=0 the fix is off, so even a static column is
+        // dropped and byte_off stays base * 16. Reverting the knob to always-on
+        // fails the aux assertion.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the knob tests, and this pure-Rust test process
+        // reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_UNIFORM_OFF_FIX", "0");
+        }
+        let mut c = ctx_with_block();
+        let lc = load_const_fixture(&[3]);
+        let offset_def = std::ptr::from_mut(&mut lc.def);
+        let intr = load_uniform_fixture(2, offset_def);
+        c.emit_uniform_load(intr);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs[0].aux[0], 32);
+        // SAFETY: the key is a 'static str, the lock still guards the window, and
+        // the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_UNIFORM_OFF_FIX");
+        }
+    }
+
+    #[test]
+    fn select_intrinsic_dispatches_load_uniform() {
+        // The load_uniform arm of select_intrinsic routes to emit_uniform_load,
+        // the C++ select_block case (lg1xx_aco_isel.cpp:3289). The emit tests
+        // call emit_uniform_load directly and bypass the arm, so this is the
+        // only test that pins the dispatch. Deleting the arm back to the
+        // UnsupportedIntrinsic fallback fails the Ok assertion. The null offset
+        // makes the emitted byte offset knob-independent, the knob is still
+        // process-global so this test holds ENV_KNOB_LOCK.
+        let _lock = lock_env_knobs();
+        let mut c = ctx_with_block();
+        let intr = load_uniform_fixture(2, std::ptr::null_mut());
+        assert_eq!(select_intrinsic(&mut c, intr), Ok(()));
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs.len(), 2);
+        assert_eq!(instrs[0].opcode, Opcode::SLoadDwordx4);
+        assert_eq!(instrs[0].aux[0], 32);
+        assert_eq!(instrs[1].opcode, Opcode::SWaitcnt);
+    }
+
+    #[test]
+    fn emit_uniform_load_non_const_offset_def_falls_back_to_base_times_16() {
+        // A dynamic offset whose src[0].ssa is a def that is not a load_const, an
+        // ALU result for a variable index, also falls back to base * 16, the
+        // realistic case nir_src_as_const_value returns NULL for. The null-offset
+        // test only exercises the null source, so this is the only test that drives
+        // src_const_u32's non-load_const None path. A regression that read the
+        // value from the arbitrary def instead would fail the base * 16 aux
+        // assertion. The knob must be on for src_const_u32 to run, so this test
+        // pins the default-on state.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key is a 'static str. ENV_KNOB_LOCK serializes this
+        // mutation against the knob-flipping tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::remove_var("LG1XX_UNIFORM_OFF_FIX");
+        }
+        let mut c = ctx_with_block();
+        let alu = alu_fixture(nir_op_nir_op_mov);
+        let offset_def = std::ptr::from_mut(&mut alu.def);
+        let intr = load_uniform_fixture(2, offset_def);
+        c.emit_uniform_load(intr);
+        let instrs = &c.prog.blocks[0].instructions;
+        assert_eq!(instrs[0].aux[0], 32);
     }
 
     #[test]
