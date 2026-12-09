@@ -30,14 +30,18 @@ use std::marker::PhantomData;
 
 use lg1xx_nir_bindings::generated::{
     exec_list, exec_node, list_head, nir_alu_instr, nir_block, nir_cf_node,
-    nir_cf_node_type_nir_cf_node_block, nir_def, nir_deref_instr, nir_function, nir_function_impl,
-    nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
-    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
+    nir_cf_node_type_nir_cf_node_block, nir_cf_node_type_nir_cf_node_function,
+    nir_cf_node_type_nir_cf_node_if, nir_cf_node_type_nir_cf_node_loop, nir_def, nir_deref_instr,
+    nir_function, nir_function_impl, nir_if, nir_instr, nir_instr_type,
+    nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_deref,
+    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_jump,
+    nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
     nir_instr_type_nir_instr_type_tex, nir_intrinsic_index_flag,
     nir_intrinsic_index_flag_NIR_INTRINSIC_BASE, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
     nir_intrinsic_index_flag_NIR_INTRINSIC_IO_SEMANTICS,
-    nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_load_const_instr,
-    nir_phi_instr, nir_shader, nir_src, nir_tex_instr, nir_undef_instr,
+    nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_jump_instr,
+    nir_load_const_instr, nir_loop, nir_phi_instr, nir_phi_src, nir_shader, nir_src, nir_tex_instr,
+    nir_undef_instr,
 };
 use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
@@ -87,17 +91,24 @@ impl<'a, T: 'a> Iterator for ExecListIter<'a, T> {
 /// entrypoint. Ported from `nir_shader_get_entrypoint` (`nir.h:4486`), which
 /// scans the function list for the first `is_entrypoint` function. The C++
 /// asserts the impl is non-null. This returns `None` to reject instead.
-pub(crate) fn entrypoint(nir: &nir_shader) -> Option<&nir_function_impl> {
+///
+/// The mutable form the divergence analysis needs: it writes divergent and
+/// loop flags into the impl in place, so `select_nir` hands the analysis the
+/// impl by mutable reference. The caller's `&mut nir_shader` guarantees the
+/// exclusive access that makes the mutable deref sound.
+pub(crate) fn entrypoint_mut(nir: &mut nir_shader) -> Option<&mut nir_function_impl> {
     const _: () = assert!(std::mem::offset_of!(nir_function, node) == 0);
-    for func in ExecListIter::<nir_function>::new(&nir.functions) {
-        if func.is_entrypoint {
-            // SAFETY: func.impl_ is NULL or points to a nir_function_impl owned
-            // by the shader for as long as nir. as_ref dereferences only the
-            // non-null case.
-            return unsafe { func.impl_.as_ref() };
-        }
-    }
-    None
+    // Locate the entrypoint function and copy its impl pointer out, which ends
+    // the shared walk borrow, then hand the impl back mutably.
+    let impl_ptr = ExecListIter::<nir_function>::new(&nir.functions)
+        .find(|f| f.is_entrypoint)
+        .map_or(std::ptr::null_mut(), |f| f.impl_);
+    // SAFETY: impl_ptr is NULL, the no-entrypoint case as_mut turns into None,
+    // or the impl of the entrypoint function, owned by the shader. The caller
+    // holds &mut nir_shader, so the shader and the impl reachable from it are
+    // exclusively borrowed and this mutable deref does not alias another live
+    // reference.
+    unsafe { impl_ptr.as_mut() }
 }
 
 /// Whether the function impl body has no nodes. A zeroed `exec_list` (NULL
@@ -136,8 +147,16 @@ pub(crate) fn body_is_singular(func_impl: &nir_function_impl) -> bool {
 /// `foreach_list_typed(nir_cf_node, ...)` over `impl->body`
 /// (`lg1xx_aco_isel.cpp:4078`).
 pub(crate) fn iter_cf_nodes(func_impl: &nir_function_impl) -> ExecListIter<'_, nir_cf_node> {
+    iter_cf_nodes_of(&func_impl.body)
+}
+
+/// Iterate the control-flow nodes of any `exec_list`, the
+/// `foreach_list_typed(nir_cf_node, ...)` over an `if`'s `then_list` or
+/// `else_list` (`lg1xx_aco_isel.cpp:3591`, `:3602`). Ported from the same
+/// iterator [`iter_cf_nodes`] uses, over a caller-supplied list.
+pub(crate) fn iter_cf_nodes_of(list: &exec_list) -> ExecListIter<'_, nir_cf_node> {
     const _: () = assert!(std::mem::offset_of!(nir_cf_node, node) == 0);
-    ExecListIter::<nir_cf_node>::new(&func_impl.body)
+    ExecListIter::<nir_cf_node>::new(list)
 }
 
 /// Iterate a block's instructions. Ported from `nir_foreach_instr` (`nir.h:3742`).
@@ -438,19 +457,550 @@ fn cast_if<T>(instr: &nir_instr, want: nir_instr_type) -> Option<&T> {
     }
 }
 
+/// The instruction as a phi, or `None` when it is not one. Ported from
+/// `nir_instr_as_phi`.
+pub(crate) fn as_phi(instr: &nir_instr) -> Option<&nir_phi_instr> {
+    const _: () = assert!(std::mem::offset_of!(nir_phi_instr, instr) == 0);
+    cast_if(instr, nir_instr_type_nir_instr_type_phi)
+}
+
+/// The control-flow node as an `if`, or `None` when it is not one. Ported from
+/// `nir_cf_node_as_if`, which asserts the type, so this checks it instead.
+pub(crate) fn as_if(node: &nir_cf_node) -> Option<&nir_if> {
+    const _: () = assert!(std::mem::offset_of!(nir_if, cf_node) == 0);
+    if node.type_ == nir_cf_node_type_nir_cf_node_if {
+        // SAFETY: type_ is if, so the memory is a nir_if whose first field is the
+        // nir_cf_node this reference points to.
+        Some(unsafe { std::ptr::from_ref(node).cast::<nir_if>().as_ref()? })
+    } else {
+        None
+    }
+}
+
+/// The control-flow node as a `loop`, or `None` when it is not one. Ported from
+/// `nir_cf_node_as_loop`, which asserts the type, so this checks it instead.
+pub(crate) fn as_loop(node: &nir_cf_node) -> Option<&nir_loop> {
+    const _: () = assert!(std::mem::offset_of!(nir_loop, cf_node) == 0);
+    if node.type_ == nir_cf_node_type_nir_cf_node_loop {
+        // SAFETY: type_ is loop, so the memory is a nir_loop whose first field is
+        // the nir_cf_node this reference points to.
+        Some(unsafe { std::ptr::from_ref(node).cast::<nir_loop>().as_ref()? })
+    } else {
+        None
+    }
+}
+
+/// The first node of an `exec_list`, or `None` when the list is empty or zeroed.
+/// The head sentinel's `next` points at the tail sentinel when empty and at the
+/// first real node otherwise, the `exec_list_get_head` read
+/// (`src/compiler/list.h:199`).
+fn exec_list_first(list: &exec_list) -> Option<&exec_node> {
+    let head_next = list.head_sentinel.next;
+    // INFALLIBLE: a well-formed list has a non-null head_sentinel.next, and a
+    // zeroed list is rejected by the null check below.
+    if head_next.is_null() {
+        return None;
+    }
+    if std::ptr::eq(
+        head_next.cast_const(),
+        std::ptr::from_ref(&list.tail_sentinel),
+    ) {
+        return None;
+    }
+    // SAFETY: head_next is the first real node of a well-formed list, a valid
+    // exec_node the list owns for as long as list.
+    Some(unsafe { &*head_next })
+}
+
+/// The last node of an `exec_list`, or `None` when the list is empty or zeroed.
+/// The tail sentinel's `prev` points at the head sentinel when empty and at the
+/// last real node otherwise, the `exec_list_get_tail` read
+/// (`src/compiler/list.h:211`).
+fn exec_list_last(list: &exec_list) -> Option<&exec_node> {
+    let tail_prev = list.tail_sentinel.prev;
+    if tail_prev.is_null() {
+        return None;
+    }
+    if std::ptr::eq(
+        tail_prev.cast_const(),
+        std::ptr::from_ref(&list.head_sentinel),
+    ) {
+        return None;
+    }
+    // SAFETY: tail_prev is the last real node of a well-formed list, a valid
+    // exec_node the list owns for as long as list.
+    Some(unsafe { &*tail_prev })
+}
+
+/// The first block of an `exec_list` of control-flow nodes, or `None` when the
+/// list is empty, the container recovery the first/last block reads below share.
+fn list_first_block(list: &exec_list) -> Option<&nir_block> {
+    exec_list_first(list).and_then(|n| {
+        // SAFETY: the first list node is a nir_cf_node, the node is its first
+        // field, so the address is the cf_node address.
+        let cf = unsafe { std::ptr::from_ref(n).cast::<nir_cf_node>().as_ref()? };
+        as_block(cf)
+    })
+}
+
+/// The last block of an `exec_list` of control-flow nodes, or `None` when the
+/// list is empty, the container recovery the first/last block reads below share.
+fn list_last_block(list: &exec_list) -> Option<&nir_block> {
+    exec_list_last(list).and_then(|n| {
+        // SAFETY: the last list node is a nir_cf_node, the node is its first
+        // field, so the address is the cf_node address.
+        let cf = unsafe { std::ptr::from_ref(n).cast::<nir_cf_node>().as_ref()? };
+        as_block(cf)
+    })
+}
+
+/// The next control-flow node in its list, or `None` at the tail sentinel.
+/// Ported from `nir_cf_node_next` (`nir.h:4138`), which returns NULL when the
+/// node's `next` is the tail sentinel, identified by a NULL `next` pointer.
+pub(crate) fn cf_node_next(node: &nir_cf_node) -> Option<&nir_cf_node> {
+    const _: () = assert!(std::mem::offset_of!(nir_cf_node, node) == 0);
+    // SAFETY: node.node is the embedded exec_node, a well-formed list node whose
+    // next is either NULL (the tail sentinel) or a valid node.
+    let next = unsafe { node.node.next.as_ref() }?;
+    // The tail sentinel has a NULL next and is not a cf_node.
+    if next.next.is_null() {
+        return None;
+    }
+    // SAFETY: next is a real cf_node in the list, the node is its first field, so
+    // the node address is the cf_node address, and as_ref yields None only for a
+    // NULL pointer, which the well-formed list rules out here.
+    unsafe { std::ptr::from_ref(next).cast::<nir_cf_node>().as_ref() }
+}
+
+/// The previous control-flow node in its list, or `None` at the head sentinel.
+/// Ported from `nir_cf_node_prev` (`nir.h:4148`), which returns NULL when the
+/// node's `prev` is the head sentinel, identified by a NULL `prev` pointer.
+pub(crate) fn cf_node_prev(node: &nir_cf_node) -> Option<&nir_cf_node> {
+    const _: () = assert!(std::mem::offset_of!(nir_cf_node, node) == 0);
+    // SAFETY: node.node is the embedded exec_node, a well-formed list node whose
+    // prev is either NULL (the head sentinel) or a valid node.
+    let prev = unsafe { node.node.prev.as_ref() }?;
+    // The head sentinel has a NULL prev and is not a cf_node.
+    if prev.prev.is_null() {
+        return None;
+    }
+    // SAFETY: prev is a real cf_node in the list, the node is its first field, so
+    // the node address is the cf_node address, and as_ref yields None only for a
+    // NULL pointer, which the well-formed list rules out here.
+    unsafe { std::ptr::from_ref(prev).cast::<nir_cf_node>().as_ref() }
+}
+
+/// The first block under a control-flow node, or `None` for an empty subtree.
+/// Ported from `nir_cf_node_cf_tree_first` (`nir.c:2047`): a function impl's
+/// first block, an `if`'s first then block, a `loop`'s first body block, a block
+/// itself.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and these pattern arms port the nir.c control-flow-tree switches, so the names stay lowercase to match the upstream C"
+)]
+pub(crate) fn cf_node_cf_tree_first(node: &nir_cf_node) -> Option<&nir_block> {
+    match node.type_ {
+        nir_cf_node_type_nir_cf_node_function => {
+            // SAFETY: type_ is function, so the memory is a nir_function_impl
+            // whose first field is the nir_cf_node this reference points to.
+            let impl_ = unsafe {
+                std::ptr::from_ref(node)
+                    .cast::<nir_function_impl>()
+                    .as_ref()?
+            };
+            // INFALLIBLE: an entrypoint impl has a non-empty body, the C++ asserts
+            // the start block non-null, so the first node is a real block.
+            list_first_block(&impl_.body)
+        }
+        nir_cf_node_type_nir_cf_node_if => {
+            // SAFETY: type_ is if, so the memory is a nir_if whose first field is
+            // the nir_cf_node this reference points to.
+            let iff = unsafe { std::ptr::from_ref(node).cast::<nir_if>().as_ref()? };
+            if_first_then_block(iff)
+        }
+        nir_cf_node_type_nir_cf_node_loop => {
+            // SAFETY: type_ is loop, so the memory is a nir_loop whose first field
+            // is the nir_cf_node this reference points to.
+            let loop_ = unsafe { std::ptr::from_ref(node).cast::<nir_loop>().as_ref()? };
+            loop_first_block(loop_)
+        }
+        _ => as_block(node),
+    }
+}
+
+/// The last block under a control-flow node, or `None` for an empty subtree.
+/// Ported from `nir_cf_node_cf_tree_last` (`nir.c:2075`): a function impl's last
+/// block, an `if`'s last else block, a `loop`'s last continue block when it has
+/// a continue construct else its last body block, a block itself.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and these pattern arms port the nir.c control-flow-tree switches, so the names stay lowercase to match the upstream C"
+)]
+pub(crate) fn cf_node_cf_tree_last(node: &nir_cf_node) -> Option<&nir_block> {
+    match node.type_ {
+        nir_cf_node_type_nir_cf_node_function => {
+            // SAFETY: type_ is function, so the memory is a nir_function_impl
+            // whose first field is the nir_cf_node this reference points to.
+            let impl_ = unsafe {
+                std::ptr::from_ref(node)
+                    .cast::<nir_function_impl>()
+                    .as_ref()?
+            };
+            // INFALLIBLE: an entrypoint impl has a non-empty body, the C++ asserts
+            // the last block non-null, so the last node is a real block.
+            list_last_block(&impl_.body)
+        }
+        nir_cf_node_type_nir_cf_node_if => {
+            // SAFETY: type_ is if, so the memory is a nir_if whose first field is
+            // the nir_cf_node this reference points to.
+            let iff = unsafe { std::ptr::from_ref(node).cast::<nir_if>().as_ref()? };
+            if_last_else_block(iff)
+        }
+        nir_cf_node_type_nir_cf_node_loop => {
+            // SAFETY: type_ is loop, so the memory is a nir_loop whose first field
+            // is the nir_cf_node this reference points to.
+            let loop_ = unsafe { std::ptr::from_ref(node).cast::<nir_loop>().as_ref()? };
+            if loop_has_continue_construct(loop_) {
+                loop_last_continue_block(loop_)
+            } else {
+                loop_last_block(loop_)
+            }
+        }
+        _ => as_block(node),
+    }
+}
+
+/// The block that follows `block` in control-flow order, or `None` past the end.
+/// Ported from `nir_block_cf_tree_next` (`nir.c:1958`) for structured
+/// control-flow: the next sibling's first block, else the parent's following
+/// block, else the else leg when the then leg just ended, else the first continue
+/// block when the body just ended with a continue construct.
+pub(crate) fn block_cf_tree_next(block: &nir_block) -> Option<&nir_block> {
+    if let Some(cf_next) = cf_node_next(&block.cf_node) {
+        return cf_node_cf_tree_first(cf_next);
+    }
+    // SAFETY: block.cf_node.parent is the enclosing node, NULL only for an
+    // extracted node, so the null check below guards the dereference.
+    let parent = unsafe { block.cf_node.parent.as_ref()? };
+    if parent.type_ == nir_cf_node_type_nir_cf_node_function {
+        return None;
+    }
+    if cf_node_cf_tree_last(parent).is_some_and(|last| std::ptr::eq(last, block)) {
+        // SAFETY: parent is a real cf_node, cf_node_next walks to its following
+        // sibling, which for the last block of a parent is the next block.
+        return cf_node_next(parent).and_then(as_block);
+    }
+    if let Some(iff) = as_if(parent) {
+        // The then leg just ended, the else leg begins (nir.c:1985).
+        return if_first_else_block(iff);
+    }
+    if let Some(loop_) = as_loop(parent) {
+        // The body just ended with a continue construct present, the first
+        // continue block follows (nir.c:1991). Upstream asserts the block is the
+        // last body block, so the guard keeps that shape and yields None otherwise.
+        if loop_has_continue_construct(loop_)
+            && loop_last_block(loop_).is_some_and(|last| std::ptr::eq(last, block))
+        {
+            return loop_first_continue_block(loop_);
+        }
+    }
+    None
+}
+
+/// The block that precedes `block` in control-flow order, or `None` before the
+/// start. Ported from `nir_block_cf_tree_prev` (`nir.c:2005`) for structured
+/// control-flow: the previous sibling's last block, else the parent's preceding
+/// block, else the then leg when the else leg just began, else the last body block
+/// when the continue construct just began.
+pub(crate) fn block_cf_tree_prev(block: &nir_block) -> Option<&nir_block> {
+    if let Some(cf_prev) = cf_node_prev(&block.cf_node) {
+        return cf_node_cf_tree_last(cf_prev);
+    }
+    // SAFETY: block.cf_node.parent is the enclosing node, a real cf_node for a
+    // block inside an impl body, so the dereference below is within the tree.
+    let parent = unsafe { block.cf_node.parent.as_ref()? };
+    if parent.type_ == nir_cf_node_type_nir_cf_node_function {
+        return None;
+    }
+    if cf_node_cf_tree_first(parent).is_some_and(|first| std::ptr::eq(first, block)) {
+        // SAFETY: parent is a real cf_node, cf_node_prev walks to its preceding
+        // sibling, which for the first block of a parent is the block before it.
+        return cf_node_prev(parent).and_then(as_block);
+    }
+    if let Some(iff) = as_if(parent) {
+        // The else leg just began, the then leg precedes it (nir.c:2028).
+        return if_last_then_block(iff);
+    }
+    if let Some(loop_) = as_loop(parent) {
+        // The continue construct just began, the last body block precedes it
+        // (nir.c:2033). Upstream asserts the block is the first continue block, so
+        // the guard keeps that shape and yields None otherwise.
+        if loop_has_continue_construct(loop_)
+            && loop_first_continue_block(loop_).is_some_and(|first| std::ptr::eq(first, block))
+        {
+            return loop_last_block(loop_);
+        }
+    }
+    None
+}
+
+/// The block that follows a control-flow node in control-flow order, or `None`
+/// past the end. Ported from `nir_cf_node_cf_tree_next` (`nir.c:2106`): a block
+/// uses `block_cf_tree_next`, a function node has no successor, an `if` or `loop`
+/// node's successor is its following sibling cast to a block.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and these pattern arms port the nir.c control-flow-tree switches, so the names stay lowercase to match the upstream C"
+)]
+pub(crate) fn cf_node_cf_tree_next(node: &nir_cf_node) -> Option<&nir_block> {
+    match node.type_ {
+        nir_cf_node_type_nir_cf_node_block => {
+            // SAFETY: type_ is block, so the memory is a nir_block whose first
+            // field is the nir_cf_node this reference points to.
+            let block = unsafe { std::ptr::from_ref(node).cast::<nir_block>().as_ref()? };
+            block_cf_tree_next(block)
+        }
+        nir_cf_node_type_nir_cf_node_function => None,
+        _ => cf_node_next(node).and_then(as_block),
+    }
+}
+
+/// The block that precedes a control-flow node in control-flow order, or `None`
+/// before the start. Ported from `nir_cf_node_cf_tree_prev` (`nir.c:2117`): a
+/// block uses `block_cf_tree_prev`, a function node has no predecessor, an `if`
+/// or `loop` node's predecessor is its preceding sibling cast to a block.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and these pattern arms port the nir.c control-flow-tree switches, so the names stay lowercase to match the upstream C"
+)]
+pub(crate) fn cf_node_cf_tree_prev(node: &nir_cf_node) -> Option<&nir_block> {
+    match node.type_ {
+        nir_cf_node_type_nir_cf_node_block => {
+            // SAFETY: type_ is block, so the memory is a nir_block whose first
+            // field is the nir_cf_node this reference points to.
+            let block = unsafe { std::ptr::from_ref(node).cast::<nir_block>().as_ref()? };
+            block_cf_tree_prev(block)
+        }
+        nir_cf_node_type_nir_cf_node_function => None,
+        _ => cf_node_prev(node).and_then(as_block),
+    }
+}
+
+/// The first block of a loop body, the `nir_loop_first_block` read
+/// (`nir.h:4207`).
+pub(crate) fn loop_first_block(loop_: &nir_loop) -> Option<&nir_block> {
+    list_first_block(&loop_.body)
+}
+
+/// The last block of a loop body, the `nir_loop_last_block` read (`nir.h:4214`).
+pub(crate) fn loop_last_block(loop_: &nir_loop) -> Option<&nir_block> {
+    list_last_block(&loop_.body)
+}
+
+/// The first block of a loop's continue construct, the
+/// `nir_loop_first_continue_block` read (`nir.h:4227`), which asserts a continue
+/// construct is present, so this returns `None` when the continue list is empty.
+pub(crate) fn loop_first_continue_block(loop_: &nir_loop) -> Option<&nir_block> {
+    list_first_block(&loop_.continue_list)
+}
+
+/// The last block of a loop's continue construct, the
+/// `nir_loop_last_continue_block` read (`nir.h:4235`), which asserts a continue
+/// construct is present, so this returns `None` when the continue list is empty.
+pub(crate) fn loop_last_continue_block(loop_: &nir_loop) -> Option<&nir_block> {
+    list_last_block(&loop_.continue_list)
+}
+
+/// Whether a loop has a continue construct, the `nir_loop_has_continue_construct`
+/// read (`nir.h:4221`), true when the continue list is non-empty.
+#[must_use]
+pub(crate) fn loop_has_continue_construct(loop_: &nir_loop) -> bool {
+    exec_list_first(&loop_.continue_list).is_some()
+}
+
+/// The first block of an `if`'s then leg, the `nir_if_first_then_block` read
+/// (`nir.h:4179`).
+pub(crate) fn if_first_then_block(iff: &nir_if) -> Option<&nir_block> {
+    list_first_block(&iff.then_list)
+}
+
+/// The last block of an `if`'s then leg, the `nir_if_last_then_block` read
+/// (`nir.h:4186`).
+pub(crate) fn if_last_then_block(iff: &nir_if) -> Option<&nir_block> {
+    list_last_block(&iff.then_list)
+}
+
+/// The first block of an `if`'s else leg, the `nir_if_first_else_block` read
+/// (`nir.h:4193`).
+pub(crate) fn if_first_else_block(iff: &nir_if) -> Option<&nir_block> {
+    list_first_block(&iff.else_list)
+}
+
+/// The last block of an `if`'s else leg, the `nir_if_last_else_block` read
+/// (`nir.h:4200`).
+pub(crate) fn if_last_else_block(iff: &nir_if) -> Option<&nir_block> {
+    list_last_block(&iff.else_list)
+}
+
+/// The number of predecessor blocks of a block, the `nir_block_num_preds` read
+/// (`nir.h:3663`), which is the `predecessors` dynarray length over `nir_block *`
+/// elements, the element count being the byte size divided by the pointer size.
+#[must_use]
+pub(crate) fn block_num_preds(block: &nir_block) -> usize {
+    // INFALLIBLE: util_dynarray_num_elements is size / sizeof(nir_block *), and
+    // size is a multiple of the pointer size for a dynarray of pointers, so the
+    // division is exact and try_from cannot fail on a well-formed array. A zeroed
+    // dynarray has size 0, which divides to 0.
+    let size = usize::try_from(block.predecessors.size).unwrap_or(0);
+    size / size_of::<*mut nir_block>()
+}
+
+/// The block a `nir_def` is defined in, the `nir_def_block` read (`nir.h:3245`),
+/// which is the defining instruction's `block`.
+pub(crate) fn def_block(def: &nir_def) -> Option<&nir_block> {
+    // SAFETY: def_instr recovers the defining instruction, a valid nir_instr the
+    // shader owns for as long as def, and its block is a valid nir_block.
+    Some(unsafe { def_instr(def).block.as_ref()? })
+}
+
+/// The `nir_if` a `nir_src` use belongs to, the `nir_src_use_if` read
+/// (`nir.h:1165`), which masks the low if tag off `_parent`. Returns `None` for a
+/// use that is not if-tagged, whose parent is an instruction, not an `if`.
+#[must_use]
+pub(crate) fn src_use_if(src: &nir_src) -> Option<&nir_if> {
+    if !src_is_if(src) {
+        return None;
+    }
+    // The _parent is the using nir_if address stored as a uintptr_t with the low
+    // if tag bit set. Turning an integer back into a pointer has no try_from
+    // counterpart, so this is the one as-cast the src_use_if port needs, and the
+    // workspace denies as conversions, so it carries an expect for it.
+    #[expect(
+        clippy::as_conversions,
+        reason = "nir_src::_parent stores the using nir_if address with the low if tag as a uintptr_t and a pointer recovery has no try_from counterpart, so this single as-cast is the faithful nir_src_use_if read"
+    )]
+    let if_ptr = (src._parent & !NIR_SRC_PARENT_IS_IF) as *mut nir_if;
+    // SAFETY: src is if-tagged (checked above), so the masked _parent is the using
+    // nir_if's address, a valid nir_if the shader owns for as long as src.
+    unsafe { if_ptr.as_ref() }
+}
+
+/// The block a `nir_src` use is read in, the `nir_src_get_block` read
+/// (`nir.c:1664`): an `if`-tagged use resolves to the block before the `if`, a phi
+/// source to the phi's predecessor block, and any other use to the using
+/// instruction's block.
+pub(crate) fn src_get_block(src: &nir_src) -> Option<&nir_block> {
+    if src_is_if(src) {
+        // SAFETY: src is if-tagged, so src_use_if recovers the using nir_if, a
+        // valid node the shader owns for as long as src, and cf_node_cf_tree_prev
+        // walks to the block before it.
+        let iff = src_use_if(src)?;
+        return cf_node_cf_tree_prev(&iff.cf_node);
+    }
+    let use_instr = src_use_instr(src)?;
+    if use_instr.type_ == nir_instr_type_nir_instr_type_phi {
+        // The use is a phi source. A nir_phi_src embeds its nir_src at
+        // offset_of!(nir_phi_src, src), so subtracting that offset from the
+        // nir_src address recovers the nir_phi_src, whose pred is the predecessor.
+        const PHI_SRC_OFFSET: usize = std::mem::offset_of!(nir_phi_src, src);
+        // SAFETY: the src address is inside a nir_phi_src at PHI_SRC_OFFSET, so
+        // subtracting the offset lands on the nir_phi_src base, a valid pointer
+        // within the phi's allocation because src is inside it.
+        let phi_src_base = unsafe { std::ptr::from_ref(src).byte_sub(PHI_SRC_OFFSET) };
+        // SAFETY: phi_src_base is the recovered nir_phi_src base, a valid object
+        // the shader owns for as long as src, so as_ref yields a valid reference.
+        let phi_src = unsafe { phi_src_base.cast::<nir_phi_src>().as_ref()? };
+        // SAFETY: phi_src is a valid nir_phi_src the shader owns for as long as
+        // src, and its pred is a valid nir_block reference.
+        return unsafe { phi_src.pred.as_ref() };
+    }
+    // SAFETY: the use instruction is a valid nir_instr the shader owns for as long
+    // as src, and its block is a valid nir_block.
+    unsafe { use_instr.block.as_ref() }
+}
+
+/// Iterate the sources of a phi instruction, the `nir_foreach_phi_src` walk over
+/// the phi's `srcs` `exec_list` of `nir_phi_src`, whose `node` is the first field.
+pub(crate) fn iter_phi_srcs(phi: &nir_phi_instr) -> ExecListIter<'_, nir_phi_src> {
+    const _: () = assert!(std::mem::offset_of!(nir_phi_src, node) == 0);
+    ExecListIter::<nir_phi_src>::new(&phi.srcs)
+}
+
+/// The instruction as a jump, or `None` when it is not one. Ported from
+/// `nir_instr_as_jump`.
+pub(crate) fn as_jump(instr: &nir_instr) -> Option<&nir_jump_instr> {
+    const _: () = assert!(std::mem::offset_of!(nir_jump_instr, instr) == 0);
+    cast_if(instr, nir_instr_type_nir_instr_type_jump)
+}
+
+/// The instruction as a deref, or `None` when it is not one. Ported from
+/// `nir_instr_as_deref`.
+pub(crate) fn as_deref(instr: &nir_instr) -> Option<&nir_deref_instr> {
+    const _: () = assert!(std::mem::offset_of!(nir_deref_instr, instr) == 0);
+    cast_if(instr, nir_instr_type_nir_instr_type_deref)
+}
+
+/// Iterate every block of a function impl in control-flow order, the
+/// `nir_foreach_block` walk (`nir.h:5205`). It starts at the impl's first block
+/// and steps with [`block_cf_tree_next`], descending into `if` then/else legs and
+/// `loop` bodies, so a caller sees the blocks in the same order the C++
+/// `nir_foreach_block` yields, not just the top-level body nodes.
+pub(crate) fn iter_blocks(func_impl: &nir_function_impl) -> impl Iterator<Item = &nir_block> + '_ {
+    let mut cur = cf_node_cf_tree_first(&func_impl.cf_node);
+    std::iter::from_fn(move || {
+        let block = cur?;
+        cur = block_cf_tree_next(block);
+        Some(block)
+    })
+}
+
+/// The phi source of `phi` whose predecessor block is `pred`, or `None` when the
+/// phi has no source from that block, the `nir_phi_get_src_from_block` lookup
+/// (`nir.h:3177`). It walks the phi's `srcs` list with [`iter_phi_srcs`] and
+/// compares each source's `pred` block pointer with `pred`.
+pub(crate) fn phi_src_from_block<'a>(
+    phi: &'a nir_phi_instr,
+    pred: &nir_block,
+) -> Option<&'a nir_phi_src> {
+    iter_phi_srcs(phi).find(|ps| ps.pred == std::ptr::from_ref(pred).cast_mut())
+}
+
+/// Whether a kernel `list_head` holds exactly one element, the
+/// `list_is_singular` check (`src/util/list.h:146`): the list is linked, not
+/// empty, and the one node's `next` points back at the head sentinel. A zeroed
+/// list, whose `next` is NULL, fails the linked clause, and an empty self-looped
+/// list, whose `next` is the head itself, fails the empty clause, both reading
+/// as not singular, the safe direction for a caller deciding whether a use list
+/// is single.
+pub(crate) fn list_is_singular(head: &list_head) -> bool {
+    // SAFETY: head is a well-formed list_head whose next is either NULL, which
+    // as_ref turns into None, or a valid list_head node inside the list the
+    // shader owns, so this dereference stays within that list.
+    let Some(next) = (unsafe { head.next.as_ref() }) else {
+        return false;
+    };
+    let head_ptr = std::ptr::from_ref(head).cast_mut();
+    // The upstream `!list_is_empty` clause, an empty list loops next onto the
+    // head itself.
+    !std::ptr::eq(next, head) && next.next == head_ptr
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        NIR_SRC_PARENT_IS_IF, intrinsic_base, intrinsic_component, intrinsic_index,
-        intrinsic_io_semantics_location, intrinsic_src0_def, intrinsic_write_mask, iter_uses,
+        NIR_SRC_PARENT_IS_IF, block_cf_tree_next, block_cf_tree_prev, cf_node_cf_tree_last,
+        intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_io_semantics_location,
+        intrinsic_src0_def, intrinsic_write_mask, iter_uses, list_is_singular,
     };
     use crate::testutil::{
-        alu_vec_fixture, intrinsic_src_ref, load_const_fixture, load_input_fixture,
-        store_output_fixture, store_output_fixture_with_location, terminate_if_fixture, wire_uses,
+        alu_vec_fixture, block, intrinsic_src_ref, leak_with, load_const_fixture,
+        load_input_fixture, store_output_fixture, store_output_fixture_with_location,
+        terminate_if_fixture, wire_doubly, wire_uses,
     };
     use lg1xx_nir_bindings::generated::{
+        list_head, nir_cf_node_type_nir_cf_node_loop,
         nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS,
-        nir_intrinsic_op_nir_intrinsic_store_output, nir_op_nir_op_flt,
+        nir_intrinsic_op_nir_intrinsic_store_output, nir_loop, nir_op_nir_op_flt,
     };
     use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
@@ -583,5 +1133,90 @@ mod tests {
         wire_uses(&mut cmp.def, &mut [src]);
         // The only use is if-tagged, iter_uses skips it and yields nothing.
         assert!(iter_uses(&cmp.def).next().is_none());
+    }
+
+    #[test]
+    fn list_is_singular_matches_the_upstream_three_clauses() {
+        // The upstream check (src/util/list.h:146) is linked && !empty &&
+        // next->next == list. NIR initializes an empty def->uses with
+        // list_inithead (nir.c:1731), a self-loop with next == head, so the
+        // empty clause pins the real empty representation, and reverting it to
+        // the bare next->next check fails the self-loop assertion. The fixtures
+        // leak 'static list_heads over the zero-reliant heap leak_with uses,
+        // and the wiring stores raw pointers computed up front so the writes
+        // stay borrow-clean.
+        let head: &'static mut list_head = leak_with(|_| {});
+        let one: &'static mut list_head = leak_with(|_| {});
+        let two: &'static mut list_head = leak_with(|_| {});
+        let head_p = std::ptr::from_mut(&mut *head);
+        let one_p = std::ptr::from_mut(&mut *one);
+        let two_p = std::ptr::from_mut(&mut *two);
+        // Zeroed: next is NULL, the linked clause fails.
+        assert!(!list_is_singular(head));
+        // Self-loop: next == head, the empty clause fails, the real empty form.
+        head.next = head_p;
+        head.prev = head_p;
+        assert!(!list_is_singular(head));
+        // One node: head <-> one, singular.
+        one.next = head_p;
+        one.prev = head_p;
+        head.next = one_p;
+        head.prev = one_p;
+        assert!(list_is_singular(head));
+        // Two nodes: head <-> one <-> two <-> head, not singular.
+        two.next = head_p;
+        two.prev = one_p;
+        one.next = two_p;
+        head.prev = two_p;
+        assert!(!list_is_singular(head));
+    }
+
+    #[test]
+    fn loop_continue_construct_traverses_body_to_continue_and_back() {
+        // A loop with a two-block body and a two-block continue construct. The
+        // CF tree last block is the last continue block (nir.c:2091), the last
+        // body block steps to the first continue block (nir.c:1991), and the
+        // first continue block steps back to the last body block (nir.c:2033).
+        // Reverting cf_node_cf_tree_last to the first continue block, or dropping
+        // either loop arm, fails one of the three assertions below.
+        let l = leak_with(|n: &mut nir_loop| {
+            n.cf_node.type_ = nir_cf_node_type_nir_cf_node_loop;
+        });
+        let body1 = block();
+        let body2 = block();
+        let cont1 = block();
+        let cont2 = block();
+        let body2_ptr = std::ptr::from_mut(&mut *body2).cast_const();
+        let cont1_ptr = std::ptr::from_mut(&mut *cont1).cast_const();
+        let cont2_ptr = std::ptr::from_mut(&mut *cont2).cast_const();
+        let loop_cf = std::ptr::from_mut(&mut l.cf_node);
+        body1.cf_node.parent = loop_cf;
+        body2.cf_node.parent = loop_cf;
+        cont1.cf_node.parent = loop_cf;
+        cont2.cf_node.parent = loop_cf;
+        wire_doubly(
+            &mut l.body,
+            &mut [&mut body1.cf_node.node, &mut body2.cf_node.node],
+        );
+        wire_doubly(
+            &mut l.continue_list,
+            &mut [&mut cont1.cf_node.node, &mut cont2.cf_node.node],
+        );
+
+        // The last block under the loop is the last continue block, not the first.
+        assert_eq!(
+            cf_node_cf_tree_last(&l.cf_node).map(std::ptr::from_ref),
+            Some(cont2_ptr)
+        );
+        // The last body block steps to the first continue block.
+        assert_eq!(
+            block_cf_tree_next(&*body2).map(std::ptr::from_ref),
+            Some(cont1_ptr)
+        );
+        // The first continue block steps back to the last body block.
+        assert_eq!(
+            block_cf_tree_prev(&*cont1).map(std::ptr::from_ref),
+            Some(body2_ptr)
+        );
     }
 }

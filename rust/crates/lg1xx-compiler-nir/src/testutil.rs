@@ -8,22 +8,24 @@
 //! The fixtures leak their heap nodes, which is sound for the test
 //! process lifetime. See the `nir` module docs for the `exec_list` convention.
 //!
-//! The wiring is forward-only: the walk under test (`ExecListIter`,
+//! Most wiring is forward-only: the walk under test (`ExecListIter`,
 //! `body_is_empty`, `body_is_singular`, and the `nir::iter_uses` use-list walk)
-//! reads only `next` pointers, so the fixtures set the forward chain and the
+//! reads only `next` pointers, so those fixtures set the forward chain and the
 //! tail sentinel. The `exec_list` fixtures wire `exec_list` linked lists and the
-//! use-list fixtures wire a `nir_def.uses` `list_head` list. The C++
-//! `exec_list_push_tail` also sets the `prev` pointers to real nodes, and the
-//! fixtures never write them because nothing under test reads them.
+//! use-list fixtures wire a `nir_def.uses` `list_head` list. `wire_doubly` also
+//! writes the `prev` pointers to real nodes, the shape `exec_list_push_tail`
+//! builds, because the backward reads the control-flow code (`nir_cf_node_prev`,
+//! `exec_list_last`) and the divergence analysis run. `wire_forward`,
+//! `wire_empty` and `wire_uses` set only `next`.
 
 use lg1xx_nir_bindings::generated::{
     exec_list, exec_node, list_head, mesa_shader_stage, mesa_shader_stage_MESA_SHADER_FRAGMENT,
     mesa_shader_stage_MESA_SHADER_VERTEX, nir_alu_instr, nir_alu_src, nir_block,
-    nir_cf_node_type_nir_cf_node_block, nir_const_value, nir_def, nir_function, nir_function_impl,
-    nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
-    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
-    nir_instr_type_nir_instr_type_tex, nir_intrinsic_instr, nir_intrinsic_op,
-    nir_intrinsic_op_nir_intrinsic_load_input,
+    nir_cf_node_type_nir_cf_node_block, nir_cf_node_type_nir_cf_node_function, nir_const_value,
+    nir_def, nir_function, nir_function_impl, nir_instr, nir_instr_type,
+    nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_intrinsic,
+    nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_tex,
+    nir_intrinsic_instr, nir_intrinsic_op, nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
     nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_store_output,
     nir_intrinsic_op_nir_intrinsic_terminate_if, nir_load_const_instr, nir_op, nir_shader, nir_src,
@@ -67,19 +69,62 @@ pub(crate) fn wire_empty(list: &mut exec_list) {
     list.head_sentinel.next = std::ptr::from_mut(&mut list.tail_sentinel);
 }
 
+/// Wire `list` doubly linked over `nodes`, the shape `exec_list_push_tail`
+/// builds: the head's `next` is the first node, the tail's `next` is NULL, the
+/// tail's `prev` is the last node, the head's `prev` is NULL, and every node's
+/// `prev` is the node before it or the head sentinel. The backward reads the
+/// control-flow code runs (`nir_cf_node_prev`, `exec_list_last`, and the
+/// divergence analysis) read the `prev` chain, which [`wire_forward`] leaves
+/// unset because the forward-only walks under test never read it.
+pub(crate) fn wire_doubly(list: &mut exec_list, nodes: &mut [&mut exec_node]) {
+    assert!(!nodes.is_empty());
+    let n = nodes.len();
+    for i in 0..n {
+        let next: &mut exec_node = if i + 1 < n {
+            &mut *nodes[i + 1]
+        } else {
+            &mut list.tail_sentinel
+        };
+        nodes[i].next = std::ptr::from_mut(next);
+        let prev: &mut exec_node = if i == 0 {
+            &mut list.head_sentinel
+        } else {
+            &mut *nodes[i - 1]
+        };
+        nodes[i].prev = std::ptr::from_mut(prev);
+    }
+    list.head_sentinel.next = std::ptr::from_mut(&mut *nodes[0]);
+    list.head_sentinel.prev = std::ptr::null_mut();
+    list.tail_sentinel.next = std::ptr::null_mut();
+    list.tail_sentinel.prev = std::ptr::from_mut(&mut *nodes[n - 1]);
+}
+
 /// Leaks a fresh entrypoint shader, function and impl at the given stage and
 /// wires the shader's functions list forward-only, the caller wires the impl
 /// body.
+///
+/// The shader comes back mutable because `select_nir` runs the divergence
+/// analysis, which writes divergent and loop flags into the impl in place. The
+/// shader, the function and the impl are three separate leaks, so the shader
+/// and the impl are independent `&'static mut` references over distinct
+/// allocations even though the impl is reachable from the shader through the
+/// function's `impl_` pointer.
 fn leak_entrypoint(
     stage: mesa_shader_stage,
-) -> (&'static nir_shader, &'static mut nir_function_impl) {
+) -> (&'static mut nir_shader, &'static mut nir_function_impl) {
     let shader = leak_with(|s: &mut nir_shader| {
         s.info.set_stage(stage);
     });
     let func = leak_with(|f: &mut nir_function| {
         f.is_entrypoint = true;
     });
-    let impl_ = leak_with(|_: &mut nir_function_impl| {});
+    // The impl's cf_node is the function root the control-flow tree hangs off,
+    // so nir_cf_node_cf_tree_first and the iter_blocks walk dispatch it as a
+    // function node and read its body, the shape a real nir_function_impl
+    // carries. A zeroed cf_node would read type block and miswalk.
+    let impl_ = leak_with(|i: &mut nir_function_impl| {
+        i.cf_node.type_ = nir_cf_node_type_nir_cf_node_function;
+    });
     func.impl_ = std::ptr::from_mut(impl_);
     wire_forward(&mut shader.functions, &mut [&mut func.node]);
     (shader, impl_)
@@ -88,14 +133,14 @@ fn leak_entrypoint(
 /// A shader with one entrypoint function and its impl, the functions list wired
 /// forward-only. Returns the shader and the impl, whose body the caller wires
 /// (empty, one block, or more).
-pub(crate) fn entrypoint_shader() -> (&'static nir_shader, &'static mut nir_function_impl) {
+pub(crate) fn entrypoint_shader() -> (&'static mut nir_shader, &'static mut nir_function_impl) {
     leak_entrypoint(mesa_shader_stage_MESA_SHADER_VERTEX)
 }
 
 /// An entrypoint fragment shader, the same shape as [`entrypoint_shader`] with
 /// `info.stage` set to `MESA_SHADER_FRAGMENT`, so `select_nir` reads `is_fs`.
 /// Returns the shader and the impl, whose body the caller wires.
-pub(crate) fn entrypoint_shader_fs() -> (&'static nir_shader, &'static mut nir_function_impl) {
+pub(crate) fn entrypoint_shader_fs() -> (&'static mut nir_shader, &'static mut nir_function_impl) {
     leak_entrypoint(mesa_shader_stage_MESA_SHADER_FRAGMENT)
 }
 

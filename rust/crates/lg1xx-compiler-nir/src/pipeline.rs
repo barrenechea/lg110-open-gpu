@@ -48,6 +48,10 @@ pub enum NirCompileError {
 /// assemble, appending the words to `out`. Returns the register allocation on
 /// success.
 ///
+/// The shader is mutable because `select_nir` runs the divergence analysis,
+/// which writes divergent and loop flags into the impl in place, the C++
+/// `compile_nir` takes a `struct nir_shader *` for the same reason.
+///
 /// The `LG1XX_RA_UNDEF_TEMP` knob, default off, zeroes temps that are only
 /// read before the register allocator runs, the C++ `init_undef_temps` gate.
 ///
@@ -57,7 +61,7 @@ pub enum NirCompileError {
 /// the structural validation, the scheduler, the register allocator or the
 /// assembler.
 pub fn compile_nir(
-    nir: &nir_shader,
+    nir: &mut nir_shader,
     out: &mut Vec<u32>,
     attr_src_formats: &[u32],
 ) -> Result<AllocResult, NirCompileError> {
@@ -83,9 +87,15 @@ pub fn compile_nir(
 /// `num_sgprs` and `num_vgprs`, and `scratch_size` (always 0, spill is
 /// unsupported). On failure returns false and leaves the out-params untouched.
 ///
+/// The shader is mutated during the compile: `select_nir` runs the divergence
+/// analysis, which writes divergent and loop flags into the impl in place, the
+/// C++ `lg1xx_aco_compile_nir` takes a `struct nir_shader *` and the Gallium
+/// driver declares this entry with a mutable pointer for the same reason.
+///
 /// # Safety
 ///
-/// `nir` must point to a valid, fully lowered `nir_shader`. `code`,
+/// `nir` must point to a valid, fully lowered `nir_shader` that the caller
+/// grants write access to for the duration of the call. `code`,
 /// `num_dwords`, `num_sgprs`, `num_vgprs` and `scratch_size` must be valid
 /// writable `u32` slots. When `num_attr_formats` is non-zero,
 /// `attr_src_formats` must point to that many readable `u32`. The block
@@ -99,7 +109,7 @@ pub fn compile_nir(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lg1xx_aco_compile_nir(
-    nir: *const nir_shader,
+    nir: *mut nir_shader,
     code: *mut *mut u32,
     num_dwords: *mut u32,
     num_sgprs: *mut u32,
@@ -108,9 +118,9 @@ pub unsafe extern "C" fn lg1xx_aco_compile_nir(
     attr_src_formats: *const u32,
     num_attr_formats: u32,
 ) -> bool {
-    // SAFETY: the caller guarantees `nir` points to a valid shader. We only
-    // read through it, never write.
-    let nir = unsafe { &*nir };
+    // SAFETY: the caller guarantees `nir` points to a valid shader and grants
+    // write access for the call, which the divergence analysis needs.
+    let nir = unsafe { &mut *nir };
 
     let attr: &[u32] = if num_attr_formats == 0 {
         &[]
@@ -185,8 +195,10 @@ mod tests {
     use lg1xx_nir_bindings::generated::nir_shader;
 
     /// A shader the walk selects into a single `s_endpgm`: an entrypoint whose
-    /// body is one empty block. The select walk appends the terminator.
-    fn trivial_shader() -> &'static nir_shader {
+    /// body is one empty block. The select walk appends the terminator. The
+    /// shader comes back mutable because `compile_nir` and the divergence
+    /// analysis write into it.
+    fn trivial_shader() -> &'static mut nir_shader {
         let (nir, impl_) = entrypoint_shader();
         let b = block();
         wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
@@ -219,11 +231,13 @@ mod tests {
         let mut num_vgprs = 0u32;
         let mut scratch_size = 0u32;
         // SAFETY: the test supplies a valid nir_shader and writable u32 slots,
-        // meeting the bridge's safety contract. `nir` is a valid reference, so
-        // `*nir` is a valid `nir_shader` place to take a raw pointer to.
+        // meeting the bridge's safety contract. `nir` is a valid mutable
+        // reference, so `*nir` is a valid `nir_shader` place to take a mutable
+        // raw pointer to, and the test grants the write access the divergence
+        // analysis needs.
         let ok = unsafe {
             lg1xx_aco_compile_nir(
-                &raw const *nir,
+                &raw mut *nir,
                 &raw mut code,
                 &raw mut num_dwords,
                 &raw mut num_sgprs,

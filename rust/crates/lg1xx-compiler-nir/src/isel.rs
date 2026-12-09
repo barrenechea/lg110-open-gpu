@@ -22,11 +22,14 @@
 //! `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
-use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, SpecialReg, Term};
+use lg1xx_compiler_core::ir::{
+    Instruction, Opcode, Operand, Program, RegClass, SpecialReg, Term, Terminator,
+};
 use lg1xx_nir_bindings::generated::{
     gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
     gl_varying_slot_VARYING_SLOT_VAR0, mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr,
-    nir_alu_src, nir_block, nir_cf_node, nir_def, nir_function_impl, nir_instr, nir_instr_type,
+    nir_alu_src, nir_block, nir_cf_node, nir_cf_node_type_nir_cf_node_block,
+    nir_cf_node_type_nir_cf_node_if, nir_def, nir_function_impl, nir_if, nir_instr, nir_instr_type,
     nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_deref,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_jump,
     nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
@@ -45,16 +48,18 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_store_output, nir_intrinsic_op_nir_intrinsic_terminate_if,
     nir_op, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel, nir_op_nir_op_feq, nir_op_nir_op_feq32,
     nir_op_nir_op_fge, nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32,
-    nir_op_nir_op_fneu, nir_op_nir_op_fneu32, nir_op_nir_op_ieq, nir_op_nir_op_ieq32,
-    nir_op_nir_op_ige, nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32,
-    nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge,
-    nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2,
-    nir_op_nir_op_vec4, nir_shader, nir_tex_instr, nir_texop, nir_texop_nir_texop_tex,
-    nir_texop_nir_texop_txb, nir_texop_nir_texop_txf, nir_texop_nir_texop_txl,
-    pipe_format_PIPE_FORMAT_R32_FLOAT, pipe_format_PIPE_FORMAT_R32G32_FLOAT,
-    pipe_format_PIPE_FORMAT_R32G32B32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
+    nir_op_nir_op_fneu, nir_op_nir_op_fneu32, nir_op_nir_op_iadd, nir_op_nir_op_ieq,
+    nir_op_nir_op_ieq32, nir_op_nir_op_ige, nir_op_nir_op_ige32, nir_op_nir_op_ilt,
+    nir_op_nir_op_ilt32, nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_mov,
+    nir_op_nir_op_uge, nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32,
+    nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_phi_instr, nir_shader, nir_tex_instr, nir_texop,
+    nir_texop_nir_texop_tex, nir_texop_nir_texop_txb, nir_texop_nir_texop_txf,
+    nir_texop_nir_texop_txl, pipe_format_PIPE_FORMAT_R32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
+    pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
 
+use crate::divergence;
 use crate::nir;
 
 /// The physical register bound. The encoder rejects register numbers of 103 or
@@ -215,14 +220,11 @@ pub enum Select {
     /// walks the empty body and emits a bare `s_endpgm` (`:4078`, `:4083`).
     /// This port rejects both empty shapes explicitly instead.
     EmptyBody,
-    /// The entrypoint body has more than one node. The C++ runs
-    /// `nir_divergence_analysis` (`:3738`) and a control-flow walk (`:4078`).
-    /// This skeleton rejects a multi-block body until the divergence-analysis
-    /// extern, which needs the linked NIR library the cargo tests lack, and the
-    /// if/loop walk land.
-    MultiBlock,
-    /// The control-flow walk met an `if` or `loop` node. The C++ `select_if`
-    /// (`:3532`) and `select_loop` (`:3364`) land with the control-flow slice.
+    /// The control-flow walk met a shape this slice does not lower, a `loop`
+    /// node for example, or an `if` whose condition is not a uniform mappable
+    /// compare or whose legs do not fit the MVP. The C++ `select_loop`
+    /// (`:3364`) lands with the loop slice, and `select_if` (`:3532`) returns
+    /// false for the `if` shapes it rejects.
     ControlFlow,
     /// An instruction type the walk does not handle, a call for example. The
     /// C++ `select_block` default case (`:3355`).
@@ -881,10 +883,10 @@ impl Isel {
     /// on-demand materialization would append the move after the EXP and read a
     /// register the move has not written yet. The C++ false return, a virtual
     /// register ran out, becomes the [`Select::RegisterExhausted`] reject.
-    /// `materialize_phi_edge_constants` stays deferred, it needs the
-    /// divergence-analysis extern the cargo tests lack. This extraction from
-    /// `select_nir` exists so the exhaustion mapping is testable against a seeded
-    /// [`Isel`], which `select_nir`'s own entry cannot seed.
+    /// [`materialize_phi_edge_constants`] runs after this pass in `select_nir`
+    /// and reads the in-crate divergence analysis, not an extern. This extraction
+    /// from `select_nir` exists so the exhaustion mapping is testable against a
+    /// seeded [`Isel`], which `select_nir`'s own entry cannot seed.
     fn constants_pass(&mut self, func_impl: &nir_function_impl) -> Result<(), Select> {
         self.count_constants(func_impl);
         if !self.materialize_constants() {
@@ -919,15 +921,11 @@ impl Isel {
     /// `Isel::add_const_use`. A channel the write mask does not set, a source
     /// that does not fold, or a null `src[0].ssa` contributes nothing. The C
     /// trusts the source non-null here and this rejects. The C++ walks every
-    /// block of the CF tree with `nir_foreach_block` (`nir.h:5205`). This
-    /// top-level walk over the impl body matches it only while [`select_nir`]
-    /// rejects non-block bodies, and the control-flow slice extends it to a full
-    /// CF-tree walk, the same deferral `Isel::prescan_vtf` carries.
+    /// block of the CF tree with `nir_foreach_block` (`nir.h:5205`), and this
+    /// walks the full CF tree with `nir::iter_blocks` to match its scope, so a
+    /// `store_output` inside an if or loop body still contributes.
     pub fn count_constants(&mut self, func_impl: &nir_function_impl) {
-        for node in nir::iter_cf_nodes(func_impl) {
-            let Some(block) = nir::as_block(node) else {
-                continue;
-            };
+        for block in nir::iter_blocks(func_impl) {
             for instr in nir::iter_instrs(block) {
                 if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
                     continue;
@@ -974,21 +972,19 @@ impl Isel {
     /// Pre-scan the vertex shader for texture instructions and raise the
     /// mask-pair pool base when the VS-VTF closed loop is on, the C++ VTF
     /// pre-scan (`:3922`). The C++ walks every block of the CF tree
-    /// (`nir_foreach_block`, `nir.h:5205`), and this top-level walk matches it
-    /// only while the skeleton rejects non-block bodies. The control-flow
-    /// slice must extend it to a full CF-tree walk. The VTF sampler SRD lands
+    /// (`nir_foreach_block`, `nir.h:5205`), and this walks the full CF tree with
+    /// [`nir::iter_blocks`] to match its scope, so a `nir_tex` inside an if or
+    /// loop body still raises the pool base. The VTF sampler SRD lands
     /// at s[16:19] and the image SRD at s[24:31], so a mask-pair pool starting
     /// at s18 overlaps both. The base rises to s32, above both (`:3942`). The
     /// default path with VTF off keeps the base at [`MASK_PAIR_POOL_BASE`]. The
     /// C++ also emits the FS SRD load here (`:3943`). That emission lands with
     /// the VS-VTF slice, and this skeleton only raises the base.
     fn prescan_vtf(&mut self, func_impl: &nir_function_impl) {
-        for node in nir::iter_cf_nodes(func_impl) {
-            if let Some(block) = nir::as_block(node) {
-                for instr in nir::iter_instrs(block) {
-                    if instr.type_ == nir_instr_type_nir_instr_type_tex {
-                        self.vs_has_tex = true;
-                    }
+        for block in nir::iter_blocks(func_impl) {
+            for instr in nir::iter_instrs(block) {
+                if instr.type_ == nir_instr_type_nir_instr_type_tex {
+                    self.vs_has_tex = true;
                 }
             }
         }
@@ -1007,14 +1003,11 @@ impl Isel {
     /// barycentric v0. The C++ registers the vertex id as a non-fixed VGPR
     /// entry, the `ValEntry` `fixed` default, and reserves v0 through the
     /// `next_vgpr` raise. The C++ walks every block of the CF tree with
-    /// `nir_foreach_block`, and this top-level walk matches it only while the
-    /// skeleton rejects non-block bodies, the same deferral `prescan_vtf`
-    /// carries.
+    /// `nir_foreach_block`, and this walks the full CF tree with
+    /// [`nir::iter_blocks`] to match its scope, so a `load_vertex_id` inside an
+    /// if or loop body still reserves v0.
     fn prescan_load_vertex_id(&mut self, func_impl: &nir_function_impl) {
-        for node in nir::iter_cf_nodes(func_impl) {
-            let Some(block) = nir::as_block(node) else {
-                continue;
-            };
+        for block in nir::iter_blocks(func_impl) {
             for instr in nir::iter_instrs(block) {
                 if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
                     continue;
@@ -1051,8 +1044,8 @@ impl Isel {
     /// the dest ranges when a non-final fetch would clobber it. The C++ runs this
     /// for every stage, and the fetch that reads it is VS-only, so an FS run
     /// computes the table without consuming it. The C++ walks every block of the
-    /// CF tree, and this top-level walk matches it only while the skeleton
-    /// rejects non-block bodies.
+    /// CF tree, and this walks the full CF tree with [`nir::iter_blocks`] to match
+    /// its scope, so a `load_input` inside an if or loop body still lays out.
     #[expect(
         clippy::too_many_lines,
         reason = "a faithful port of the C++ attribute pre-scan (lg1xx_aco_isel.cpp:3947), one walk that collects the distinct load_input bases, the per-attribute component counts, the vbase steps, the SRD pairs and the VADDR landing, splitting the walk would diverge from the C++ control flow"
@@ -1060,10 +1053,7 @@ impl Isel {
     fn prescan_vs_attributes(&mut self, func_impl: &nir_function_impl, attr_src_formats: &[u32]) {
         let mut bases: Vec<u32> = Vec::new();
         let mut maxcomp: Vec<u32> = Vec::new();
-        for node in nir::iter_cf_nodes(func_impl) {
-            let Some(block) = nir::as_block(node) else {
-                continue;
-            };
+        for block in nir::iter_blocks(func_impl) {
             for instr in nir::iter_instrs(block) {
                 if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
                     continue;
@@ -2336,12 +2326,10 @@ impl Isel {
         );
         let mut fs_has_tex_pre = false;
         if wqm_cond {
-            for node in nir::iter_cf_nodes(func_impl) {
-                if let Some(block) = nir::as_block(node) {
-                    for instr in nir::iter_instrs(block) {
-                        if instr.type_ == nir_instr_type_nir_instr_type_tex {
-                            fs_has_tex_pre = true;
-                        }
+            for block in nir::iter_blocks(func_impl) {
+                for instr in nir::iter_instrs(block) {
+                    if instr.type_ == nir_instr_type_nir_instr_type_tex {
+                        fs_has_tex_pre = true;
                     }
                 }
             }
@@ -2754,16 +2742,12 @@ fn fs_color_index(intr: &nir_intrinsic_instr) -> i32 {
 /// max of [`fs_color_index`] over the rest, or -1 when there is none. The caller
 /// only calls it with the `LG1XX_EXP_DONE_LAST_MRT` knob on, so a knob-off
 /// export stays byte-identical. The C++ walks every block with `nir_foreach_block`
-/// (`nir.h:5205`), this top-level walk matches it only while [`select_nir`]
-/// rejects non-block bodies, and the control-flow slice extends it to a full
-/// CF-tree walk, the same deferral [`Isel::count_constants`] carries.
+/// (`nir.h:5205`), and this walks the full CF tree with [`nir::iter_blocks`] to
+/// match its scope, so a `store_output` inside an if or loop body still counts.
 #[must_use]
 fn fs_last_color_output(func_impl: &nir_function_impl) -> i32 {
     let mut last = -1;
-    for node in nir::iter_cf_nodes(func_impl) {
-        let Some(block) = nir::as_block(node) else {
-            continue;
-        };
+    for block in nir::iter_blocks(func_impl) {
         for instr in nir::iter_instrs(block) {
             if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
                 continue;
@@ -2811,12 +2795,15 @@ fn fs_last_color_output(func_impl: &nir_function_impl) -> i32 {
 ///
 /// # Errors
 ///
-/// A [`Select`] naming the unsupported NIR feature, or the empty-body and
-/// multi-block rejections the skeleton makes before the walk.
-pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program, Select> {
-    // The C++ `if (!nir) return false` at :3723 is dropped: a `&nir_shader` is
-    // non-null by construction.
-    let Some(func_impl) = nir::entrypoint(nir) else {
+/// A [`Select`] naming the unsupported NIR feature, or the empty-body reject
+/// the walk makes before it starts.
+pub fn select_nir(nir: &mut nir_shader, attr_src_formats: &[u32]) -> Result<Program, Select> {
+    // Read the stage before `entrypoint_mut` hands the impl back mutably, the
+    // mutable reference keeps the shader borrowed for its lifetime.
+    let is_fs = nir.info.stage() == mesa_shader_stage_MESA_SHADER_FRAGMENT;
+    // The C++ `if (!nir) return false` at :3723 is dropped: a `&mut nir_shader`
+    // is non-null by construction.
+    let Some(func_impl) = nir::entrypoint_mut(nir) else {
         return Err(Select::NoEntrypoint);
     };
     // The C++ at :3730 assigns `nir_start_block(impl)` to a block and returns
@@ -2825,24 +2812,26 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
     if nir::body_is_empty(func_impl) {
         return Err(Select::EmptyBody);
     }
-    // C++ :3738 runs `nir_divergence_analysis` for a non-singular body. That
-    // extern needs the linked NIR library the cargo tests lack, and the if/loop
-    // walk it enables is a later slice, so the skeleton rejects a multi-block
-    // body here.
+    // C++ :3738 runs `nir_divergence_analysis` for a non-singular body. The
+    // uniformity decision reads those flags, and `select_if` and
+    // `phi_scalar_flags` reject a divergent condition, so the analysis must run
+    // before the walk. A single-block shader has no branch decision, so this
+    // skips it, keeping the existing behavior and avoiding the pass on
+    // hand-built NIR that lacks full metadata.
     if !nir::body_is_singular(func_impl) {
-        return Err(Select::MultiBlock);
+        divergence::divergence_analysis(func_impl);
     }
 
     let mut c = Isel {
-        is_fs: nir.info.stage() == mesa_shader_stage_MESA_SHADER_FRAGMENT,
+        is_fs,
         ..Default::default()
     };
     c.cur_block = c.prog.add_block();
 
     // T-EXP-DONE-LAST-MRT: pre-scan the highest enabled color output before any
     // emit, the C++ :3748, ahead of the FS prologue. The knob off keeps the -1
-    // sentinel and the done/vm rules unchanged. The body is singular here, the
-    // multi-block rejection above runs first, so the top-level walk covers it.
+    // sentinel and the done/vm rules unchanged. The pre-scan walks the full CF
+    // tree, so an export inside an if or loop body still sets the ordinal.
     if c.is_fs && exp_done_last_mrt() {
         c.fs_last_mrt = fs_last_color_output(func_impl);
     }
@@ -2855,7 +2844,8 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
     if c.is_fs {
         c.fs_wqm_prologue(func_impl);
         // The C++ textured/interp prologue scans the start block (:3830), the
-        // body is singular, so the first cf node is the whole body.
+        // first body node, so this takes the first block of the body the same
+        // way and leaves an if or loop body to the main walk.
         if let Some(block) = nir::iter_cf_nodes(func_impl).find_map(nir::as_block) {
             c.fs_textured_interp_prologue(block);
         }
@@ -2875,6 +2865,10 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
 
     // C++ :4068 pass 1: collect and materialize the constants before the walk.
     c.constants_pass(func_impl)?;
+    // R1 Form 1 (C++ :4073): materialize the divergent-phi constant in-edges
+    // into the VGPR pool after the existing pool numbering, so a phi edge copy
+    // resolves its constant source instead of rejecting.
+    materialize_phi_edge_constants(&mut c, func_impl)?;
 
     // C++ :4078 pass 2: walk the body's control-flow nodes.
     for node in nir::iter_cf_nodes(func_impl) {
@@ -2892,21 +2886,61 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
     Ok(c.prog)
 }
 
-/// Walk one control-flow node, the C++ `select_cf_node` (`:3638`). The skeleton
-/// dispatches a block to [`select_block`] and rejects an `if` or `loop` node.
-/// The structured-CF recursion (`select_if`, `select_loop`) lands with the
-/// control-flow slice.
+/// Walk one control-flow node, the C++ `select_cf_node` (`:3638`). A block
+/// dispatches to [`select_block`], computing the `skip_instr` for an `if` whose
+/// condition is a single-use mappable compare in that block, an `if` node
+/// recurses through [`select_if`], and a `loop` node rejects with
+/// [`Select::ControlFlow`] until the loop slice (`select_loop`) lands.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ select_cf_node switch cases (lg1xx_aco_isel.cpp:3638), so the pattern names stay lowercase to match both"
+)]
 fn select_cf_node(c: &mut Isel, node: &nir_cf_node) -> Result<(), Select> {
-    match nir::as_block(node) {
-        Some(block) => select_block(c, block),
-        None => Err(Select::ControlFlow),
+    match node.type_ {
+        nir_cf_node_type_nir_cf_node_block => {
+            // INFALLIBLE: this arm runs only for a block node, so as_block
+            // returns Some. Reject defensively, no panic.
+            let Some(block) = nir::as_block(node) else {
+                return Err(Select::ControlFlow);
+            };
+            // P4 (C++ :3646): if the node right after this block is an `if`
+            // whose condition is a single-use mappable compare in this block,
+            // skip that compare so `select_if` emits the `s_cmp` instead of
+            // leaving a dead `v_cmp` that also takes a VGPR/VCC pair.
+            let mut skip_instr = None;
+            if let Some(next) = nir::cf_node_next(node) {
+                if let Some(iff) = nir::as_if(next) {
+                    if if_cond_skippable(block, iff) {
+                        // SAFETY: if_cond_skippable returned true only when the
+                        // condition ssa is non-null, so as_ref yields Some and
+                        // def_instr recovers the compare instruction.
+                        let cond = unsafe { iff.condition.ssa.as_ref() };
+                        if let Some(cond) = cond {
+                            skip_instr = Some(nir::def_instr(cond));
+                        }
+                    }
+                }
+            }
+            select_block(c, block, skip_instr)
+        }
+        nir_cf_node_type_nir_cf_node_if => {
+            // INFALLIBLE: this arm runs only for an if node, so as_if returns
+            // Some. Reject defensively, no panic.
+            let Some(iff) = nir::as_if(node) else {
+                return Err(Select::ControlFlow);
+            };
+            select_if(c, iff)
+        }
+        // The loop node (C++ :3655) rejects until select_loop lands in the loop
+        // slice, the same ControlFlow reason the skeleton used before.
+        _ => Err(Select::ControlFlow),
     }
 }
 
-/// Walk one block's instructions, the C++ `select_block` (`:3257`). The C++
-/// takes a `skip_instr` so `select_loop` can emit the loop exit condition
-/// itself (`:3465`) and `select_cf_node` can skip the P4 if condition
-/// (`:3653`). The skeleton has no loops or ifs, so it does not. Phi
+/// Walk one block's instructions, the C++ `select_block` (`:3257`). The `skip_instr`
+/// is the one instruction the walk emits nothing for: `select_cf_node` passes the
+/// P4 if condition that `select_if` re-emits as an `s_cmp` (`:3653`), and
+/// `select_loop` will pass the loop exit condition it emits itself (`:3465`). Phi
 /// instructions are skipped before the dispatch. The C++ handles them by edge
 /// copies and val-table registration in the control-flow slice (`:3256`,
 /// `:3458`, `:3423`), not the constant pass. The `load_const`, undef, deref
@@ -2916,9 +2950,18 @@ fn select_cf_node(c: &mut Isel, node: &nir_cf_node) -> Result<(), Select> {
     non_upper_case_globals,
     reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ select_block switch cases (lg1xx_aco_isel.cpp:3264 to :3356), so the pattern names stay lowercase to match both"
 )]
-fn select_block(c: &mut Isel, block: &nir_block) -> Result<(), Select> {
+fn select_block(
+    c: &mut Isel,
+    block: &nir_block,
+    skip_instr: Option<&nir_instr>,
+) -> Result<(), Select> {
     for instr in nir::iter_instrs(block) {
         if instr.type_ == nir_instr_type_nir_instr_type_phi {
+            continue;
+        }
+        // The C++ `if (skip_instr && instr == skip_instr) continue` (:3262), a
+        // pointer compare against the one instruction the caller re-emits.
+        if skip_instr.is_some_and(|skip| std::ptr::eq(skip, instr)) {
             continue;
         }
         match instr.type_ {
@@ -2954,6 +2997,444 @@ fn select_block(c: &mut Isel, block: &nir_block) -> Result<(), Select> {
             other => return Err(Select::UnsupportedInstrType(other)),
         }
     }
+    Ok(())
+}
+
+/// Map a NIR integer compare op to the SOPC base condition and the unsigned
+/// bit, the C++ `sopc_cond_of_nir` (`lg1xx_aco_isel.cpp:3064`). The SOPC
+/// condition codes differ from the VOPC ones (SOPC `ge` is 3, VOPC `ige` is 6),
+/// and this maps only the six base integer compares the C++ switches on, the
+/// 32-bit and float variants fall through to `None`. Returns
+/// `(cond, is_unsigned)`.
+#[must_use]
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR op constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ sopc_cond_of_nir switch cases (lg1xx_aco_isel.cpp:3064), so the pattern names stay lowercase to match both"
+)]
+fn sopc_cond_of_nir(op: nir_op) -> Option<(u32, u32)> {
+    match op {
+        nir_op_nir_op_ieq => Some((0, 0)),
+        nir_op_nir_op_ine => Some((1, 0)),
+        nir_op_nir_op_ige => Some((3, 0)),
+        nir_op_nir_op_ilt => Some((4, 0)),
+        nir_op_nir_op_uge => Some((3, 1)),
+        nir_op_nir_op_ult => Some((4, 1)),
+        _ => None,
+    }
+}
+
+/// Whether a def resolves to a scalar (SGPR or constant) operand, the C++
+/// `def_scalar_resolvable` (`lg1xx_aco_isel.cpp:470`), R1 Form 3. A constant
+/// folds, a `load_uniform` is scalar, a phi resolves to its recorded scalar
+/// flag, and an `iadd` up to depth 4 resolves when both operands do. The float
+/// ALU ops have no scalar path, so they resolve `false`. `phis` holds the phi
+/// defs and `scalar` the parallel flags of the greatest-fixpoint iteration.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR instr type constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ def_scalar_resolvable switch cases (lg1xx_aco_isel.cpp:470), so the pattern names stay lowercase to match both"
+)]
+fn def_scalar_resolvable(d: &nir_def, phis: &[&nir_def], scalar: &[bool], depth: u32) -> bool {
+    if def_const_bits(d, 0).is_some() {
+        return true;
+    }
+    let instr = nir::def_instr(d);
+    match instr.type_ {
+        nir_instr_type_nir_instr_type_intrinsic => nir::as_intrinsic(instr)
+            .is_some_and(|intr| intr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_uniform),
+        nir_instr_type_nir_instr_type_phi => {
+            for (i, phi_def) in phis.iter().enumerate() {
+                if std::ptr::eq(*phi_def, d) {
+                    return scalar.get(i).copied().unwrap_or(false);
+                }
+            }
+            false
+        }
+        nir_instr_type_nir_instr_type_alu => {
+            // INFALLIBLE: this arm runs only for an ALU type, so as_alu returns
+            // Some. Reject defensively, no panic.
+            let Some(alu) = nir::as_alu(instr) else {
+                return false;
+            };
+            if alu.op != nir_op_nir_op_iadd || depth >= 4 {
+                return false;
+            }
+            // SAFETY: alu.src is the flexible array at the end of the alu
+            // instr, and as_slice(2) reads the 2 nir_alu_src elements an iadd
+            // carries, so the slice stays within the alu allocation.
+            let srcs = unsafe { alu.src.as_slice(2) };
+            // SAFETY: srcs[0].src.ssa and srcs[1].src.ssa are each either NULL,
+            // which as_ref yields None for, or a pointer to the source def the
+            // shader owns for as long as alu.
+            let (Some(a), Some(b)) = (
+                unsafe { srcs.first().and_then(|s| s.src.ssa.as_ref()) },
+                unsafe { srcs.get(1).and_then(|s| s.src.ssa.as_ref()) },
+            ) else {
+                return false;
+            };
+            def_scalar_resolvable(a, phis, scalar, depth + 1)
+                && def_scalar_resolvable(b, phis, scalar, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// Compute the SGPR scalar flag for each phi, the C++ `phi_scalar_flags`
+/// (`lg1xx_aco_isel.cpp:508`). The flag starts as "not divergent at the use
+/// block", then a greatest-fixpoint iteration clears it for any phi with an
+/// in-edge source that does not resolve scalar, so a counter loop converges
+/// from all-true. A phi that is uniform but whose edge is not scalarizable
+/// becomes a VGPR, a performance loss the C++ accepts over a wrong SGPR.
+#[must_use]
+fn phi_scalar_flags(phis: &[&nir_phi_instr], use_block: &nir_block) -> Vec<bool> {
+    let defs: Vec<&nir_def> = phis.iter().map(|phi| &phi.def).collect();
+    let mut scalar: Vec<bool> = phis
+        .iter()
+        .map(|phi| !divergence::is_divergent_at_use_block(&phi.def, use_block))
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, phi) in phis.iter().enumerate() {
+            if !scalar[i] {
+                continue;
+            }
+            for ps in nir::iter_phi_srcs(phi) {
+                // SAFETY: ps.src.ssa is either NULL, which as_ref yields None
+                // for, or a pointer to the source def the shader owns for as
+                // long as phi.
+                let Some(src_def) = (unsafe { ps.src.ssa.as_ref() }) else {
+                    continue;
+                };
+                if !def_scalar_resolvable(src_def, &defs, &scalar, 0) {
+                    scalar[i] = false;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    scalar
+}
+
+/// Resolve a def to a scalar (SGPR) operand, the C++ `resolve_uniform_operand`
+/// (`lg1xx_aco_isel.cpp:3027`). A constant becomes an inline operand or a
+/// materialized SGPR, a `load_uniform` lazily emits its load and reads back the
+/// registered SGPR, and any other value must already live in an SGPR. A
+/// divergent or VGPR value returns `None`, the caller rejects rather than emit
+/// a whole-wave branch on it.
+fn resolve_uniform_operand(c: &mut Isel, def: &nir_def) -> Option<Operand> {
+    if let Some(bits) = def_const_bits(def, 0) {
+        if is_inline_const(bits) {
+            return Some(const_operand(bits));
+        }
+        let sgpr = c.materialize_const_sgpr(bits)?;
+        return Some(Operand::Temp {
+            id: sgpr,
+            class: RegClass::Sgpr,
+        });
+    }
+    let mut entry = c.ctx_val(def).copied();
+    if entry.is_none() {
+        // A load_uniform def is not in the value table yet, so emit its load
+        // here and read the registered SGPR back. as_intrinsic yields None for
+        // a non-intrinsic def, which skips the emit and lets the entry? below
+        // reject, the defensive path for a def that is not a uniform load.
+        if let Some(intr) = nir::as_intrinsic(nir::def_instr(def)) {
+            if intr.intrinsic == nir_intrinsic_op_nir_intrinsic_load_uniform {
+                c.emit_uniform_load(intr);
+                entry = c.ctx_val(def).copied();
+            }
+        }
+    }
+    let entry = entry?;
+    if entry.reg_class != RegClass::Sgpr {
+        // A divergent or VGPR value, the MVP rejects it rather than emit a
+        // wrong branch.
+        return None;
+    }
+    Some(val_entry_operand(&entry, 0))
+}
+
+/// Emit the edge copy that feeds a phi's predecessor value into its temp, the
+/// C++ `emit_phi_edge_copy` (`lg1xx_aco_isel.cpp:3079`). The phi must already
+/// be registered in the value table, and the source must resolve: an SGPR phi
+/// through [`resolve_uniform_operand`] into an `s_mov_b32`, a VGPR phi through
+/// [`Isel::resolve_vgpr_operand`] into a `v_mov_b32`. Reusing the one temp for
+/// every edge is the double-def the register allocator reads as one interval
+/// covering the whole region, no parallel-copy semantics needed.
+fn emit_phi_edge_copy(c: &mut Isel, phi: &nir_phi_instr, pred: &nir_block) -> Option<()> {
+    let entry = *c.ctx_val(&phi.def)?;
+    // SAFETY: nir::phi_src_from_block walks the phi's srcs list and compares
+    // each source's pred block, all owned by the shader for as long as phi.
+    let ps = nir::phi_src_from_block(phi, pred)?;
+    // SAFETY: ps.src.ssa is either NULL, which as_ref yields None for, or a
+    // pointer to the source def the shader owns for as long as phi.
+    let src_def = unsafe { ps.src.ssa.as_ref() }?;
+    if entry.reg_class == RegClass::Sgpr {
+        let src = resolve_uniform_operand(c, src_def)?;
+        let ins = c.append(Opcode::SMovB32);
+        ins.dst = Operand::Temp {
+            id: entry.temp,
+            class: RegClass::Sgpr,
+        };
+        ins.src[0] = src;
+    } else {
+        let src = c.resolve_vgpr_operand(src_def, 0)?;
+        let ins = c.append(Opcode::VMovB32);
+        ins.dst = Operand::Temp {
+            id: entry.temp,
+            class: RegClass::Vgpr,
+        };
+        ins.src[0] = src;
+    }
+    Some(())
+}
+
+/// Materialize the constant in-edges of the divergent phis into the VGPR pool,
+/// the C++ `materialize_phi_edge_constants` (`lg1xx_aco_isel.cpp:2978`). A
+/// uniform phi's constant edge does not go through the pool, a divergent phi's
+/// constant edge does, so the edge copy resolves it instead of rejecting. The
+/// pool keeps its existing numbering, the new entries append after it.
+fn materialize_phi_edge_constants(
+    c: &mut Isel,
+    func_impl: &nir_function_impl,
+) -> Result<(), Select> {
+    for block in nir::iter_blocks(func_impl) {
+        for instr in nir::iter_instrs(block) {
+            if instr.type_ != nir_instr_type_nir_instr_type_phi {
+                continue;
+            }
+            // INFALLIBLE: this arm runs only for a phi type, so as_phi returns
+            // Some. Skip defensively, no panic.
+            let Some(phi) = nir::as_phi(instr) else {
+                continue;
+            };
+            if !divergence::is_divergent_at_use_block(&phi.def, block) {
+                continue;
+            }
+            for ps in nir::iter_phi_srcs(phi) {
+                // SAFETY: ps.src.ssa is either NULL, which as_ref yields None
+                // for, or a pointer to the source def the shader owns for as
+                // long as phi.
+                let Some(src_def) = (unsafe { ps.src.ssa.as_ref() }) else {
+                    continue;
+                };
+                let Some(bits) = def_const_bits(src_def, 0) else {
+                    continue;
+                };
+                if c.ctx_const_vgpr(bits).is_some() {
+                    continue;
+                }
+                if c.materialize_const_vgpr(bits).is_none() {
+                    return Err(Select::RegisterExhausted);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the if condition in the preceding block can be skipped, the C++
+/// `if_cond_skippable` (`lg1xx_aco_isel.cpp:3623`). The condition must live in
+/// `b`, be a single-use mappable compare, so `select_block` skips it and
+/// `select_if` emits the `s_cmp` instead of leaving a dead `v_cmp` that also
+/// takes a VGPR/VCC pair. `list_is_singular` counts every use of the condition
+/// def, the `if`-tagged use included, the raw `list_head` check the C++ runs.
+#[must_use]
+fn if_cond_skippable(b: &nir_block, iff: &nir_if) -> bool {
+    // SAFETY: iff.condition.ssa is either NULL, which as_ref yields None for,
+    // or a pointer to the condition def the shader owns for as long as iff.
+    let Some(cond) = (unsafe { iff.condition.ssa.as_ref() }) else {
+        return false;
+    };
+    let ci = nir::def_instr(cond);
+    // SAFETY: ci.block is either NULL, a def not in a block, which the eq check
+    // rejects, or a valid nir_block the shader owns for as long as ci.
+    let ci_block = unsafe { ci.block.as_ref() };
+    if !ci_block.is_some_and(|blk| std::ptr::eq(blk, b)) {
+        return false;
+    }
+    if ci.type_ != nir_instr_type_nir_instr_type_alu {
+        return false;
+    }
+    if !nir::list_is_singular(&cond.uses) {
+        return false;
+    }
+    // INFALLIBLE: the type check above admits only an ALU, so as_alu returns
+    // Some. Reject defensively, no panic.
+    let Some(alu) = nir::as_alu(ci) else {
+        return false;
+    };
+    sopc_cond_of_nir(alu.op).is_some()
+}
+
+/// Lower a structured `if`, the C++ `select_if` (`lg1xx_aco_isel.cpp:3532`).
+/// The condition must be a uniform mappable integer compare whose predecessor
+/// and successor are plain blocks, and both legs must be non-empty. An empty
+/// leg rejects with [`Select::ControlFlow`]. The block order is always
+/// `[cur][then][else][join]`, so there is no polarity special case: `cur`
+/// carries the `s_cmp` and a `s_cbranch_scc0` to `else` (cond true falls
+/// through to `then`, cond false branches to `else`), the `then` leg ends in an
+/// `s_branch` to `join`, and `else` falls through to `join`. The join block's
+/// phis are pre-registered SGPR-or-VGPR by [`phi_scalar_flags`], and each leg
+/// ends with an edge copy feeding them. The condition compare itself lives in
+/// the predecessor block and is skipped by [`select_block`] through
+/// [`if_cond_skippable`], so this emits only the `s_cmp` and the terminator.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a faithful port of the C++ select_if (lg1xx_aco_isel.cpp:3532), one function that emits the s_cmp, recurses both legs, and backfills the two terminators, so it stays one unit to match the C++"
+)]
+fn select_if(c: &mut Isel, iff: &nir_if) -> Result<(), Select> {
+    // SAFETY: iff.condition.ssa is either NULL, which as_ref yields None for,
+    // or a pointer to the condition def the shader owns for as long as iff.
+    let Some(cond) = (unsafe { iff.condition.ssa.as_ref() }) else {
+        return Err(Select::ControlFlow);
+    };
+    let cond_instr = nir::def_instr(cond);
+    // The condition must be an ALU compare this slice can map to an s_cmp.
+    if cond_instr.type_ != nir_instr_type_nir_instr_type_alu {
+        return Err(Select::ControlFlow);
+    }
+    // INFALLIBLE: the type check above admits only an ALU, so as_alu returns
+    // Some. Reject defensively, no panic.
+    let Some(cond_alu) = nir::as_alu(cond_instr) else {
+        return Err(Select::ControlFlow);
+    };
+    let Some((scond, is_unsigned)) = sopc_cond_of_nir(cond_alu.op) else {
+        return Err(Select::ControlFlow);
+    };
+
+    // The predecessor block, where the s_cmp lands and the condition was
+    // computed. It must be a plain block, not a loop or if exit.
+    let Some(prev) = nir::cf_node_prev(&iff.cf_node) else {
+        return Err(Select::ControlFlow);
+    };
+    if prev.type_ != nir_cf_node_type_nir_cf_node_block {
+        return Err(Select::ControlFlow);
+    }
+    // INFALLIBLE: the type check above admits only a block, so as_block returns
+    // Some. Reject defensively, no panic.
+    let Some(cur_nir) = nir::as_block(prev) else {
+        return Err(Select::ControlFlow);
+    };
+    if divergence::is_divergent_at_use_block(cond, cur_nir) {
+        // R1 hard constraint: a divergent condition must not take a whole-wave
+        // s_cmp + s_cbranch, it would branch silently wrong.
+        return Err(Select::ControlFlow);
+    }
+
+    // The successor block, the join. It must be a plain block.
+    let Some(next) = nir::cf_node_next(&iff.cf_node) else {
+        return Err(Select::ControlFlow);
+    };
+    if next.type_ != nir_cf_node_type_nir_cf_node_block {
+        return Err(Select::ControlFlow);
+    }
+    // INFALLIBLE: the type check above admits only a block, so as_block returns
+    // Some. Reject defensively, no panic.
+    let Some(join_nir) = nir::as_block(next) else {
+        return Err(Select::ControlFlow);
+    };
+    // The last block of each leg, the source of the join phi edge copies.
+    let Some(then_last) = nir::if_last_then_block(iff) else {
+        return Err(Select::ControlFlow);
+    };
+    let Some(else_last) = nir::if_last_else_block(iff) else {
+        return Err(Select::ControlFlow);
+    };
+
+    // The join phis, pre-registered SGPR-or-VGPR by the scalar flags.
+    let join_phis: Vec<&nir_phi_instr> = nir::iter_instrs(join_nir)
+        .filter(|instr| instr.type_ == nir_instr_type_nir_instr_type_phi)
+        .filter_map(nir::as_phi)
+        .collect();
+    let join_scalar = phi_scalar_flags(&join_phis, join_nir);
+    for (phi, &scalar) in join_phis.iter().zip(&join_scalar) {
+        let temp = if scalar {
+            c.alloc_sgpr()
+        } else {
+            c.alloc_vgpr()
+        }
+        .ok_or(Select::RegisterExhausted)?;
+        let reg_class = if scalar {
+            RegClass::Sgpr
+        } else {
+            RegClass::Vgpr
+        };
+        c.vals.push(ValEntry {
+            def: std::ptr::from_ref(&phi.def),
+            temp,
+            reg_class,
+            fixed: false,
+        });
+    }
+
+    // cur: the s_cmp and the s_cbranch_scc0 to else. The compare sources must
+    // resolve to uniform scalars.
+    // SAFETY: cond_alu.src is the flexible array at the end of the alu instr,
+    // and as_slice(2) reads the 2 nir_alu_src elements a compare carries, so
+    // the slice stays within the alu allocation.
+    let cond_srcs = unsafe { cond_alu.src.as_slice(2) };
+    // SAFETY: each compare source ssa is either NULL, which as_ref yields None
+    // for, or a pointer to the source def the shader owns for as long as
+    // cond_alu.
+    let (Some(src0_def), Some(src1_def)) = (
+        unsafe { cond_srcs.first().and_then(|s| s.src.ssa.as_ref()) },
+        unsafe { cond_srcs.get(1).and_then(|s| s.src.ssa.as_ref()) },
+    ) else {
+        return Err(Select::ControlFlow);
+    };
+    let cs0 = resolve_uniform_operand(c, src0_def).ok_or(Select::ControlFlow)?;
+    let cs1 = resolve_uniform_operand(c, src1_def).ok_or(Select::ControlFlow)?;
+    let sc = c.append(Opcode::SCmp);
+    sc.src[0] = cs0;
+    sc.src[1] = cs1;
+    sc.aux[0] = scond;
+    sc.aux[1] = is_unsigned;
+    let cur_id = c.cur_block;
+
+    // then: a new block, the recursive CF of the then leg, the join phi edge
+    // copies, then an s_branch to join.
+    c.cur_block = c.prog.add_block();
+    for node in nir::iter_cf_nodes_of(&iff.then_list) {
+        select_cf_node(c, node)?;
+    }
+    for phi in &join_phis {
+        emit_phi_edge_copy(c, phi, then_last).ok_or(Select::ControlFlow)?;
+    }
+    let then_last_id = c.prog.blocks.len() - 1;
+
+    // else: a new block, the recursive CF of the else leg, the join phi edge
+    // copies, and no terminator, so it falls through to join.
+    let else_id = c.prog.add_block();
+    c.cur_block = else_id;
+    for node in nir::iter_cf_nodes_of(&iff.else_list) {
+        select_cf_node(c, node)?;
+    }
+    for phi in &join_phis {
+        emit_phi_edge_copy(c, phi, else_last).ok_or(Select::ControlFlow)?;
+    }
+
+    // join: a new block the outer walk continues emitting into.
+    let join_id = c.prog.add_block();
+    c.cur_block = join_id;
+
+    // Backfill by index, add_block may have reallocated the blocks vector. A
+    // block index fits a u32 for any program this walk builds, so the
+    // conversions are infallible in practice and the map_err rejects defensively
+    // rather than emit a branch to a block id that does not fit.
+    let else_target = u32::try_from(else_id).map_err(|_| Select::ControlFlow)?;
+    let join_target = u32::try_from(join_id).map_err(|_| Select::ControlFlow)?;
+    c.prog.blocks[cur_id].term = Terminator {
+        kind: Term::CBranch,
+        opcode: Opcode::SCbranchScc0,
+        target: else_target,
+    };
+    c.prog.blocks[then_last_id].term = Terminator {
+        kind: Term::Branch,
+        opcode: Opcode::SBranch,
+        target: join_target,
+    };
     Ok(())
 }
 
@@ -3806,19 +4287,20 @@ mod tests {
     use super::*;
     use crate::testutil::{
         alu_fixture, alu_src_ref, alu_vec_fixture, block, entrypoint_shader, entrypoint_shader_fs,
-        instr, intrinsic_fixture, intrinsic_src_ref, leak_with, leak_with_tail, load_const_fixture,
-        load_input_fixture, load_interpolated_input_fixture, load_uniform_fixture, set_alu_parents,
-        store_output_fixture, store_output_fixture_with_location, terminate_if_fixture,
-        tex_coord_fixture, tex_fixture, wire_empty, wire_forward, wire_uses,
+        instr, instr_parent, intrinsic_fixture, intrinsic_src_ref, leak_with, leak_with_tail,
+        load_const_fixture, load_input_fixture, load_interpolated_input_fixture,
+        load_uniform_fixture, set_alu_parents, store_output_fixture,
+        store_output_fixture_with_location, terminate_if_fixture, tex_coord_fixture, tex_fixture,
+        wire_doubly, wire_empty, wire_forward, wire_uses,
     };
     use lg1xx_nir_bindings::generated::{
         gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
         gl_varying_slot_VARYING_SLOT_VAR0, nir_alu_instr, nir_alu_src,
-        nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr, nir_instr_type_nir_instr_type_alu,
-        nir_instr_type_nir_instr_type_call, nir_instr_type_nir_instr_type_deref,
-        nir_instr_type_nir_instr_type_jump, nir_instr_type_nir_instr_type_load_const,
-        nir_instr_type_nir_instr_type_phi, nir_instr_type_nir_instr_type_undef,
-        nir_intrinsic_op_nir_intrinsic_barrier,
+        nir_cf_node_type_nir_cf_node_if, nir_cf_node_type_nir_cf_node_loop, nir_if, nir_instr,
+        nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_call,
+        nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_jump,
+        nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
+        nir_instr_type_nir_instr_type_undef, nir_intrinsic_op_nir_intrinsic_barrier,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_centroid,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_centroid,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_pixel,
@@ -3828,14 +4310,15 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
         nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
         nir_intrinsic_op_nir_intrinsic_store_pixel_local,
-        nir_intrinsic_op_nir_intrinsic_store_shared, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel,
-        nir_op_nir_op_fadd, nir_op_nir_op_feq, nir_op_nir_op_feq32, nir_op_nir_op_fge,
-        nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32, nir_op_nir_op_fneu,
-        nir_op_nir_op_fneu32, nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige,
-        nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32, nir_op_nir_op_ine,
-        nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge, nir_op_nir_op_uge32,
-        nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2, nir_op_nir_op_vec3,
-        nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader, nir_texop_nir_texop_txd,
+        nir_intrinsic_op_nir_intrinsic_store_shared, nir_loop, nir_op_nir_op_b2f32,
+        nir_op_nir_op_bcsel, nir_op_nir_op_fadd, nir_op_nir_op_feq, nir_op_nir_op_feq32,
+        nir_op_nir_op_fge, nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32,
+        nir_op_nir_op_fneu, nir_op_nir_op_fneu32, nir_op_nir_op_ieq, nir_op_nir_op_ieq32,
+        nir_op_nir_op_ige, nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32,
+        nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge,
+        nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2,
+        nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_phi_instr, nir_phi_src,
+        nir_shader, nir_texop_nir_texop_txd,
     };
 
     /// An `Isel` with one empty block, the current block set to it, so dispatch
@@ -3956,8 +4439,8 @@ mod tests {
     fn zeroed_shader_rejects_no_entrypoint() {
         // A zeroed shader has a NULL functions list, so entrypoint finds no
         // is_entrypoint function and select_nir rejects with NoEntrypoint.
-        let shader = nir_shader::default();
-        assert_eq!(select_nir(&shader, &[]), Err(Select::NoEntrypoint));
+        let mut shader = nir_shader::default();
+        assert_eq!(select_nir(&mut shader, &[]), Err(Select::NoEntrypoint));
     }
 
     #[test]
@@ -3980,29 +4463,484 @@ mod tests {
     }
 
     #[test]
-    fn two_block_body_rejects_multi_block() {
-        // Two body nodes make body_is_singular false, so the skeleton rejects
-        // the multi-block body until the divergence-analysis walk lands.
+    fn if_lowers_to_an_s_cmp_and_a_branch_pair() {
+        // A multi-block body [cur][if][join] with a uniform ieq condition on two
+        // constants lowers. The condition compare lives in cur and is its sole
+        // use, so if_cond_skippable skips it in select_block and select_if
+        // re-emits it as an s_cmp. cur carries the s_cmp and an s_cbranch_scc0
+        // to the else leg (cond true falls through to then), the then leg ends
+        // in an s_branch to join, else falls through to join, and join takes the
+        // trailing s_endpgm. Reverting select_if to the skeleton's if reject
+        // returns ControlFlow, and reverting the skip leaves a dead v_cmp in
+        // cur, so this test fails either way. The negative control.
         let (shader, impl_) = entrypoint_shader();
-        let b1 = block();
-        let b2 = block();
-        wire_forward(
-            &mut impl_.body,
-            &mut [&mut b1.cf_node.node, &mut b2.cf_node.node],
+        let cur = block();
+        let join = block();
+        let then_blk = block();
+        let else_blk = block();
+        let iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        // The condition is ieq(0, 1), two inline constants, so both compare
+        // sources resolve to immediates and the divergence analysis leaves it
+        // uniform.
+        let lc0 = load_const_fixture(&[0]);
+        let lc1 = load_const_fixture(&[1]);
+        let cond = alu_vec_fixture(
+            nir_op_nir_op_ieq,
+            &[
+                std::ptr::from_mut(&mut lc0.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
         );
-        assert_eq!(select_nir(shader, &[]), Err(Select::MultiBlock));
+        cond.instr.block = std::ptr::from_mut(cur);
+        iff.condition.ssa = std::ptr::from_mut(&mut cond.def);
+        // The condition's single use is the if, so if_cond_skippable reads a
+        // singular use list and select_block skips the compare.
+        wire_uses(&mut cond.def, &mut [&mut iff.condition]);
+        // The legs are non-empty so if_last_then_block and if_last_else_block
+        // resolve, the body is wired doubly so nir_cf_node_prev and next find
+        // cur and join, and cur's instruction list carries the compare.
+        wire_forward(&mut cur.instr_list, &mut [&mut cond.instr.node]);
+        wire_doubly(&mut iff.then_list, &mut [&mut then_blk.cf_node.node]);
+        wire_doubly(&mut iff.else_list, &mut [&mut else_blk.cf_node.node]);
+        wire_doubly(
+            &mut impl_.body,
+            &mut [
+                &mut cur.cf_node.node,
+                &mut iff.cf_node.node,
+                &mut join.cf_node.node,
+            ],
+        );
+        let prog = select_nir(shader, &[]).expect("a uniform if lowers");
+        assert_eq!(
+            prog.blocks.len(),
+            4,
+            "the blocks are [cur][then][else][join]"
+        );
+        // cur: the s_cmp over the two immediates, then a conditional branch to
+        // the else leg (block 2). The skipped v_cmp never lands, so the s_cmp is
+        // cur's only instruction.
+        assert_eq!(prog.blocks[0].instructions.len(), 1);
+        let scmp = &prog.blocks[0].instructions[0];
+        assert_eq!(scmp.opcode, Opcode::SCmp);
+        assert_eq!(scmp.src[0], Operand::ImmI32(0));
+        assert_eq!(scmp.src[1], Operand::ImmI32(1));
+        assert_eq!(scmp.aux[0], 0, "ieq maps to SOPC cond 0");
+        assert_eq!(scmp.aux[1], 0, "ieq is signed");
+        assert_eq!(prog.blocks[0].term.kind, Term::CBranch);
+        assert_eq!(prog.blocks[0].term.opcode, Opcode::SCbranchScc0);
+        assert_eq!(prog.blocks[0].term.target, 2);
+        // then (block 1): no instructions, an unconditional branch to join.
+        assert_eq!(prog.blocks[1].instructions.len(), 0);
+        assert_eq!(prog.blocks[1].term.kind, Term::Branch);
+        assert_eq!(prog.blocks[1].term.opcode, Opcode::SBranch);
+        assert_eq!(prog.blocks[1].term.target, 3);
+        // else (block 2): no instructions, falls through to join.
+        assert_eq!(prog.blocks[2].instructions.len(), 0);
+        assert_eq!(prog.blocks[2].term.kind, Term::Fallthrough);
+        // join (block 3): the trailing s_endpgm.
+        assert_eq!(prog.blocks[3].instructions.len(), 1);
+        assert_eq!(prog.blocks[3].instructions[0].opcode, Opcode::SEndpgm);
     }
 
     #[test]
-    fn if_node_rejects_control_flow() {
-        // A non-block control-flow node (an if here) makes select_cf_node
-        // reject with ControlFlow until select_if lands.
+    fn if_with_an_empty_leg_rejects_control_flow() {
+        // select_if requires a non-empty then and else leg, the C++ `!then_last
+        // || !else_last` guard at :3556, because the join phi edge copies read
+        // the last block of each leg. An if whose then leg is empty rejects with
+        // ControlFlow before any block is emitted.
         let (shader, impl_) = entrypoint_shader();
-        let if_node = leak_with(|n: &mut nir_if| {
-            n.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        let cur = block();
+        let join = block();
+        let iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
         });
-        wire_forward(&mut impl_.body, &mut [&mut if_node.cf_node.node]);
+        let lc0 = load_const_fixture(&[0]);
+        let lc1 = load_const_fixture(&[1]);
+        let cond = alu_vec_fixture(
+            nir_op_nir_op_ieq,
+            &[
+                std::ptr::from_mut(&mut lc0.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
+        );
+        iff.condition.ssa = std::ptr::from_mut(&mut cond.def);
+        wire_empty(&mut iff.then_list);
+        wire_empty(&mut iff.else_list);
+        wire_doubly(
+            &mut impl_.body,
+            &mut [
+                &mut cur.cf_node.node,
+                &mut iff.cf_node.node,
+                &mut join.cf_node.node,
+            ],
+        );
         assert_eq!(select_nir(shader, &[]), Err(Select::ControlFlow));
+    }
+
+    #[test]
+    fn select_if_rejects_a_divergent_condition() {
+        // A divergent condition must not take a whole-wave s_cmp + s_cbranch, it
+        // would branch silently wrong (the C++ R1 hard constraint at :3548). The
+        // condition ieq compares a divergent load_const, whose instruction is
+        // wired into no block so the divergence analysis never visits or resets
+        // it, with a constant. visit_alu propagates the divergence to the
+        // compare, select_if reads it divergent at the cur block and rejects.
+        // Reverting the is_divergent_at_use_block guard lets the compare resolve
+        // to immediates and lowers, so this test fails on the revert.
+        let (shader, impl_) = entrypoint_shader();
+        let cur = block();
+        let join = block();
+        let then_blk = block();
+        let else_blk = block();
+        let iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        let divergent_src = load_const_fixture(&[0]);
+        divergent_src.def.divergent = true;
+        let lc1 = load_const_fixture(&[1]);
+        let cond = alu_vec_fixture(
+            nir_op_nir_op_ieq,
+            &[
+                std::ptr::from_mut(&mut divergent_src.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
+        );
+        cond.instr.block = std::ptr::from_mut(cur);
+        iff.condition.ssa = std::ptr::from_mut(&mut cond.def);
+        wire_uses(&mut cond.def, &mut [&mut iff.condition]);
+        wire_forward(&mut cur.instr_list, &mut [&mut cond.instr.node]);
+        wire_doubly(&mut iff.then_list, &mut [&mut then_blk.cf_node.node]);
+        wire_doubly(&mut iff.else_list, &mut [&mut else_blk.cf_node.node]);
+        wire_doubly(
+            &mut impl_.body,
+            &mut [
+                &mut cur.cf_node.node,
+                &mut iff.cf_node.node,
+                &mut join.cf_node.node,
+            ],
+        );
+        assert_eq!(select_nir(shader, &[]), Err(Select::ControlFlow));
+    }
+
+    #[test]
+    fn select_if_lowers_a_uniform_join_phi_to_sgpr_edge_copies() {
+        // A uniform join phi with constant in-edges lowers to s_mov_b32 edge
+        // copies in the then and else blocks. The condition is uniform, no source
+        // is divergent, so the analysis leaves the phi uniform, and its sources
+        // are constants, which def_scalar_resolvable resolves, so
+        // phi_scalar_flags classifies it SGPR. select_if registers the phi temp
+        // and each leg's emit_phi_edge_copy resolves its constant source into an
+        // s_mov_b32. Reverting the edge-copy emit leaves the legs empty and the
+        // length assertions fail, reverting the registration makes the edge copy
+        // find no temp and the walk reject.
+        let (shader, impl_) = entrypoint_shader();
+        let cur = block();
+        let join = block();
+        let then_blk = block();
+        let else_blk = block();
+        let iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        let lc0 = load_const_fixture(&[0]);
+        let lc1 = load_const_fixture(&[1]);
+        let cond = alu_vec_fixture(
+            nir_op_nir_op_ieq,
+            &[
+                std::ptr::from_mut(&mut lc0.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
+        );
+        cond.instr.block = std::ptr::from_mut(cur);
+        iff.condition.ssa = std::ptr::from_mut(&mut cond.def);
+        wire_uses(&mut cond.def, &mut [&mut iff.condition]);
+        wire_forward(&mut cur.instr_list, &mut [&mut cond.instr.node]);
+        wire_doubly(&mut iff.then_list, &mut [&mut then_blk.cf_node.node]);
+        wire_doubly(&mut iff.else_list, &mut [&mut else_blk.cf_node.node]);
+        // The join phi, one constant in-edge per leg, each source's parent the
+        // phi so src_get_block resolves the predecessor block.
+        let phi = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+        });
+        let phi_instr = std::ptr::from_mut(phi).cast::<nir_instr>();
+        let const_then = load_const_fixture(&[2]);
+        let const_else = load_const_fixture(&[3]);
+        let src_then = leak_with(|_: &mut nir_phi_src| {});
+        src_then.pred = std::ptr::from_mut(then_blk);
+        src_then.src.ssa = std::ptr::from_mut(&mut const_then.def);
+        src_then.src._parent = instr_parent(phi_instr);
+        let src_else = leak_with(|_: &mut nir_phi_src| {});
+        src_else.pred = std::ptr::from_mut(else_blk);
+        src_else.src.ssa = std::ptr::from_mut(&mut const_else.def);
+        src_else.src._parent = instr_parent(phi_instr);
+        wire_doubly(&mut phi.srcs, &mut [&mut src_then.node, &mut src_else.node]);
+        wire_doubly(&mut join.instr_list, &mut [&mut phi.instr.node]);
+        wire_doubly(
+            &mut impl_.body,
+            &mut [
+                &mut cur.cf_node.node,
+                &mut iff.cf_node.node,
+                &mut join.cf_node.node,
+            ],
+        );
+        let prog = select_nir(shader, &[]).expect("a uniform join phi lowers");
+        assert_eq!(
+            prog.blocks.len(),
+            4,
+            "the blocks are [cur][then][else][join]"
+        );
+        // then (block 1): the phi's then-edge s_mov_b32 into an SGPR temp, then
+        // s_branch to join.
+        assert_eq!(prog.blocks[1].instructions.len(), 1);
+        assert_eq!(prog.blocks[1].instructions[0].opcode, Opcode::SMovB32);
+        assert!(matches!(
+            prog.blocks[1].instructions[0].dst,
+            Operand::Temp {
+                class: RegClass::Sgpr,
+                ..
+            }
+        ));
+        // else (block 2): the phi's else-edge s_mov_b32 into an SGPR temp,
+        // fallthrough to join.
+        assert_eq!(prog.blocks[2].instructions.len(), 1);
+        assert_eq!(prog.blocks[2].instructions[0].opcode, Opcode::SMovB32);
+        assert!(matches!(
+            prog.blocks[2].instructions[0].dst,
+            Operand::Temp {
+                class: RegClass::Sgpr,
+                ..
+            }
+        ));
+        // Both edge copies write the one phi temp, select_if pre-registers a
+        // single ValEntry per phi and emit_phi_edge_copy reads it back, so a
+        // fresh temp per edge would double-define the phi across two intervals
+        // and this equality would fail.
+        assert_eq!(
+            prog.blocks[1].instructions[0].dst,
+            prog.blocks[2].instructions[0].dst
+        );
+        // The then copy reads the then source (const 2) and the else copy the
+        // else source (const 3), phi_src_from_block keys on the pred block, so
+        // a swapped then_last/else_last would read the wrong constant here.
+        assert_eq!(prog.blocks[1].instructions[0].src[0], Operand::ImmI32(2));
+        assert_eq!(prog.blocks[2].instructions[0].src[0], Operand::ImmI32(3));
+    }
+
+    #[test]
+    fn emit_phi_edge_copy_lowers_a_vgpr_phi_to_a_v_mov_b32() {
+        // A VGPR phi's edge copy resolves the source through
+        // resolve_vgpr_operand into a v_mov_b32, the other arm of
+        // emit_phi_edge_copy. A constant source materializes into the VGPR pool
+        // first, so the block carries the constant move then the phi edge move.
+        // Reverting the VGPR arm leaves the phi edge unmoved and the last
+        // instruction's opcode or destination fails.
+        let mut c = Isel::default();
+        let pred = block();
+        let phi = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+        });
+        let const_src = load_const_fixture(&[7]);
+        let phi_src = leak_with(|_: &mut nir_phi_src| {});
+        phi_src.pred = std::ptr::from_mut(pred);
+        phi_src.src.ssa = std::ptr::from_mut(&mut const_src.def);
+        wire_doubly(&mut phi.srcs, &mut [&mut phi_src.node]);
+        // select_if pre-registers the phi from phi_scalar_flags, here a VGPR.
+        let temp = c.alloc_vgpr().expect("a vgpr is free");
+        c.vals.push(ValEntry {
+            def: std::ptr::from_ref(&phi.def),
+            temp,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        c.cur_block = c.prog.add_block();
+        emit_phi_edge_copy(&mut c, phi, pred).expect("a VGPR edge copy emits");
+        let instrs = &c.prog.blocks[c.cur_block].instructions;
+        // The constant materializes first, then the phi edge move.
+        assert_eq!(instrs.len(), 2);
+        let edge = instrs.last().expect("the phi edge move is last");
+        assert_eq!(edge.opcode, Opcode::VMovB32);
+        assert!(matches!(
+            edge.dst,
+            Operand::Temp {
+                id: t,
+                class: RegClass::Vgpr
+            } if t == temp
+        ));
+    }
+
+    #[test]
+    fn materialize_phi_edge_constants_lands_a_divergent_phis_constant_in_the_pool() {
+        // materialize_phi_edge_constants runs after constants_pass and, for each
+        // divergent phi, materializes its constant in-edges into the VGPR pool so
+        // emit_phi_edge_copy resolves them instead of rejecting. The phi's
+        // divergent flag is set by hand, the analysis only propagates it from a
+        // source and this test drives the consumer, not the propagation. Reverting
+        // the function to a no-op leaves the pool empty and the lookup fails.
+        let (_shader, impl_) = entrypoint_shader();
+        let join = block();
+        join.cf_node.parent = std::ptr::from_mut(&mut impl_.cf_node);
+        let phi = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+            ph.def.divergent = true;
+        });
+        let const_src = load_const_fixture(&[7]);
+        let phi_src = leak_with(|_: &mut nir_phi_src| {});
+        phi_src.src.ssa = std::ptr::from_mut(&mut const_src.def);
+        wire_doubly(&mut phi.srcs, &mut [&mut phi_src.node]);
+        wire_doubly(&mut join.instr_list, &mut [&mut phi.instr.node]);
+        wire_doubly(&mut impl_.body, &mut [&mut join.cf_node.node]);
+
+        let mut c = Isel::default();
+        // emit_const_body appends through cur_block, so the program needs a
+        // block before the materialize pass, the shape select_nir sets up.
+        c.cur_block = c.prog.add_block();
+        materialize_phi_edge_constants(&mut c, impl_).expect("a divergent phi materializes");
+        assert!(c.ctx_const_vgpr(7).is_some());
+    }
+
+    #[test]
+    fn phi_scalar_flags_classifies_divergent_and_uniform_constant_phis() {
+        // phi_scalar_flags starts each phi at not-divergent-at-the-use-block and
+        // clears it for any in-edge that does not resolve scalar. A divergent phi
+        // starts cleared, the VGPR direction, and a uniform phi whose only source
+        // is a constant, which def_scalar_resolvable resolves, stays SGPR.
+        let use_block = block();
+        let div_phi = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+            ph.def.divergent = true;
+        });
+        assert_eq!(phi_scalar_flags(&[div_phi], use_block), vec![false]);
+        let uni_phi = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+        });
+        let const_src = load_const_fixture(&[5]);
+        let phi_src = leak_with(|_: &mut nir_phi_src| {});
+        phi_src.pred = std::ptr::from_mut(&mut *use_block);
+        phi_src.src.ssa = std::ptr::from_mut(&mut const_src.def);
+        wire_doubly(&mut uni_phi.srcs, &mut [&mut phi_src.node]);
+        assert_eq!(phi_scalar_flags(&[uni_phi], use_block), vec![true]);
+    }
+
+    #[test]
+    fn phi_scalar_flags_clears_a_phi_whose_only_edge_is_another_cleared_phi() {
+        // The greatest-fixpoint loop clears a phi whose only in-edge is another
+        // phi that itself does not resolve scalar. B is listed before A, so a
+        // single pass leaves B true, A not yet cleared when B is checked, and
+        // only the iteration loop reaches [false, false]. A float ALU edge,
+        // which def_scalar_resolvable rejects, is the base case that clears A.
+        let use_block = block();
+        let alu = alu_fixture(nir_op_nir_op_fadd);
+        let phi_a = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+        });
+        let src_a = leak_with(|_: &mut nir_phi_src| {});
+        src_a.src.ssa = std::ptr::from_mut(&mut alu.def);
+        wire_doubly(&mut phi_a.srcs, &mut [&mut src_a.node]);
+        let phi_b = leak_with(|ph: &mut nir_phi_instr| {
+            ph.instr.type_ = nir_instr_type_nir_instr_type_phi;
+        });
+        let src_b = leak_with(|_: &mut nir_phi_src| {});
+        src_b.src.ssa = std::ptr::from_mut(&mut phi_a.def);
+        wire_doubly(&mut phi_b.srcs, &mut [&mut src_b.node]);
+        assert_eq!(
+            phi_scalar_flags(&[phi_b, phi_a], use_block),
+            vec![false, false]
+        );
+    }
+
+    #[test]
+    fn loop_node_rejects_until_the_loop_slice() {
+        // A loop node makes select_cf_node reject with ControlFlow until
+        // select_loop lands in the loop slice. The single-node body is singular,
+        // so the divergence analysis is skipped and the walk reaches the loop
+        // node directly.
+        let (shader, impl_) = entrypoint_shader();
+        let loop_node = leak_with(|n: &mut nir_loop| {
+            n.cf_node.type_ = nir_cf_node_type_nir_cf_node_loop;
+        });
+        wire_forward(&mut impl_.body, &mut [&mut loop_node.cf_node.node]);
+        assert_eq!(select_nir(shader, &[]), Err(Select::ControlFlow));
+    }
+
+    #[test]
+    fn sopc_cond_of_nir_maps_the_six_base_integer_compares() {
+        // The SOPC condition codes differ from the VOPC ones, SOPC ge is 3 while
+        // VOPC ige is 6, and only the six base integer compares map. The 32-bit
+        // and float variants fall through to None.
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ieq), Some((0, 0)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ine), Some((1, 0)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ige), Some((3, 0)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ilt), Some((4, 0)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_uge), Some((3, 1)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ult), Some((4, 1)));
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_ieq32), None);
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_feq), None);
+        assert_eq!(sopc_cond_of_nir(nir_op_nir_op_fadd), None);
+    }
+
+    #[test]
+    fn if_cond_skippable_needs_a_single_use_mappable_compare_in_the_block() {
+        // The condition must live in the block, be a mappable integer compare,
+        // and be used exactly once (the if), so select_block can skip it and
+        // select_if re-emit the s_cmp instead of leaving a dead v_cmp.
+        let b = block();
+        let other = block();
+        let iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        let lc0 = load_const_fixture(&[0]);
+        let lc1 = load_const_fixture(&[1]);
+        let cond = alu_vec_fixture(
+            nir_op_nir_op_ieq,
+            &[
+                std::ptr::from_mut(&mut lc0.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
+        );
+        cond.instr.block = std::ptr::from_mut(b);
+        iff.condition.ssa = std::ptr::from_mut(&mut cond.def);
+        // The use list is empty, not singular, so not skippable yet.
+        assert!(!if_cond_skippable(b, iff));
+        // The single use is the if, so skippable.
+        wire_uses(&mut cond.def, &mut [&mut iff.condition]);
+        assert!(if_cond_skippable(b, iff));
+        // The condition in another block is not skippable from b.
+        cond.instr.block = std::ptr::from_mut(other);
+        assert!(!if_cond_skippable(b, iff));
+        cond.instr.block = std::ptr::from_mut(b);
+        // A float compare, even single-use, is not mappable, so not skippable.
+        let fcond = alu_vec_fixture(
+            nir_op_nir_op_fadd,
+            &[
+                std::ptr::from_mut(&mut lc0.def),
+                std::ptr::from_mut(&mut lc1.def),
+            ],
+            0,
+        );
+        fcond.instr.block = std::ptr::from_mut(b);
+        let float_iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        float_iff.condition.ssa = std::ptr::from_mut(&mut fcond.def);
+        wire_uses(&mut fcond.def, &mut [&mut float_iff.condition]);
+        assert!(!if_cond_skippable(b, float_iff));
+        // A non-ALU condition (a load_const), even single-use and in the block,
+        // is rejected by the instruction type check, not the mappability check,
+        // so a plain value used as a condition is never skipped.
+        let lc_cond = load_const_fixture(&[7]);
+        lc_cond.instr.block = std::ptr::from_mut(b);
+        let lc_iff = leak_with(|i: &mut nir_if| {
+            i.cf_node.type_ = nir_cf_node_type_nir_cf_node_if;
+        });
+        lc_iff.condition.ssa = std::ptr::from_mut(&mut lc_cond.def);
+        wire_uses(&mut lc_cond.def, &mut [&mut lc_iff.condition]);
+        assert!(!if_cond_skippable(b, lc_iff));
     }
 
     #[test]
@@ -4026,7 +4964,7 @@ mod tests {
         let phi = instr(nir_instr_type_nir_instr_type_phi);
         wire_forward(&mut b.instr_list, &mut [&mut phi.node]);
         let mut c = ctx_with_block();
-        assert_eq!(select_block(&mut c, b), Ok(()));
+        assert_eq!(select_block(&mut c, b, None), Ok(()));
     }
 
     #[test]
@@ -4043,7 +4981,7 @@ mod tests {
             &mut [&mut lc.node, &mut un.node, &mut dr.node, &mut jp.node],
         );
         let mut c = ctx_with_block();
-        assert_eq!(select_block(&mut c, b), Ok(()));
+        assert_eq!(select_block(&mut c, b, None), Ok(()));
         assert_eq!(c.prog.blocks[0].instructions.len(), 0);
     }
 
@@ -4056,7 +4994,7 @@ mod tests {
         wire_forward(&mut b.instr_list, &mut [&mut call.node]);
         let mut c = ctx_with_block();
         assert_eq!(
-            select_block(&mut c, b),
+            select_block(&mut c, b, None),
             Err(Select::UnsupportedInstrType(
                 nir_instr_type_nir_instr_type_call
             ))
@@ -4072,7 +5010,7 @@ mod tests {
         wire_forward(&mut b.instr_list, &mut [&mut intr.instr.node]);
         let mut c = ctx_with_block();
         assert_eq!(
-            select_block(&mut c, b),
+            select_block(&mut c, b, None),
             Err(Select::UnsupportedIntrinsic(
                 nir_intrinsic_op_nir_intrinsic_store_shared
             ))
@@ -4088,7 +5026,7 @@ mod tests {
         wire_forward(&mut b.instr_list, &mut [&mut alu.instr.node]);
         let mut c = ctx_with_block();
         assert_eq!(
-            select_block(&mut c, b),
+            select_block(&mut c, b, None),
             Err(Select::UnsupportedAluOp(nir_op_nir_op_fadd))
         );
     }
@@ -4102,7 +5040,7 @@ mod tests {
         wire_forward(&mut b.instr_list, &mut [&mut tex.instr.node]);
         let mut c = ctx_with_block();
         assert_eq!(
-            select_block(&mut c, b),
+            select_block(&mut c, b, None),
             Err(Select::UnsupportedTexOp(nir_texop_nir_texop_txd))
         );
     }
@@ -5814,7 +6752,7 @@ mod tests {
             &mut b.instr_list,
             &mut [&mut cmp.instr.node, &mut ti.instr.node],
         );
-        assert_eq!(select_block(&mut c, b), Ok(()));
+        assert_eq!(select_block(&mut c, b, None), Ok(()));
         let ins = &c.prog.blocks[0].instructions;
         assert_eq!(ins.len(), 2);
         assert_eq!(ins[0].opcode, Opcode::VCmp);
