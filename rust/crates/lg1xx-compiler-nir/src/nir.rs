@@ -35,6 +35,7 @@ use lg1xx_nir_bindings::generated::{
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
     nir_instr_type_nir_instr_type_tex, nir_intrinsic_index_flag,
     nir_intrinsic_index_flag_NIR_INTRINSIC_BASE, nir_intrinsic_index_flag_NIR_INTRINSIC_COMPONENT,
+    nir_intrinsic_index_flag_NIR_INTRINSIC_IO_SEMANTICS,
     nir_intrinsic_index_flag_NIR_INTRINSIC_WRITE_MASK, nir_intrinsic_instr, nir_load_const_instr,
     nir_phi_instr, nir_shader, nir_tex_instr, nir_undef_instr,
 };
@@ -245,6 +246,34 @@ pub(crate) fn intrinsic_base(intr: &nir_intrinsic_instr) -> Option<u32> {
     intrinsic_index(intr, nir_intrinsic_index_flag_NIR_INTRINSIC_BASE)
 }
 
+/// The `io_semantics` `location` of an intrinsic, the low 7 bits of the first
+/// `const_index` word the `NIR_INTRINSIC_IO_SEMANTICS` `index_map` slot names.
+/// The C++ `nir_intrinsic_io_semantics` (`nir.h`) memcpy's the whole 8-byte
+/// `nir_io_semantics` from that slot, but the isel export path reads only
+/// `location` (`lg1xx_aco_isel.cpp:2223`, `:2263`), the semantic slot
+/// (`gl_varying_slot` or `gl_frag_result`), the first bitfield. The
+/// `nir_intrinsics_indices.h` slot for `store_output` is 6, so the location is
+/// `const_index[5] & 0x7f`.
+#[must_use]
+pub(crate) fn intrinsic_io_semantics_location(intr: &nir_intrinsic_instr) -> Option<u32> {
+    let row = NIR_INTRINSIC_INDEX_MAP.get(usize::try_from(intr.intrinsic).ok()?)?;
+    // INFALLIBLE: nir_intrinsic_index_flag_NIR_INTRINSIC_IO_SEMANTICS is the
+    // constant 47, below the 93-entry row, so the get always yields Some.
+    let slot =
+        *row.get(usize::try_from(nir_intrinsic_index_flag_NIR_INTRINSIC_IO_SEMANTICS).ok()?)?;
+    if slot == 0 {
+        return None;
+    }
+    // INFALLIBLE: slot is nonzero, so slot - 1 is a valid const_index position.
+    // The location is the low 7 bits of this word, the C++ reads the same word
+    // the same way, and the mask keeps the result in 0..=127 even if a high
+    // flag bit such as no_validate sets the word's bit 31. The mask clears the
+    // sign bit, so the masked word is non-negative and try_from always yields
+    // Some, the lint-clean replacement for an `as u32` cast.
+    let word = intr.const_index[usize::from(slot - 1)];
+    u32::try_from(word & 0x7f).ok()
+}
+
 /// The value source def of an intrinsic, `intr->src[0].ssa`, or `None` when
 /// `src[0].ssa` is null. It reads one `nir_src`, so the intrinsic must carry at
 /// least one source. The only caller reads it for `store_output`, which always
@@ -294,10 +323,13 @@ fn cast_if<T>(instr: &nir_instr, want: nir_instr_type) -> Option<&T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_src0_def,
-        intrinsic_write_mask,
+        intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_io_semantics_location,
+        intrinsic_src0_def, intrinsic_write_mask,
     };
-    use crate::testutil::{load_const_fixture, load_input_fixture, store_output_fixture};
+    use crate::testutil::{
+        load_const_fixture, load_input_fixture, store_output_fixture,
+        store_output_fixture_with_location,
+    };
     use lg1xx_nir_bindings::generated::{
         nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS,
         nir_intrinsic_op_nir_intrinsic_store_output,
@@ -354,10 +386,45 @@ mod tests {
     }
 
     #[test]
+    fn intrinsic_io_semantics_location_reads_the_store_output_slot() {
+        // The store_output row maps IO_SEMANTICS (flag 47) to const_index slot 6,
+        // so the accessor reads const_index[5], the word the location fixture
+        // fills, and returns its low 7 bits. A fixture written with location 5
+        // reads back 5. An accessor that read the write-mask slot const_index[2]
+        // would surface the 0b1111 write mask the fixture leaves there, and one
+        // that read the component slot const_index[3] would surface the component.
+        let intr = store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), 5);
+        assert_eq!(intrinsic_io_semantics_location(intr), Some(5));
+    }
+
+    #[test]
+    fn intrinsic_io_semantics_location_masks_to_the_seven_bit_field() {
+        // location is the low 7 bits of the word, a bit above the field does not
+        // leak into it. The fixture word 0x85 sets bit 7 with the location 5 in
+        // the low bits, the mask keeps 5. Reverting the mask to the raw word would
+        // surface 0x85 = 133 here and fail the assertion.
+        let intr = store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), 0x85);
+        assert_eq!(intrinsic_io_semantics_location(intr), Some(5));
+    }
+
+    #[test]
+    fn intrinsic_io_semantics_location_masks_a_negative_word_before_converting() {
+        // no_validate sets the semantics word's bit 31, so the i32 word reads
+        // negative. The accessor masks to the low 7 bits before the u32
+        // conversion, so it returns the location instead of rejecting the
+        // negative word. i32::MIN | 5 is the word 0x8000_0005, the no_validate
+        // bit 31 with location 5 in the low bits. Converting first, the way
+        // intrinsic_index does, would reject the negative word and give None.
+        let intr = store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), 0);
+        intr.const_index[5] = i32::MIN | 5;
+        assert_eq!(intrinsic_io_semantics_location(intr), Some(5));
+    }
+
+    #[test]
     fn generated_index_map_pins_the_store_output_row() {
         // The checked-in table is 965 rows of 93 flag slots. The store_output
-        // row maps BASE to slot 1, WRITE_MASK to slot 3 and COMPONENT to slot 4,
-        // and an unmapped flag reads as 0.
+        // row maps BASE to slot 1, WRITE_MASK to slot 3, COMPONENT to slot 4 and
+        // IO_SEMANTICS (flag 47) to slot 6, and an unmapped flag reads as 0.
         assert_eq!(NIR_INTRINSIC_INDEX_MAP.len(), 965);
         let store_output = usize::try_from(nir_intrinsic_op_nir_intrinsic_store_output)
             .expect("the store_output intrinsic value fits a usize");
@@ -366,6 +433,7 @@ mod tests {
         assert_eq!(row[0], 1);
         assert_eq!(row[1], 3);
         assert_eq!(row[10], 4);
+        assert_eq!(row[47], 6);
         assert_eq!(row[2], 0);
     }
 }

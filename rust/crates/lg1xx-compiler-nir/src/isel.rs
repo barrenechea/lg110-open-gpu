@@ -9,29 +9,29 @@
 //! The constant collection that fills the pool and the materialization
 //! machinery, the VS vertex fetch with its `load_vertex_id` and attribute
 //! pre-scans, the fetch emission and the scalar mov alias dispatch, landed in
-//! earlier slices. This slice lands the FS texture sampling. The
-//! allocation hands
-//! out consecutive virtual temp ids, the invariant the register allocator's
-//! wide-def aliasing assumes.
+//! earlier slices, along with the FS texture sampling. This slice lands the
+//! exports, the `store_output` EXP emission with its target mapping and the two
+//! export knobs, and wires the constant collection into the walk as pass 1
+//! before the control-flow walk. The allocation hands out consecutive virtual
+//! temp ids, the invariant the register allocator's wide-def aliasing assumes.
 //!
-//! The instruction bodies, the wiring of the collection into the walk, the
-//! exports, the ALU ops and the control flow are later slices. Until they land,
-//! every instruction the
-//! dispatch does not accept is rejected with a [`Select`] reason, so a
-//! single-block shader whose instructions are all skips still selects into a
-//! program ending in `s_endpgm`, and the pipeline and the C bridge remain
-//! provable end to end.
+//! The remaining instruction bodies, the ALU ops and the control flow are later
+//! slices. Until they land, every instruction the dispatch does not accept is
+//! rejected with a [`Select`] reason, so a single-block shader whose
+//! instructions are all skips still selects into a program ending in
+//! `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
 use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, SpecialReg, Term};
 use lg1xx_nir_bindings::generated::{
-    mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr, nir_block, nir_cf_node, nir_def,
-    nir_function_impl, nir_instr_type, nir_instr_type_nir_instr_type_alu,
-    nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_intrinsic,
-    nir_instr_type_nir_instr_type_jump, nir_instr_type_nir_instr_type_load_const,
-    nir_instr_type_nir_instr_type_phi, nir_instr_type_nir_instr_type_tex,
-    nir_instr_type_nir_instr_type_undef, nir_intrinsic_instr, nir_intrinsic_op,
-    nir_intrinsic_op_nir_intrinsic_barrier,
+    gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
+    gl_varying_slot_VARYING_SLOT_VAR0, mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr,
+    nir_block, nir_cf_node, nir_def, nir_function_impl, nir_instr_type,
+    nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_deref,
+    nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_jump,
+    nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
+    nir_instr_type_nir_instr_type_tex, nir_instr_type_nir_instr_type_undef, nir_intrinsic_instr,
+    nir_intrinsic_op, nir_intrinsic_op_nir_intrinsic_barrier,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_centroid,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_centroid,
     nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_pixel,
@@ -176,6 +176,16 @@ const FS_TEX_SAMPLER_OFFSET: u32 = 0x30;
 /// from `lg1xx_aco_isel.cpp:1712`.
 const FS_MIMG_QUAD_MASKS: [u32; 4] = [0xf000_f000, 0x0f00_0f00, 0x00f0_00f0, 0x000f_000f];
 
+/// The `gl_frag_result` semantic values the FS export target mapping reads, the C++
+/// reads them from `compiler/shader_enums.h`, they are not `nir_*` symbols so the
+/// bindgen allowlist does not carry them into the checked-in bindings. `COLOR` is
+/// `gl_FragColor` and `DATA0` is `gl_FragData[0]`, both map to MRT0 (tgt 0), and a
+/// `DATAi` (DATA0 + i) maps to `MRTi`. The FS branch of `emit_store_output` reads
+/// them against the `io_semantics` location. Ported from `lg1xx_aco_isel.cpp:2266`
+/// to `:2274`, the values at `shader_enums.h:1019` and `:1028`.
+const FRAG_RESULT_COLOR: u32 = 2;
+const FRAG_RESULT_DATA0: u32 = 4;
+
 /// Why instruction selection rejected a shader. The C++ `select_nir` returns a
 /// bare false. The reasons are a Rust addition so a failure names the
 /// unsupported NIR feature (`RUST_PORT.md` 6.2 isel watch item). Each variant
@@ -220,6 +230,13 @@ pub enum Select {
     /// wrong for a vertex stage. The reject names the gap instead of emitting
     /// them, the branch lands with the VS-VTF slice.
     VsVtfNotLanded,
+    /// A virtual register ran out during the constant pass, the C++
+    /// `materialize_constants` returns false and `select_nir` returns false, the
+    /// "spill unsupported" case the C++ prints to stderr, this port has no spill
+    /// so the reason rides the variant. Raised by `Isel::constants_pass` when
+    /// [`Isel::materialize_constants`] returns false, which `alloc_vgpr` or its
+    /// `emit_const_body` causes when the virtual space runs out.
+    RegisterExhausted,
 }
 
 /// One entry of the constant pool: a raw constant bit pattern the walk has to
@@ -315,6 +332,13 @@ pub struct Isel {
     cur_block: usize,
     /// The shader is a fragment shader, the C++ `c.is_fs` (`:3744`).
     is_fs: bool,
+    /// The fragment shader's highest enabled color-output ordinal, the C++
+    /// `c.fs_last_mrt` (`:229`), `-1` when the `LG1XX_EXP_DONE_LAST_MRT` knob is
+    /// off or the FS has no color output. At or above 0, the export done and vm
+    /// land only on the EXP whose target equals it, the closed-source
+    /// `fls(color-output mask)`, [`fs_last_color_output`] fills it in the
+    /// `select_nir` pre-scan.
+    fs_last_mrt: i32,
     /// The vertex shader has a texture instruction, the C++ `c.vs_has_tex`
     /// (`:241`), set by the VTF pre-scan.
     vs_has_tex: bool,
@@ -352,8 +376,10 @@ pub struct Isel {
     vs_fetch_ready: bool,
     /// The constant pool, the C++ `c.consts` (`:272`). `count_constants` fills
     /// it from the `store_output` channels and `materialize_constants` turns it
-    /// into `v_mov`/`v_mul` moves. The collection is implemented, but nothing
-    /// wires it into the walk yet. That wiring lands with the export slice.
+    /// into `v_mov`/`v_mul` moves. The export slice wires both into the walk,
+    /// `select_nir` runs them as pass 1 before the control-flow walk, so a
+    /// `store_output` constant value is already materialized when the EXP reads
+    /// it instead of materializing on demand after the EXP.
     consts: Vec<ConstEntry>,
     /// The non-inline constant SGPR materializations, the C++ `c.sgpr_consts`
     /// (`:273`), each a `(bits, sgpr temp)` pair. `materialize_const_sgpr`
@@ -406,6 +432,7 @@ impl Default for Isel {
             prog: Program::default(),
             cur_block: 0,
             is_fs: false,
+            fs_last_mrt: -1,
             vs_has_tex: false,
             vs_vtf_on: false,
             vs_attr_bases: Vec::new(),
@@ -802,8 +829,9 @@ impl Isel {
     /// the emission order is deterministic, then materialize each entry with
     /// `emit_const_body`. Returns false when a virtual register runs out.
     /// Ported from `lg1xx_aco_isel.cpp` `materialize_constants` (`:2924`). The
-    /// producer that fills the pool, [`Isel::count_constants`], is implemented
-    /// and its wiring into the walk lands with the export slice.
+    /// producer that fills the pool, [`Isel::count_constants`], and its wiring
+    /// into the walk land with the export slice, [`select_nir`] runs both as
+    /// pass 1 before the control-flow walk.
     #[must_use]
     pub fn materialize_constants(&mut self) -> bool {
         self.consts
@@ -820,6 +848,25 @@ impl Isel {
             }
         }
         true
+    }
+
+    /// Pass 1 of the constant collection, the C++ runs `count_constants` and
+    /// `materialize_constants` inline in `select_nir`
+    /// (`lg1xx_aco_isel.cpp:4068`). A `store_output` constant value must be
+    /// materialized before `emit_store_output` resolves its sources, the
+    /// on-demand materialization would append the move after the EXP and read a
+    /// register the move has not written yet. The C++ false return, a virtual
+    /// register ran out, becomes the [`Select::RegisterExhausted`] reject.
+    /// `materialize_phi_edge_constants` stays deferred, it needs the
+    /// divergence-analysis extern the cargo tests lack. This extraction from
+    /// `select_nir` exists so the exhaustion mapping is testable against a seeded
+    /// [`Isel`], which `select_nir`'s own entry cannot seed.
+    fn constants_pass(&mut self, func_impl: &nir_function_impl) -> Result<(), Select> {
+        self.count_constants(func_impl);
+        if !self.materialize_constants() {
+            return Err(Select::RegisterExhausted);
+        }
+        Ok(())
     }
 
     /// Add one use of a constant bit pattern to the pool, the dedup loop the
@@ -1765,6 +1812,142 @@ impl Isel {
         Ok(())
     }
 
+    /// Emit the EXP for a `store_output` intrinsic, the C++ `emit_store_output`
+    /// (`lg1xx_aco_isel.cpp:2254`). The target maps the `io_semantics` location:
+    /// an FS `COLOR`/`DATA0` to MRT0 and a `DATAi` to `MRTi`, a VS `POS` to 12 and
+    /// a `VARi` to `PARAMi` (target 32 + i), a VS `PSIZ` drops under
+    /// `LG1XX_VS_PSIZ_DROP` and otherwise rejects. The value source `src[0]`
+    /// resolves per channel into `src[ch + comp]`, the write mask picks the
+    /// channels and the component offsets them.
+    ///
+    /// # Errors
+    ///
+    /// [`Select::UnsupportedIntrinsic`] for a null value source, an unsupported
+    /// VS location, a channel the component offset overflows, or a value
+    /// [`Isel::resolve_vgpr_operand`] does not resolve, the C++ false returns.
+    fn emit_store_output(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
+        let Some(value_def) = nir::intrinsic_src0_def(intr) else {
+            // The C++ trusts src[0].ssa non-null and would crash on a null, this
+            // rejects it before appending the EXP.
+            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+        };
+        // The C++ reads these unchecked, this port falls back to 0 on a negative
+        // const_index the way emit_interp does (lg1xx_aco_isel.cpp:2257).
+        let wrmask = nir::intrinsic_write_mask(intr).unwrap_or(0);
+        let comp = nir::intrinsic_component(intr).unwrap_or(0);
+        // The target reads the io_semantics location, not nir_intrinsic_base:
+        // nir_lower_io_passes compacts driver_locations to 0,1,2,... by semantic,
+        // so base is not the VARYING_SLOT_POS/VAR0 the mapping needs
+        // (lg1xx_aco_isel.cpp:2259).
+        let loc = nir::intrinsic_io_semantics_location(intr).unwrap_or(0);
+        let tgt = if self.is_fs {
+            if loc == FRAG_RESULT_COLOR || loc == FRAG_RESULT_DATA0 {
+                0
+            } else {
+                // DATAi (DATA0 + i) maps to MRTi. A location below DATA0 that is
+                // not COLOR is malformed NIR, the C++ computes loc - DATA0 as int
+                // and truncates to uint8_t, this wraps the subtraction the same
+                // way and keeps the low 8 bits instead of panicking.
+                loc.wrapping_sub(FRAG_RESULT_DATA0) & 0xff
+            }
+        } else if loc == gl_varying_slot_VARYING_SLOT_POS {
+            12
+        } else if loc >= gl_varying_slot_VARYING_SLOT_VAR0 {
+            // VARi (VAR0 + i) maps to PARAMi, EXP target 32 + i.
+            32 + (loc - gl_varying_slot_VARYING_SLOT_VAR0)
+        } else if vs_psiz_drop() && loc == gl_varying_slot_VARYING_SLOT_PSIZ {
+            // T-VS-PSIZ-DROP: drop the point-size export, no EXP and no silent
+            // wrong mapping (lg1xx_aco_isel.cpp:2281).
+            return Ok(());
+        } else {
+            return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+        };
+
+        // A VS varying (param) export always pads to 4 channels (en = 0xF),
+        // reusing the last valid source for the padded slot. en is the write mask
+        // shifted by the IO component offset (lg1xx_aco_isel.cpp:2294).
+        let is_param = !self.is_fs && tgt >= 32;
+        let en = if is_param {
+            0xF
+        } else {
+            // checked_shl keeps a malformed component at or above the width from
+            // shifting with overflow, the C++ leaves that shift undefined.
+            wrmask.checked_shl(comp).map_or(0, |w| w & 0xF)
+        };
+        // EXP EOP done/vm by target. With the last-MRT knob on and an FS color
+        // output, done and vm land only on the EXP whose target is the highest
+        // enabled color output (lg1xx_aco_isel.cpp:2304).
+        let (done, vm) = if self.is_fs && self.fs_last_mrt >= 0 {
+            let is_last = i64::from(tgt) == i64::from(self.fs_last_mrt);
+            (u32::from(is_last), u32::from(is_last))
+        } else {
+            (u32::from(tgt == 0 || tgt == 12), u32::from(tgt == 0))
+        };
+
+        // Append the EXP and set its aux fields, then record its index. The
+        // channel loop below resolves the value sources, and a resolve can append
+        // to this block, reallocating the instructions Vec, so the loop re-acquires
+        // the EXP by index instead of holding a reference across a resolve.
+        {
+            let ins = self.append(Opcode::Exp);
+            ins.aux[0] = tgt;
+            ins.aux[1] = en;
+            ins.aux[2] = done;
+            ins.aux[3] = vm;
+        }
+        // INFALLIBLE: the append above grew the instructions Vec by one, so the
+        // last index is the EXP just appended.
+        let exp_index = self.prog.blocks[self.cur_block].instructions.len() - 1;
+
+        for ch in 0..4_u32 {
+            if wrmask & (1_u32 << ch) == 0 {
+                // Value component ch is not written, its src slot stays None.
+                continue;
+            }
+            if ch + comp >= 4 {
+                // The component offset overflows the 4-slot EXP.
+                return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+            }
+            let Some(op) = self.resolve_vgpr_operand(value_def, ch) else {
+                return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+            };
+            // INFALLIBLE: ch + comp is below 4 here and usize is at least 32 bits
+            // on every supported target, so try_from always yields Ok.
+            let slot = usize::try_from(ch + comp)
+                .map_err(|_| Select::UnsupportedIntrinsic(intr.intrinsic))?;
+            self.prog.blocks[self.cur_block].instructions[exp_index].src[slot] = op;
+        }
+
+        // Pad a param export to 4 channels: reuse the last valid source for every
+        // unwritten slot (lg1xx_aco_isel.cpp:2328). No resolve runs here, so the
+        // EXP reference stays valid across the loop.
+        if is_param {
+            let ins = &mut self.prog.blocks[self.cur_block].instructions[exp_index];
+            let mut last = Operand::None;
+            for i in (0..4).rev() {
+                if ins.src[i] != Operand::None {
+                    last = ins.src[i];
+                    break;
+                }
+            }
+            if last != Operand::None {
+                for slot in &mut ins.src {
+                    if *slot == Operand::None {
+                        *slot = last;
+                    }
+                }
+            }
+        }
+
+        // Between two VS exports, wait for the EXP queue to drain before the next
+        // one, only the VS POS0 export gets it (lg1xx_aco_isel.cpp:2348).
+        if !self.is_fs && tgt == 12 {
+            let wc = self.append(Opcode::SWaitcnt);
+            wc.aux[0] = 0;
+        }
+        Ok(())
+    }
+
     /// Emit the FS WQM prologue, the closed-source `fs_text.bin` dw[0..1], before
     /// the main walk. It enters whole-quad mode so the MIMG derivative and
     /// helper-lane semantics are correct: `s_mov_b64 s[4:5], exec` saves the
@@ -2174,17 +2357,85 @@ impl Isel {
     }
 }
 
+/// The FS color-output ordinal of a `store_output` intrinsic, the C++
+/// `lg1xx_fs_color_index` (`lg1xx_aco_isel.cpp:2221`). `FRAG_RESULT_COLOR` and
+/// `FRAG_RESULT_DATA0` give 0, a `DATAi` (DATA0 + i) gives i, and any other
+/// location gives -1. It returns the ordinal directly, no `& 0x3f`, and agrees
+/// with the target mapping of [`Isel::emit_store_output`].
+#[must_use]
+fn fs_color_index(intr: &nir_intrinsic_instr) -> i32 {
+    // The C++ reads the location unchecked, this falls back to 0 on the
+    // (impossible for store_output) unmapped io_semantics slot, which then reads
+    // as "not a color output" and gives -1.
+    let loc = nir::intrinsic_io_semantics_location(intr).unwrap_or(0);
+    if loc == FRAG_RESULT_COLOR || loc == FRAG_RESULT_DATA0 {
+        0
+    } else if loc > FRAG_RESULT_DATA0 && loc <= FRAG_RESULT_DATA0 + 7 {
+        // INFALLIBLE: loc is above DATA0 and at most DATA0 + 7 here, so
+        // loc - DATA0 is 1..=7 and fits an i32, the conversion cannot fail.
+        // The unwrap_or is a lint-clean extraction, the -1 is unreachable.
+        i32::try_from(loc - FRAG_RESULT_DATA0).unwrap_or(-1)
+    } else {
+        -1
+    }
+}
+
+/// The highest enabled FS color-output ordinal, the C++ `lg1xx_fs_last_color_output`
+/// (`lg1xx_aco_isel.cpp:2233`), the closed-source `fls(color-output mask)`. It
+/// walks every block, skips a `store_output` with a zero write mask, and takes the
+/// max of [`fs_color_index`] over the rest, or -1 when there is none. The caller
+/// only calls it with the `LG1XX_EXP_DONE_LAST_MRT` knob on, so a knob-off
+/// export stays byte-identical. The C++ walks every block with `nir_foreach_block`
+/// (`nir.h:5205`), this top-level walk matches it only while [`select_nir`]
+/// rejects non-block bodies, and the control-flow slice extends it to a full
+/// CF-tree walk, the same deferral [`Isel::count_constants`] carries.
+#[must_use]
+fn fs_last_color_output(func_impl: &nir_function_impl) -> i32 {
+    let mut last = -1;
+    for node in nir::iter_cf_nodes(func_impl) {
+        let Some(block) = nir::as_block(node) else {
+            continue;
+        };
+        for instr in nir::iter_instrs(block) {
+            if instr.type_ != nir_instr_type_nir_instr_type_intrinsic {
+                continue;
+            }
+            let Some(intr) = nir::as_intrinsic(instr) else {
+                // INFALLIBLE: the type check above admits only intrinsic
+                // instructions, so as_intrinsic returns Some. Reject defensively.
+                continue;
+            };
+            if intr.intrinsic != nir_intrinsic_op_nir_intrinsic_store_output {
+                continue;
+            }
+            let Some(write_mask) = nir::intrinsic_write_mask(intr) else {
+                // The store_output row maps WRITE_MASK to a nonzero slot and a
+                // valid NIR write_mask is non-negative, so this reads Some. The
+                // continue rejects a negative const_index value defensively, the
+                // same shape count_constants uses.
+                continue;
+            };
+            if write_mask == 0 {
+                continue;
+            }
+            let tgt = fs_color_index(intr);
+            if tgt > last {
+                last = tgt;
+            }
+        }
+    }
+    last
+}
+
 /// Select a NIR shader into the semantic IR, ported from the C++ `select_nir`
 /// (`lg1xx_aco_isel.cpp:3716`). This is the walk skeleton: the entry checks,
 /// the single-block requirement, the pre-scans, the control-flow walk, the
-/// per-instruction dispatch and the `s_endpgm` terminator. The instruction
-/// bodies beyond the VS vertex fetch and the FS barycentric interpolation,
-/// the constant collection and its wiring into the walk, the textures, the
-/// exports, the ALU ops and the control flow land in later slices. Until they
-/// do, every instruction
-/// the dispatch does not accept is rejected with a [`Select`] reason, so a
-/// single-block shader whose instructions are all skips still selects into a
-/// program ending in `s_endpgm`.
+/// per-instruction dispatch and the `s_endpgm` terminator. The VS vertex fetch,
+/// the FS barycentric interpolation, the FS texture sampling and the exports
+/// have landed. The ALU ops and the control flow are later slices. Until they
+/// land, every instruction the dispatch does not accept is rejected with a
+/// [`Select`] reason, so a single-block shader whose instructions are all skips
+/// still selects into a program ending in `s_endpgm`.
 ///
 /// The `attr_src_formats` argument is the VS vertex-fetch format array the real
 /// isel reads, one `pipe_format` per attribute location. The attribute pre-scan
@@ -2220,6 +2471,14 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
     };
     c.cur_block = c.prog.add_block();
 
+    // T-EXP-DONE-LAST-MRT: pre-scan the highest enabled color output before any
+    // emit, the C++ :3748, ahead of the FS prologue. The knob off keeps the -1
+    // sentinel and the done/vm rules unchanged. The body is singular here, the
+    // multi-block rejection above runs first, so the top-level walk covers it.
+    if c.is_fs && exp_done_last_mrt() {
+        c.fs_last_mrt = fs_last_color_output(func_impl);
+    }
+
     // The FS prologues before the main walk, the C++ order: the WQM prologue
     // (:3791), the textured/interp prologue (:3826). They emit the whole-quad
     // exec save, m0 and the unit-0 SRD content load ahead of the interp, and set
@@ -2245,6 +2504,9 @@ pub fn select_nir(nir: &nir_shader, attr_src_formats: &[u32]) -> Result<Program,
         c.prescan_vtf(func_impl);
     }
     c.prescan_vs_attributes(func_impl, attr_src_formats);
+
+    // C++ :4068 pass 1: collect and materialize the constants before the walk.
+    c.constants_pass(func_impl)?;
 
     // C++ :4078 pass 2: walk the body's control-flow nodes.
     for node in nir::iter_cf_nodes(func_impl) {
@@ -2281,7 +2543,7 @@ fn select_cf_node(c: &mut Isel, node: &nir_cf_node) -> Result<(), Select> {
 /// copies and val-table registration in the control-flow slice (`:3256`,
 /// `:3458`, `:3423`), not the constant pass. The `load_const`, undef, deref
 /// and jump types emit nothing, constants materializing in the constant pass
-/// that the export slice wires into the walk.
+/// that the export slice wired into the walk.
 #[expect(
     non_upper_case_globals,
     reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ select_block switch cases (lg1xx_aco_isel.cpp:3264 to :3356), so the pattern names stay lowercase to match both"
@@ -2368,8 +2630,10 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
         nir_intrinsic_op_nir_intrinsic_load_input => c.emit_load_input(intr),
         // The FS barycentric interpolation (C++ :3278), emit_interp at :3279.
         nir_intrinsic_op_nir_intrinsic_load_interpolated_input => c.emit_interp(intr),
-        // store_output, load_uniform and terminate_if have emit functions that
-        // land with the export, uniform and compare slices.
+        // The store_output export (C++ :3274), emit_store_output.
+        nir_intrinsic_op_nir_intrinsic_store_output => c.emit_store_output(intr),
+        // load_uniform and terminate_if have emit functions that land with the
+        // uniform and compare slices.
         _ => Err(Select::UnsupportedIntrinsic(intr.intrinsic)),
     }
 }
@@ -2798,6 +3062,44 @@ fn fs_flat_mode() -> FsFlatMode {
     fs_flat_mode_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
 }
 
+/// The pure parse of the `LG1XX_VS_PSIZ_DROP` value, `None` when unset. The C++
+/// `lg1xx_vs_psiz_drop` (`:2181`) returns `v && v[0] && strcmp(v, "0") != 0`, the
+/// default-off whole-value shape, so unset, empty and "0" are off and any other
+/// value is on. When on, a VS point-size export (`VARYING_SLOT_PSIZ`) drops
+/// instead of rejecting. Bytes mirror the C++ `getenv` raw-byte read.
+#[must_use]
+fn vs_psiz_drop_from_value(raw: Option<&[u8]>) -> bool {
+    raw.is_some_and(|v| !v.is_empty() && v != b"0")
+}
+
+/// The VS point-size export drop policy, the C++ `lg1xx_vs_psiz_drop` (`:2181`).
+/// Default off. The `var_os` read hands the parse the raw bytes the C++ `getenv`
+/// sees, and the value semantics live in [`vs_psiz_drop_from_value`].
+fn vs_psiz_drop() -> bool {
+    let raw = std::env::var_os("LG1XX_VS_PSIZ_DROP");
+    vs_psiz_drop_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
+/// The pure parse of the `LG1XX_EXP_DONE_LAST_MRT` value, `None` when unset. The
+/// C++ `lg1xx_exp_done_last_mrt_on` (`:2213`) returns `v && v[0] &&
+/// strcmp(v, "0") != 0`, the default-off whole-value shape, so unset, empty and
+/// "0" are off and any other value is on. When on, the FS export done and vm land
+/// only on the highest enabled color output. Bytes mirror the C++ `getenv`
+/// raw-byte read.
+#[must_use]
+fn exp_done_last_mrt_from_value(raw: Option<&[u8]>) -> bool {
+    raw.is_some_and(|v| !v.is_empty() && v != b"0")
+}
+
+/// The FS export done/vm last-MRT policy, the C++
+/// `lg1xx_exp_done_last_mrt_on` (`:2213`). Default off. The `var_os` read hands
+/// the parse the raw bytes the C++ `getenv` sees, and the value semantics live in
+/// [`exp_done_last_mrt_from_value`].
+fn exp_done_last_mrt() -> bool {
+    let raw = std::env::var_os("LG1XX_EXP_DONE_LAST_MRT");
+    exp_done_last_mrt_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
+}
+
 /// Whether a raw environment value matches a lower-case target the way the C++
 /// `|0x20` byte trick does, the value must be exactly `target` long and every
 /// byte, OR'd with 0x20, must equal the target byte. The C++
@@ -2900,17 +3202,19 @@ fn wqm_prologue_cond_from_value(wqm_raw: Option<&[u8]>, ubo_fix: bool) -> bool {
 mod tests {
     use super::*;
     use crate::testutil::{
-        alu_fixture, alu_vec_fixture, block, entrypoint_shader, instr, intrinsic_fixture,
-        leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
-        load_interpolated_input_fixture, store_output_fixture, tex_coord_fixture, tex_fixture,
-        wire_empty, wire_forward,
+        alu_fixture, alu_vec_fixture, block, entrypoint_shader, entrypoint_shader_fs, instr,
+        intrinsic_fixture, leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
+        load_interpolated_input_fixture, store_output_fixture, store_output_fixture_with_location,
+        tex_coord_fixture, tex_fixture, wire_empty, wire_forward,
     };
     use lg1xx_nir_bindings::generated::{
-        nir_alu_instr, nir_alu_src, nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr,
-        nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_call,
-        nir_instr_type_nir_instr_type_deref, nir_instr_type_nir_instr_type_jump,
-        nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
-        nir_instr_type_nir_instr_type_undef, nir_intrinsic_op_nir_intrinsic_barrier,
+        gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
+        gl_varying_slot_VARYING_SLOT_VAR0, nir_alu_instr, nir_alu_src,
+        nir_cf_node_type_nir_cf_node_if, nir_if, nir_instr, nir_instr_type_nir_instr_type_alu,
+        nir_instr_type_nir_instr_type_call, nir_instr_type_nir_instr_type_deref,
+        nir_instr_type_nir_instr_type_jump, nir_instr_type_nir_instr_type_load_const,
+        nir_instr_type_nir_instr_type_phi, nir_instr_type_nir_instr_type_undef,
+        nir_intrinsic_op_nir_intrinsic_barrier,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_centroid,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_centroid,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_coord_pixel,
@@ -2919,6 +3223,7 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_pixel,
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
         nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
+        nir_intrinsic_op_nir_intrinsic_store_output,
         nir_intrinsic_op_nir_intrinsic_store_pixel_local, nir_op_nir_op_fadd, nir_op_nir_op_mov,
         nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
         nir_texop_nir_texop_txd,
@@ -4725,6 +5030,19 @@ mod tests {
     }
 
     #[test]
+    fn the_frag_result_constants_match_mesa() {
+        // Literal pins for the two shader_enums.h values the FS export path
+        // hand-copies, FRAG_RESULT_COLOR = 2 (gl_FragColor) and
+        // FRAG_RESULT_DATA0 = 4 (gl_FragData[0]), the bindgen allowlist does
+        // not carry them. The emit tests reference these same constants as
+        // fixture locations, so a value change would move the emission and the
+        // assertions together, and this literal pin is the only check that
+        // catches the drift.
+        assert_eq!(FRAG_RESULT_COLOR, 2);
+        assert_eq!(FRAG_RESULT_DATA0, 4);
+    }
+
+    #[test]
     fn is_inline_const_accepts_the_integer_range() {
         // The inline integer immediate range [-16, 64], the C++
         // `s >= -16 && s <= 64`, checked at both bounds and just outside them
@@ -6250,5 +6568,544 @@ mod tests {
         // regeneration would have to keep (RUST_PORT.md 6.2).
         assert_eq!(nir_op_nir_op_vec3 - nir_op_nir_op_vec2, 1);
         assert_eq!(nir_op_nir_op_vec4 - nir_op_nir_op_vec3, 1);
+    }
+
+    #[test]
+    fn vs_psiz_drop_from_value_matches_the_cpp_parse() {
+        // Unset, empty and "0" are off, anything else is on, mirroring the C++
+        // `v && v[0] && strcmp(v, "0") != 0` (lg1xx_aco_isel.cpp:2181). A parse
+        // that dropped the empty or "0" arm flips one of those assertions.
+        assert!(!vs_psiz_drop_from_value(None));
+        assert!(!vs_psiz_drop_from_value(Some(b"")));
+        assert!(!vs_psiz_drop_from_value(Some(b"0")));
+        assert!(vs_psiz_drop_from_value(Some(b"1")));
+        assert!(vs_psiz_drop_from_value(Some(b"01")));
+        assert!(vs_psiz_drop_from_value(Some(b"x")));
+    }
+
+    #[test]
+    fn exp_done_last_mrt_from_value_matches_the_cpp_parse() {
+        // The same whole-value default-off shape as the PSIZ drop knob, the C++
+        // `v && v[0] && strcmp(v, "0") != 0` (lg1xx_aco_isel.cpp:2213).
+        assert!(!exp_done_last_mrt_from_value(None));
+        assert!(!exp_done_last_mrt_from_value(Some(b"")));
+        assert!(!exp_done_last_mrt_from_value(Some(b"0")));
+        assert!(exp_done_last_mrt_from_value(Some(b"1")));
+        assert!(exp_done_last_mrt_from_value(Some(b"01")));
+        assert!(exp_done_last_mrt_from_value(Some(b"x")));
+    }
+
+    #[test]
+    fn fs_color_index_maps_color_and_data0_to_zero_and_datai_to_i() {
+        // FRAG_RESULT_COLOR and FRAG_RESULT_DATA0 give 0, DATAi gives i, and a
+        // location that is not a color output gives -1. Dropping the COLOR or
+        // DATA0 arm makes gl_FragColor (2) and gl_FragData[0] (4) read as -1,
+        // because neither location is greater than `FRAG_RESULT_DATA0`.
+        let idx = |loc: u32| {
+            let intr = store_output_fixture_with_location(0, 0, std::ptr::null_mut(), loc);
+            fs_color_index(intr)
+        };
+        assert_eq!(idx(FRAG_RESULT_COLOR), 0);
+        assert_eq!(idx(FRAG_RESULT_DATA0), 0);
+        assert_eq!(idx(FRAG_RESULT_DATA0 + 3), 3);
+        assert_eq!(idx(FRAG_RESULT_DATA0 + 7), 7);
+        assert_eq!(idx(0), -1);
+        assert_eq!(idx(3), -1);
+        assert_eq!(idx(FRAG_RESULT_DATA0 + 8), -1);
+    }
+
+    #[test]
+    fn fs_last_color_output_takes_the_max_ordinal_and_skips_zero_masks() {
+        // DATA2 (2) is wired before DATA0 (0), both with a write mask, so the
+        // max is 2 and a "last seen" assignment walks 2 then 0 and would
+        // surface 0. A DATA5 (5) store_output with a zero write mask is last
+        // and skipped, so reverting the zero-mask skip surfaces 5 here.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let so0 =
+            store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), FRAG_RESULT_DATA0);
+        let so2 = store_output_fixture_with_location(
+            0b1111,
+            0,
+            std::ptr::null_mut(),
+            FRAG_RESULT_DATA0 + 2,
+        );
+        let so5 = store_output_fixture_with_location(
+            0b0000,
+            0,
+            std::ptr::null_mut(),
+            FRAG_RESULT_DATA0 + 5,
+        );
+        wire_forward(
+            &mut b.instr_list,
+            &mut [
+                &mut so2.instr.node,
+                &mut so0.instr.node,
+                &mut so5.instr.node,
+            ],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        assert_eq!(fs_last_color_output(impl_), 2);
+    }
+
+    #[test]
+    fn fs_last_color_output_returns_minus_one_when_no_color_output_counts() {
+        // A single store_output with a zero write mask contributes nothing, so
+        // the highest enabled color output stays the -1 sentinel. Reverting the
+        // zero-mask skip surfaces 0 here.
+        let (_shader, impl_) = entrypoint_shader();
+        let b = block();
+        let so =
+            store_output_fixture_with_location(0b0000, 0, std::ptr::null_mut(), FRAG_RESULT_DATA0);
+        wire_forward(&mut b.instr_list, &mut [&mut so.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        assert_eq!(fs_last_color_output(impl_), -1);
+    }
+
+    #[test]
+    fn emit_store_output_fs_color_maps_to_tgt0_with_done_and_vm() {
+        // FRAG_RESULT_COLOR maps to MRT0, done and vm both set, en is the write
+        // mask, and the two written channels resolve while the other two stay
+        // None. Reverting the tgt mapping, the done/vm rule or the channel loop
+        // fails one of these assertions.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.consts.push(ConstEntry {
+            bits: 0xAAAA_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 0xBBBB_0000,
+            vgpr: 1,
+            uses: 1,
+        });
+        let lc = load_const_fixture(&[0xAAAA_0000, 0xBBBB_0000]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(0b0011, 0, value_def, FRAG_RESULT_COLOR);
+        c.emit_store_output(intr)
+            .expect("a resolvable FS color export emits");
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::Exp);
+        assert_eq!(ins.aux[0], 0);
+        assert_eq!(ins.aux[1], 0b0011);
+        assert_eq!(ins.aux[2], 1);
+        assert_eq!(ins.aux[3], 1);
+        assert_eq!(
+            ins.src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins.src[1],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins.src[2], Operand::None);
+        assert_eq!(ins.src[3], Operand::None);
+    }
+
+    #[test]
+    fn emit_store_output_fs_datai_maps_to_the_mrt_ordinal() {
+        // FRAG_RESULT_DATA2 (DATA0 + 2) maps to MRT2, and done and vm stay 0
+        // because the target is neither 0 nor 12. Reverting the `loc - DATA0`
+        // subtraction to a fixed 0 fails the tgt assertion.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.consts.push(ConstEntry {
+            bits: 0xCCCC_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        let lc = load_const_fixture(&[0xCCCC_0000]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(0b0001, 0, value_def, FRAG_RESULT_DATA0 + 2);
+        c.emit_store_output(intr)
+            .expect("a resolvable FS export emits");
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.opcode, Opcode::Exp);
+        assert_eq!(ins.aux[0], 2);
+        assert_eq!(ins.aux[1], 0b0001);
+        assert_eq!(ins.aux[2], 0);
+        assert_eq!(ins.aux[3], 0);
+    }
+
+    #[test]
+    fn emit_store_output_last_mrt_puts_done_and_vm_on_the_last_target_only() {
+        // With fs_last_mrt 2, only the EXP whose target is 2 gets done and vm,
+        // the tgt 0 export gets neither. Reverting the last-MRT branch to the
+        // fixed rule puts done on tgt 0 and fails both pairs of assertions.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.fs_last_mrt = 2;
+        c.consts.push(ConstEntry {
+            bits: 0x1000_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 0x2000_0000,
+            vgpr: 1,
+            uses: 1,
+        });
+        let lc0 = load_const_fixture(&[0x1000_0000]);
+        let def0 = std::ptr::from_mut(&mut lc0.def);
+        let intr0 = store_output_fixture_with_location(0b0001, 0, def0, FRAG_RESULT_COLOR);
+        c.emit_store_output(intr0).expect("the tgt 0 export emits");
+        let lc2 = load_const_fixture(&[0x2000_0000]);
+        let def2 = std::ptr::from_mut(&mut lc2.def);
+        let intr2 = store_output_fixture_with_location(0b0001, 0, def2, FRAG_RESULT_DATA0 + 2);
+        c.emit_store_output(intr2).expect("the tgt 2 export emits");
+        let ins0 = &c.prog.blocks[0].instructions[0];
+        let ins2 = &c.prog.blocks[0].instructions[1];
+        assert_eq!(ins0.aux[0], 0);
+        assert_eq!(ins0.aux[2], 0);
+        assert_eq!(ins0.aux[3], 0);
+        assert_eq!(ins2.aux[0], 2);
+        assert_eq!(ins2.aux[2], 1);
+        assert_eq!(ins2.aux[3], 1);
+    }
+
+    #[test]
+    fn emit_store_output_vs_pos_maps_to_tgt12_with_a_trailing_waitcnt() {
+        // VARYING_SLOT_POS maps to EXP target 12, done is set (tgt 12), vm is
+        // not (tgt is not 0), and a VS POS0 export appends an s_waitcnt with
+        // aux 0 after the EXP. Reverting the waitcnt or the tgt mapping fails.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.consts.push(ConstEntry {
+            bits: 0x1111_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        let lc = load_const_fixture(&[0x1111_0000]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(
+            0b0001,
+            0,
+            value_def,
+            gl_varying_slot_VARYING_SLOT_POS,
+        );
+        c.emit_store_output(intr).expect("a VS POS export emits");
+        let exp = &c.prog.blocks[0].instructions[0];
+        assert_eq!(exp.opcode, Opcode::Exp);
+        assert_eq!(exp.aux[0], 12);
+        assert_eq!(exp.aux[1], 0b0001);
+        assert_eq!(exp.aux[2], 1);
+        assert_eq!(exp.aux[3], 0);
+        let wc = &c.prog.blocks[0].instructions[1];
+        assert_eq!(wc.opcode, Opcode::SWaitcnt);
+        assert_eq!(wc.aux[0], 0);
+    }
+
+    #[test]
+    fn emit_store_output_vs_vari_maps_to_param_with_en_0xf_and_padding() {
+        // VARYING_SLOT_VAR1 maps to EXP target 33, a VS param export, so en is
+        // 0xF and the two unwritten src slots are padded with the last valid
+        // source. Reverting the padding leaves src 2 and 3 None, reverting en
+        // to the write mask surfaces 0b0011.
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        c.consts.push(ConstEntry {
+            bits: 0x2222_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 0x3333_0000,
+            vgpr: 1,
+            uses: 1,
+        });
+        let lc = load_const_fixture(&[0x2222_0000, 0x3333_0000]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(
+            0b0011,
+            0,
+            value_def,
+            gl_varying_slot_VARYING_SLOT_VAR0 + 1,
+        );
+        c.emit_store_output(intr).expect("a VS VAR export emits");
+        let exp = &c.prog.blocks[0].instructions[0];
+        assert_eq!(exp.opcode, Opcode::Exp);
+        assert_eq!(exp.aux[0], 33);
+        assert_eq!(exp.aux[1], 0xF);
+        assert_eq!(exp.aux[2], 0);
+        assert_eq!(exp.aux[3], 0);
+        assert_eq!(
+            exp.src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            exp.src[1],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(exp.src[2], exp.src[1]);
+        assert_eq!(exp.src[3], exp.src[1]);
+    }
+
+    #[test]
+    fn emit_store_output_vs_psiz_drops_under_the_knob_and_rejects_without_it() {
+        // Without LG1XX_VS_PSIZ_DROP a VS point-size export rejects with
+        // UnsupportedIntrinsic, the C++ return false. With the knob on it drops,
+        // Ok and no EXP. The knob is process-global, so this test holds
+        // ENV_KNOB_LOCK across the set and remove. Reverting the drop arm to the
+        // reject fails the Ok assertion, reverting the reject fails the Err one.
+        let _lock = lock_env_knobs();
+        let lc = load_const_fixture(&[0x0]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let mut c = ctx_with_block();
+        c.is_fs = false;
+        let intr = store_output_fixture_with_location(
+            0b1111,
+            0,
+            value_def,
+            gl_varying_slot_VARYING_SLOT_PSIZ,
+        );
+        assert_eq!(
+            c.emit_store_output(intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_store_output
+            ))
+        );
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the other knob tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_VS_PSIZ_DROP", "1");
+        }
+        let mut c2 = ctx_with_block();
+        c2.is_fs = false;
+        let intr2 = store_output_fixture_with_location(
+            0b1111,
+            0,
+            value_def,
+            gl_varying_slot_VARYING_SLOT_PSIZ,
+        );
+        c2.emit_store_output(intr2)
+            .expect("the knob drops the PSIZ export");
+        assert_eq!(c2.prog.blocks[0].instructions.len(), 0);
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_VS_PSIZ_DROP");
+        }
+    }
+
+    #[test]
+    fn emit_store_output_en_shifts_the_write_mask_by_the_component() {
+        // A packed varying whose value starts at component 1 writes EXP
+        // src[ch + comp], and en is the write mask shifted by the component,
+        // (0b0111 << 1) & 0xF = 0b1110. Reverting the shift to the bare write
+        // mask surfaces 0b0111, reverting the slot offset puts the channels at
+        // src 0..2.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        c.consts.push(ConstEntry {
+            bits: 0x4100_0000,
+            vgpr: 0,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 0x4200_0000,
+            vgpr: 1,
+            uses: 1,
+        });
+        c.consts.push(ConstEntry {
+            bits: 0x4300_0000,
+            vgpr: 2,
+            uses: 1,
+        });
+        let lc = load_const_fixture(&[0x4100_0000, 0x4200_0000, 0x4300_0000, 0x0]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(0b0111, 1, value_def, FRAG_RESULT_COLOR);
+        c.emit_store_output(intr).expect("a packed FS export emits");
+        let ins = &c.prog.blocks[0].instructions[0];
+        assert_eq!(ins.aux[1], 0b1110);
+        assert_eq!(ins.src[0], Operand::None);
+        assert_eq!(
+            ins.src[1],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins.src[2],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins.src[3],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_store_output_rejects_a_component_offset_that_overflows_the_exp() {
+        // Channel 0 with component 4 puts the value at src[4], past the 4-slot
+        // EXP, so the `ch + comp >= 4` guard rejects. Removing the guard lets
+        // the loop index src out of bounds and panic instead of returning the
+        // Err this test asserts.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let lc = load_const_fixture(&[0x0]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let intr = store_output_fixture_with_location(0b0001, 4, value_def, FRAG_RESULT_COLOR);
+        assert_eq!(
+            c.emit_store_output(intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_store_output
+            ))
+        );
+    }
+
+    #[test]
+    fn emit_store_output_rejects_a_null_value_source() {
+        // src[0].ssa null, the C++ trusts it non-null and would crash on the
+        // resolve, this rejects with UnsupportedIntrinsic before appending the
+        // EXP. The empty block assertion pins that nothing is emitted.
+        let mut c = ctx_with_block();
+        c.is_fs = true;
+        let intr =
+            store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), FRAG_RESULT_COLOR);
+        assert_eq!(
+            c.emit_store_output(intr),
+            Err(Select::UnsupportedIntrinsic(
+                nir_intrinsic_op_nir_intrinsic_store_output
+            ))
+        );
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn select_nir_materializes_a_store_output_constant_before_the_exp() {
+        // The constant pass (pass 1) runs before the walk, so a store_output
+        // load_const value materializes ahead of the EXP rather than on demand
+        // after it. Reverting the wiring to on-demand materialization appends
+        // the move after the EXP and fails the order assertion.
+        let (shader, impl_) = entrypoint_shader();
+        let b = block();
+        let lc = load_const_fixture(&[0x5555_0000]);
+        let value_def = std::ptr::from_mut(&mut lc.def);
+        let so = store_output_fixture_with_location(
+            0b0001,
+            0,
+            value_def,
+            gl_varying_slot_VARYING_SLOT_VAR0,
+        );
+        wire_forward(&mut b.instr_list, &mut [&mut so.instr.node]);
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let prog = select_nir(shader, &[]).expect("a VS store_output with a constant selects");
+        let block0 = &prog.blocks[0];
+        let exp_index = block0
+            .instructions
+            .iter()
+            .position(|i| i.opcode == Opcode::Exp)
+            .expect("the walk emits the EXP");
+        let mov_index = block0
+            .instructions
+            .iter()
+            .position(|i| i.opcode == Opcode::VMovB32)
+            .expect("the constant pass materializes the constant");
+        assert!(
+            mov_index < exp_index,
+            "the constant move must precede the EXP"
+        );
+    }
+
+    #[test]
+    fn constants_pass_maps_vgpr_exhaustion_to_register_exhausted() {
+        // Seed the VGPR cap so materialize_constants cannot allocate, the C++
+        // false return becomes the RegisterExhausted reject that select_nir
+        // propagates. Reverting the mapping to a different variant or dropping
+        // it fails the assertion.
+        let (_shader, impl_) = entrypoint_shader();
+        wire_empty(&mut impl_.body);
+        let mut c = ctx_with_block();
+        c.next_vgpr = MAX_VIRTUAL_REGS;
+        c.consts.push(ConstEntry {
+            bits: 5,
+            vgpr: 0,
+            uses: 1,
+        });
+        assert_eq!(c.constants_pass(impl_), Err(Select::RegisterExhausted));
+    }
+
+    #[test]
+    fn select_nir_last_mrt_prescan_puts_done_and_vm_on_the_highest_color_output() {
+        // With LG1XX_EXP_DONE_LAST_MRT on, select_nir pre-scans the highest
+        // enabled color output and sets fs_last_mrt, so the EXP done and vm land
+        // only on the EXP whose target equals it. The DATA0 export (tgt 0) gets
+        // neither, the DATA0+2 export (tgt 2) gets both. Reverting the prescan
+        // wiring leaves fs_last_mrt at -1, the fixed rule puts done and vm on the
+        // tgt 0 export instead, and both pairs of assertions fail.
+        let _lock = lock_env_knobs();
+        // SAFETY: the key and value are 'static strs. ENV_KNOB_LOCK serializes
+        // this mutation against the other knob tests, and this pure-Rust test
+        // process reaches the environment only through std::env.
+        unsafe {
+            std::env::set_var("LG1XX_EXP_DONE_LAST_MRT", "1");
+        }
+        let (shader, impl_) = entrypoint_shader_fs();
+        let b = block();
+        let lc0 = load_const_fixture(&[0x1000_0000]);
+        let def0 = std::ptr::from_mut(&mut lc0.def);
+        let so0 = store_output_fixture_with_location(0b0001, 0, def0, FRAG_RESULT_DATA0);
+        let lc2 = load_const_fixture(&[0x2000_0000]);
+        let def2 = std::ptr::from_mut(&mut lc2.def);
+        let so2 = store_output_fixture_with_location(0b0001, 0, def2, FRAG_RESULT_DATA0 + 2);
+        wire_forward(
+            &mut b.instr_list,
+            &mut [&mut so0.instr.node, &mut so2.instr.node],
+        );
+        wire_forward(&mut impl_.body, &mut [&mut b.cf_node.node]);
+        let prog = select_nir(shader, &[]).expect("an FS shader with two exports selects");
+        let block0 = &prog.blocks[0];
+        let exp_count = block0
+            .instructions
+            .iter()
+            .filter(|i| i.opcode == Opcode::Exp)
+            .count();
+        assert_eq!(exp_count, 2, "the walk emits both EXPs");
+        let exp0 = block0
+            .instructions
+            .iter()
+            .find(|i| i.opcode == Opcode::Exp && i.aux[0] == 0)
+            .expect("the tgt 0 EXP");
+        let exp2 = block0
+            .instructions
+            .iter()
+            .find(|i| i.opcode == Opcode::Exp && i.aux[0] == 2)
+            .expect("the tgt 2 EXP");
+        assert_eq!(
+            (exp0.aux[2], exp0.aux[3]),
+            (0, 0),
+            "tgt 0 is not the last MRT, so no done and no vm"
+        );
+        assert_eq!(
+            (exp2.aux[2], exp2.aux[3]),
+            (1, 1),
+            "tgt 2 is the last MRT, so done and vm"
+        );
+        // SAFETY: the key is a 'static str, the lock still guards the window,
+        // and the std::env-only reasoning of the set_var above applies.
+        unsafe {
+            std::env::remove_var("LG1XX_EXP_DONE_LAST_MRT");
+        }
     }
 }

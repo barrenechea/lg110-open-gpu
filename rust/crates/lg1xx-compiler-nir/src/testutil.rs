@@ -14,7 +14,8 @@
 //! fixtures never write them because nothing under test reads them.
 
 use lg1xx_nir_bindings::generated::{
-    exec_list, exec_node, nir_alu_instr, nir_alu_src, nir_block,
+    exec_list, exec_node, mesa_shader_stage, mesa_shader_stage_MESA_SHADER_FRAGMENT,
+    mesa_shader_stage_MESA_SHADER_VERTEX, nir_alu_instr, nir_alu_src, nir_block,
     nir_cf_node_type_nir_cf_node_block, nir_const_value, nir_def, nir_function, nir_function_impl,
     nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
@@ -62,11 +63,15 @@ pub(crate) fn wire_empty(list: &mut exec_list) {
     list.head_sentinel.next = std::ptr::from_mut(&mut list.tail_sentinel);
 }
 
-/// A shader with one entrypoint function and its impl, the functions list wired
-/// forward-only. Returns the shader and the impl, whose body the caller wires
-/// (empty, one block, or more).
-pub(crate) fn entrypoint_shader() -> (&'static nir_shader, &'static mut nir_function_impl) {
-    let shader = leak_with(|_: &mut nir_shader| {});
+/// Leaks a fresh entrypoint shader, function and impl at the given stage and
+/// wires the shader's functions list forward-only, the caller wires the impl
+/// body.
+fn leak_entrypoint(
+    stage: mesa_shader_stage,
+) -> (&'static nir_shader, &'static mut nir_function_impl) {
+    let shader = leak_with(|s: &mut nir_shader| {
+        s.info.set_stage(stage);
+    });
     let func = leak_with(|f: &mut nir_function| {
         f.is_entrypoint = true;
     });
@@ -74,6 +79,20 @@ pub(crate) fn entrypoint_shader() -> (&'static nir_shader, &'static mut nir_func
     func.impl_ = std::ptr::from_mut(impl_);
     wire_forward(&mut shader.functions, &mut [&mut func.node]);
     (shader, impl_)
+}
+
+/// A shader with one entrypoint function and its impl, the functions list wired
+/// forward-only. Returns the shader and the impl, whose body the caller wires
+/// (empty, one block, or more).
+pub(crate) fn entrypoint_shader() -> (&'static nir_shader, &'static mut nir_function_impl) {
+    leak_entrypoint(mesa_shader_stage_MESA_SHADER_VERTEX)
+}
+
+/// An entrypoint fragment shader, the same shape as [`entrypoint_shader`] with
+/// `info.stage` set to `MESA_SHADER_FRAGMENT`, so `select_nir` reads `is_fs`.
+/// Returns the shader and the impl, whose body the caller wires.
+pub(crate) fn entrypoint_shader_fs() -> (&'static nir_shader, &'static mut nir_function_impl) {
+    leak_entrypoint(mesa_shader_stage_MESA_SHADER_FRAGMENT)
 }
 
 /// An empty block, its `cf_node` type set to block, its `instr_list` zeroed.
@@ -231,17 +250,35 @@ pub(crate) fn alu_vec_fixture(
 /// mask and `const_index[3]` the component, the slots the generated `index_map`
 /// maps `NIR_INTRINSIC_WRITE_MASK` and `NIR_INTRINSIC_COMPONENT` to, and
 /// `src[0].ssa` the value def. `store_output` carries two sources, only
-/// `src[0]` is read, and the fixture leaves `src[1]` zeroed.
+/// `src[0]` is read, and the fixture leaves `src[1]` zeroed. The `io_semantics`
+/// location word stays zero, use [`store_output_fixture_with_location`] to set it.
 pub(crate) fn store_output_fixture(
     write_mask: u32,
     component: u32,
     value_def: *mut nir_def,
+) -> &'static mut nir_intrinsic_instr {
+    store_output_fixture_with_location(write_mask, component, value_def, 0)
+}
+
+/// A `store_output` fixture that also writes `const_index[5]`, the `io_semantics`
+/// location word, the slot the generated `index_map` maps
+/// `NIR_INTRINSIC_IO_SEMANTICS` (flag 47) to, 1-based slot 6. The export path
+/// reads the semantic location (`gl_frag_result` or `gl_varying_slot`) from the low
+/// 7 bits of this word through `intrinsic_io_semantics_location`. The layout is
+/// otherwise identical to [`store_output_fixture`], the two share one body so a
+/// slot change lands in one place.
+pub(crate) fn store_output_fixture_with_location(
+    write_mask: u32,
+    component: u32,
+    value_def: *mut nir_def,
+    location: u32,
 ) -> &'static mut nir_intrinsic_instr {
     leak_with_tail(2, |p: &mut nir_intrinsic_instr, tail: &mut [nir_src]| {
         p.instr.type_ = nir_instr_type_nir_instr_type_intrinsic;
         p.intrinsic = nir_intrinsic_op_nir_intrinsic_store_output;
         p.const_index[2] = i32::try_from(write_mask).expect("the test write mask fits an i32");
         p.const_index[3] = i32::try_from(component).expect("the test component fits an i32");
+        p.const_index[5] = i32::try_from(location).expect("the test location fits an i32");
         tail[0].ssa = value_def;
     })
 }
