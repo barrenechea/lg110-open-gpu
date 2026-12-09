@@ -29,7 +29,7 @@
 use std::marker::PhantomData;
 
 use lg1xx_nir_bindings::generated::{
-    exec_list, exec_node, nir_alu_instr, nir_block, nir_cf_node,
+    exec_list, exec_node, list_head, nir_alu_instr, nir_block, nir_cf_node,
     nir_cf_node_type_nir_cf_node_block, nir_def, nir_deref_instr, nir_function, nir_function_impl,
     nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_load_const,
@@ -276,13 +276,15 @@ pub(crate) fn intrinsic_io_semantics_location(intr: &nir_intrinsic_instr) -> Opt
 
 /// The value source def of an intrinsic, `intr->src[0].ssa`, or `None` when
 /// `src[0].ssa` is null. It reads one `nir_src`, so the intrinsic must carry at
-/// least one source. The only caller reads it for `store_output`, which always
-/// carries a value source. The C++ reads `src[0].ssa` unchecked and trusts it
-/// non-null (`lg1xx_aco_isel.cpp:2902`), this rejects the null.
+/// least one source. The callers read it for `store_output`, which always
+/// carries a value source, and for `terminate_if`, whose `src[0]` is the discard
+/// condition. The C++ reads `src[0].ssa` unchecked and trusts it non-null
+/// (`lg1xx_aco_isel.cpp:2902`, `:3324`), this rejects the null.
 pub(crate) fn intrinsic_src0_def(intr: &nir_intrinsic_instr) -> Option<&nir_def> {
     // SAFETY: as_slice(1) reads one nir_src from the flexible source array at
-    // the struct's src offset. The caller reads it only for store_output, which
-    // always carries a value source, so the element is within the allocation.
+    // the struct's src offset. The callers read it for store_output and
+    // terminate_if, both of which always carry at least a value source, so the
+    // element is within the allocation.
     let src0 = unsafe { intr.src.as_slice(1) }.first()?;
     // SAFETY: src0.ssa is either NULL, which as_ref yields None for, or a
     // pointer to the value def the shader owns for as long as intr.
@@ -326,6 +328,101 @@ pub(crate) fn as_block(node: &nir_cf_node) -> Option<&nir_block> {
     }
 }
 
+/// The byte offset of [`nir_src::use_link`], the field that links a `nir_src`
+/// into its def's use list. Container recovery in [`iter_uses`] subtracts it
+/// from a list-node address to reach the `nir_src`.
+const NIR_SRC_USE_LINK_OFFSET: usize = std::mem::offset_of!(nir_src, use_link);
+
+/// The low bit of [`nir_src::_parent`] that tags an `nir_if` parent,
+/// `NIR_SRC_PARENT_IS_IF` (`nir.h:1146`). The remaining bits are the parent
+/// pointer, an instruction or an if.
+const NIR_SRC_PARENT_IS_IF: usize = 0x1;
+
+/// Iterate the non-if `nir_src` uses of a def, the `nir_foreach_use` walk
+/// (`nir.h:1212`). The use list is a kernel `list_head` circular list whose
+/// elements are the `nir_src` embedded in each using instruction, linked through
+/// `nir_src::use_link`. A use whose `_parent` is tagged as an `nir_if` is an
+/// if-statement condition rather than an instruction source, and
+/// `nir_foreach_use` skips it, so this iterator skips it too. A zeroed or empty
+/// use list yields nothing. The underlying walk is `list_for_each_entry` over
+/// `def->uses`, which `nir_foreach_use` runs before adding its if-tag filter.
+pub(crate) fn iter_uses(def: &nir_def) -> UseIter<'_> {
+    UseIter {
+        def,
+        next: def.uses.next,
+    }
+}
+
+/// The use-list iterator behind [`iter_uses`]. It holds the def the use list
+/// belongs to, so the recovered `nir_src` references carry that lifetime.
+pub(crate) struct UseIter<'a> {
+    def: &'a nir_def,
+    next: *mut list_head,
+}
+
+impl<'a> Iterator for UseIter<'a> {
+    type Item = &'a nir_src;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let head = std::ptr::from_ref(&self.def.uses);
+        while !self.next.is_null() && !std::ptr::eq(self.next, head) {
+            let node = self.next;
+            // SAFETY: node addresses a use_link inside a well-formed use list
+            // owned by the shader, so reading its next pointer yields the next
+            // node or the head sentinel.
+            self.next = unsafe { (*node).next };
+            // SAFETY: node addresses a nir_src::use_link inside a well-formed use
+            // list owned by the shader, so subtracting NIR_SRC_USE_LINK_OFFSET
+            // recovers the nir_src base, within the nir_src the shader owns for
+            // as long as self.def, which outlives this iterator. The cast to
+            // nir_src is safe pointer arithmetic on that address.
+            let src_ptr: *const nir_src =
+                unsafe { node.byte_sub(NIR_SRC_USE_LINK_OFFSET).cast::<nir_src>() };
+            // SAFETY: src_ptr is the nir_src base recovered above, inside a
+            // nir_src the shader owns for as long as self.def, so this
+            // dereference yields a valid reference that carries the def's
+            // lifetime.
+            let src: &'a nir_src = unsafe { &*src_ptr };
+            if !src_is_if(src) {
+                return Some(src);
+            }
+        }
+        None
+    }
+}
+
+/// Whether a `nir_src` use is tagged as an `nir_if` parent, the `nir_src_is_if`
+/// check (`nir.h:1150`). The `_parent` low bit is the tag, set for an if, clear
+/// for an instruction.
+#[must_use]
+pub(crate) fn src_is_if(src: &nir_src) -> bool {
+    src._parent & NIR_SRC_PARENT_IS_IF != 0
+}
+
+/// The instruction a `nir_src` use belongs to, the `nir_src_use_instr` read
+/// (`nir.h:1156`). The `_parent` holds the using instruction's pointer when the
+/// use is not an `nir_if`, the low tag bit clear, so this recovers it and returns
+/// `None` for an if-tagged use, whose parent is an `nir_if`, not an instruction.
+#[must_use]
+pub(crate) fn src_use_instr(src: &nir_src) -> Option<&nir_instr> {
+    if src_is_if(src) {
+        return None;
+    }
+    // The _parent is the using instruction's address stored as a uintptr_t.
+    // Turning an integer back into a pointer has no try_from counterpart, so
+    // this is the one as-cast the nir_src_use_instr port needs, and the
+    // workspace denies as conversions, so it carries an expect for it.
+    #[expect(
+        clippy::as_conversions,
+        reason = "nir_src::_parent stores the using nir_instr address as a uintptr_t and a pointer recovery has no try_from counterpart, so this single as-cast is the faithful nir_src_use_instr read"
+    )]
+    let instr_ptr = src._parent as *mut nir_instr;
+    // SAFETY: src is not if-tagged (checked above), so _parent is the using
+    // instruction's address, a valid nir_instr the shader owns for as long as
+    // src.
+    unsafe { instr_ptr.as_ref() }
+}
+
 /// Cast `instr` to `T` when its `type_` is `want`, else `None`. The C++
 /// `nir_instr_as_*` helpers are unchecked casts guarded by the caller. This
 /// checks the type so the cast never runs on the wrong layout. `T` always
@@ -344,16 +441,16 @@ fn cast_if<T>(instr: &nir_instr, want: nir_instr_type) -> Option<&T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_io_semantics_location,
-        intrinsic_src0_def, intrinsic_write_mask,
+        NIR_SRC_PARENT_IS_IF, intrinsic_base, intrinsic_component, intrinsic_index,
+        intrinsic_io_semantics_location, intrinsic_src0_def, intrinsic_write_mask, iter_uses,
     };
     use crate::testutil::{
-        load_const_fixture, load_input_fixture, store_output_fixture,
-        store_output_fixture_with_location,
+        alu_vec_fixture, intrinsic_src_ref, load_const_fixture, load_input_fixture,
+        store_output_fixture, store_output_fixture_with_location, terminate_if_fixture, wire_uses,
     };
     use lg1xx_nir_bindings::generated::{
         nir_intrinsic_index_flag_NIR_INTRINSIC_ENABLED_CHANNELS,
-        nir_intrinsic_op_nir_intrinsic_store_output,
+        nir_intrinsic_op_nir_intrinsic_store_output, nir_op_nir_op_flt,
     };
     use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
@@ -456,5 +553,35 @@ mod tests {
         assert_eq!(row[10], 4);
         assert_eq!(row[47], 6);
         assert_eq!(row[2], 0);
+    }
+
+    #[test]
+    fn iter_uses_skips_an_if_tagged_use() {
+        // iter_uses mirrors nir_foreach_use, which filters an if-tagged use with
+        // `if (!nir_src_is_if(src))` (nir.h:1212), so a use whose _parent low bit
+        // is set never reaches the caller. This pins the skip the control-flow
+        // slice relies on, an if-statement condition is not an instruction use,
+        // so sole_cond_consumer must not count it. The tag bit is all iter_uses
+        // reads, the parent is a terminate_if here only to carry a real nir_src.
+        // Reverting the skip yields the if-tagged use and fails this.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let ti = terminate_if_fixture(std::ptr::from_mut(&mut cmp.def));
+        let src = intrinsic_src_ref(ti, 0);
+        // Tag the condition use as an nir_if parent, the low bit set, the tag
+        // nir_src_set_use_if records, not the instruction tag nir_src_set_use_instr
+        // records.
+        src._parent |= NIR_SRC_PARENT_IS_IF;
+        wire_uses(&mut cmp.def, &mut [src]);
+        // The only use is if-tagged, iter_uses skips it and yields nothing.
+        assert!(iter_uses(&cmp.def).next().is_none());
     }
 }

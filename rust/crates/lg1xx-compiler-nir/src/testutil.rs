@@ -2,19 +2,22 @@
 //!
 //! Real NIR is built through ralloc and the NIR builder, neither of which the
 //! cargo tests link, so the tests hand-build the `repr(C)` binding structs and
-//! wire the `exec_list` linked lists over the frozen layouts. That is possible
-//! because the `exec_node` is the first field of every container the walk
-//! traverses. The fixtures leak their heap nodes, which is sound for the test
+//! wire the linked lists over the frozen layouts. That is possible because the
+//! `exec_node` is the first field of every `exec_list` container and the
+//! use-list walk recovers each `nir_src` from `use_link` at its pinned offset.
+//! The fixtures leak their heap nodes, which is sound for the test
 //! process lifetime. See the `nir` module docs for the `exec_list` convention.
 //!
 //! The wiring is forward-only: the walk under test (`ExecListIter`,
-//! `body_is_empty`, `body_is_singular`) reads only `next` pointers, so the
-//! fixtures set the forward chain and the tail sentinel. The C++
+//! `body_is_empty`, `body_is_singular`, and the `nir::iter_uses` use-list walk)
+//! reads only `next` pointers, so the fixtures set the forward chain and the
+//! tail sentinel. The `exec_list` fixtures wire `exec_list` linked lists and the
+//! use-list fixtures wire a `nir_def.uses` `list_head` list. The C++
 //! `exec_list_push_tail` also sets the `prev` pointers to real nodes, and the
 //! fixtures never write them because nothing under test reads them.
 
 use lg1xx_nir_bindings::generated::{
-    exec_list, exec_node, mesa_shader_stage, mesa_shader_stage_MESA_SHADER_FRAGMENT,
+    exec_list, exec_node, list_head, mesa_shader_stage, mesa_shader_stage_MESA_SHADER_FRAGMENT,
     mesa_shader_stage_MESA_SHADER_VERTEX, nir_alu_instr, nir_alu_src, nir_block,
     nir_cf_node_type_nir_cf_node_block, nir_const_value, nir_def, nir_function, nir_function_impl,
     nir_instr, nir_instr_type, nir_instr_type_nir_instr_type_alu,
@@ -23,8 +26,8 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
     nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_store_output,
-    nir_load_const_instr, nir_op, nir_shader, nir_src, nir_tex_instr, nir_tex_src,
-    nir_tex_src_type_nir_tex_src_coord, nir_texop,
+    nir_intrinsic_op_nir_intrinsic_terminate_if, nir_load_const_instr, nir_op, nir_shader, nir_src,
+    nir_tex_instr, nir_tex_src, nir_tex_src_type_nir_tex_src_coord, nir_texop,
 };
 
 /// Leak a default-constructed `T` after running `f` over it, and return a
@@ -339,4 +342,111 @@ pub(crate) fn load_uniform_fixture(
         p.const_index[1] = i32::try_from(base).expect("the test base fits an i32");
         tail[0].ssa = offset_def;
     })
+}
+
+/// The address of an instruction as the `uintptr_t` a `nir_src::_parent`
+/// stores, the parent NIR records with `nir_src_set_use_instr`
+/// (`nir.h:1186`). NIR stores the using instruction or if pointer here with the
+/// low bit as the if tag, so for an instruction parent this is the raw address
+/// with the tag bit clear, which `nir_src_is_if` reads as false. The
+/// pointer-to-integer conversion has no `try_from` counterpart, so this is the
+/// one `as`-cast the use-list wiring needs, and the workspace denies `as`
+/// conversions, so it carries an expect for it.
+#[must_use]
+pub(crate) fn instr_parent(addr: *mut nir_instr) -> usize {
+    #[expect(
+        clippy::as_conversions,
+        reason = "nir_src::_parent stores the using nir_instr address as a uintptr_t (nir.h nir_src_set_use_instr), and a pointer-to-integer conversion has no try_from counterpart, so this single as-cast is the faithful parent store"
+    )]
+    let parent = addr as usize;
+    parent
+}
+
+/// A `nir_intrinsic_instr` for `terminate_if` whose `src[0]` carries the
+/// discard condition def, the shape a `terminate_if` carries: one source, the
+/// condition. The fixture sets `src[0].ssa` to `cond_def` and `src[0]._parent`
+/// to the intrinsic's own address, the parent NIR records with
+/// `nir_src_set_use_instr`, so `nir_src_use_instr` recovers this instruction
+/// from the condition's use list. The source array holds one `nir_src`.
+pub(crate) fn terminate_if_fixture(cond_def: *mut nir_def) -> &'static mut nir_intrinsic_instr {
+    leak_with_tail(1, |p: &mut nir_intrinsic_instr, tail: &mut [nir_src]| {
+        p.instr.type_ = nir_instr_type_nir_instr_type_intrinsic;
+        p.intrinsic = nir_intrinsic_op_nir_intrinsic_terminate_if;
+        tail[0].ssa = cond_def;
+        // The _parent is this intrinsic's own address, the instruction the
+        // condition's use belongs to. nir_instr sits at the struct base, so the
+        // cast to nir_instr is a pointer cast, not an as-conversion.
+        tail[0]._parent = instr_parent(std::ptr::from_mut(p).cast::<nir_instr>());
+    })
+}
+
+/// Wire a def's use list (`nir_def.uses`, a kernel `list_head` circular list)
+/// over the using `nir_src` objects in `uses`, the shape `nir_foreach_use`
+/// (`nir.h:1212`) reads. Each use's `use_link` chains into the def's circular
+/// list, the last use linking back to the def sentinel, the shape the C++
+/// `list_addtail` builds. The walk under test (`nir::iter_uses`) reads only
+/// `next` pointers, so this wires the forward chain and the closing link. The
+/// `_parent` and `ssa` fields of each use belong to the fixture that created
+/// the using instruction, not to this wiring. The raw-pointer writes below keep
+/// the list links alive across the loop without overlapping borrows of `uses`.
+///
+/// # Panics
+///
+/// Panics when `uses` is empty, since an empty use list needs no wiring and the
+/// caller leaves the def zeroed for the walk to yield nothing.
+pub(crate) fn wire_uses(def: &mut nir_def, uses: &mut [&mut nir_src]) {
+    assert!(!uses.is_empty(), "an empty use list needs no wiring");
+    // The use_link addresses, as raw pointers, so the wiring below writes the
+    // next links through them without holding overlapping mutable borrows.
+    let links: Vec<*mut list_head> = uses
+        .iter_mut()
+        .map(|src| std::ptr::from_mut(&mut src.use_link))
+        .collect();
+    let head: *mut list_head = std::ptr::from_mut(&mut def.uses);
+    let n = links.len();
+    for i in 0..n {
+        let link: *mut list_head = links[i];
+        let next: *mut list_head = if i + 1 < n { links[i + 1] } else { head };
+        // SAFETY: link addresses a use_link inside a live nir_src the caller
+        // owns for the test process lifetime, so writing its next pointer yields
+        // the next use's link or the def sentinel, the circular list shape.
+        unsafe { (*link).next = next };
+    }
+    // SAFETY: head addresses the def's uses list_head, the sentinel the last use
+    // links back to, so writing its next yields the first use's link.
+    unsafe { (*head).next = links[0] };
+}
+
+/// The `nir_src` of the `idx`-th source of a leaked ALU instruction, for
+/// use-list wiring. `alu_vec_fixture` leaves each source's `_parent` zeroed, so
+/// a consumer that `sole_cond_consumer` inspects needs [`set_alu_parents`] to
+/// record it as the source's parent first.
+pub(crate) fn alu_src_ref(alu: &mut nir_alu_instr, idx: usize) -> &mut nir_src {
+    // SAFETY: the fixture carries at least idx + 1 sources, so the slice stays
+    // within the alu instruction allocation.
+    let srcs = unsafe { alu.src.as_mut_slice(idx + 1) };
+    &mut srcs[idx].src
+}
+
+/// The `nir_src` of the `idx`-th source of a leaked intrinsic instruction, for
+/// use-list wiring.
+pub(crate) fn intrinsic_src_ref(intr: &mut nir_intrinsic_instr, idx: usize) -> &mut nir_src {
+    // SAFETY: the fixture carries at least idx + 1 sources, so the slice stays
+    // within the intrinsic instruction allocation.
+    let srcs = unsafe { intr.src.as_mut_slice(idx + 1) };
+    &mut srcs[idx]
+}
+
+/// Set each of the first `count` sources of a leaked ALU instruction's `_parent`
+/// to the instruction's own address, the parent NIR records with
+/// `nir_src_set_use_instr` (`nir.h:1186`), so `nir_src_use_instr` recovers the
+/// instruction from each source's use list. The `nir_instr` sits at the struct
+/// base, so the cast to `nir_instr` is a pointer cast, not an `as`-conversion.
+pub(crate) fn set_alu_parents(alu: &mut nir_alu_instr, count: usize) {
+    let parent = instr_parent(std::ptr::from_mut(alu).cast::<nir_instr>());
+    // SAFETY: the fixture carries count sources, so the slice stays within the
+    // alu instruction allocation.
+    for src in unsafe { alu.src.as_mut_slice(count) } {
+        src.src._parent = parent;
+    }
 }

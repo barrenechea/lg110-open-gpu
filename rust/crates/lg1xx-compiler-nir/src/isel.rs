@@ -26,7 +26,7 @@ use lg1xx_compiler_core::ir::{Instruction, Opcode, Operand, Program, RegClass, S
 use lg1xx_nir_bindings::generated::{
     gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
     gl_varying_slot_VARYING_SLOT_VAR0, mesa_shader_stage_MESA_SHADER_FRAGMENT, nir_alu_instr,
-    nir_block, nir_cf_node, nir_def, nir_function_impl, nir_instr_type,
+    nir_alu_src, nir_block, nir_cf_node, nir_def, nir_function_impl, nir_instr, nir_instr_type,
     nir_instr_type_nir_instr_type_alu, nir_instr_type_nir_instr_type_deref,
     nir_instr_type_nir_instr_type_intrinsic, nir_instr_type_nir_instr_type_jump,
     nir_instr_type_nir_instr_type_load_const, nir_instr_type_nir_instr_type_phi,
@@ -42,7 +42,13 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_input,
     nir_intrinsic_op_nir_intrinsic_load_interpolated_input,
     nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
-    nir_intrinsic_op_nir_intrinsic_store_output, nir_op, nir_op_nir_op_mov, nir_op_nir_op_vec2,
+    nir_intrinsic_op_nir_intrinsic_store_output, nir_intrinsic_op_nir_intrinsic_terminate_if,
+    nir_op, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel, nir_op_nir_op_feq, nir_op_nir_op_feq32,
+    nir_op_nir_op_fge, nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32,
+    nir_op_nir_op_fneu, nir_op_nir_op_fneu32, nir_op_nir_op_ieq, nir_op_nir_op_ieq32,
+    nir_op_nir_op_ige, nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32,
+    nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge,
+    nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2,
     nir_op_nir_op_vec4, nir_shader, nir_tex_instr, nir_texop, nir_texop_nir_texop_tex,
     nir_texop_nir_texop_txb, nir_texop_nir_texop_txf, nir_texop_nir_texop_txl,
     pipe_format_PIPE_FORMAT_R32_FLOAT, pipe_format_PIPE_FORMAT_R32G32_FLOAT,
@@ -237,12 +243,13 @@ pub enum Select {
     /// wrong for a vertex stage. The reject names the gap instead of emitting
     /// them, the branch lands with the VS-VTF slice.
     VsVtfNotLanded,
-    /// A virtual register ran out during the constant pass, the C++
-    /// `materialize_constants` returns false and `select_nir` returns false, the
-    /// "spill unsupported" case the C++ prints to stderr, this port has no spill
-    /// so the reason rides the variant. Raised by `Isel::constants_pass` when
-    /// [`Isel::materialize_constants`] returns false, which `alloc_vgpr` or its
-    /// `emit_const_body` causes when the virtual space runs out.
+    /// A register ran out, the C++ `materialize_constants` returns false and
+    /// `select_nir` returns false for the "spill unsupported" case the C++ prints
+    /// to stderr, this port has no spill so the reason rides the variant. Raised
+    /// by `Isel::constants_pass` when [`Isel::materialize_constants`] returns
+    /// false, which `alloc_vgpr` or its `emit_const_body` causes when the virtual
+    /// space runs out, and by `Isel::emit_alu` when the mask-pair pool for a
+    /// compare that does not defer runs out.
     RegisterExhausted,
 }
 
@@ -428,6 +435,14 @@ pub struct Isel {
     /// [`Isel::is_tex_coord`] reads them so [`Isel::emit_interp`] tells a texture
     /// coord (eager p1) from a diffuse (deferred p1 and p2).
     tex_coord_defs: Vec<*const nir_def>,
+    /// The compare defs deferred to their condition-slot consumer, the C++
+    /// `c.deferred_cmp_defs` (`:285`). A compare whose sole consumer is a
+    /// `bcsel`, `b2f32` or `terminate_if` condition slot is not emitted at its
+    /// own position. [`Isel::emit_alu`] records its def here and
+    /// [`Isel::emit_mask_to_vcc`] emits the `v_cmp` at the consumer, writing the
+    /// mask adjacent to the consumer so a later instruction cannot clobber it.
+    /// Compared by address, the way [`Isel::ctx_val`] compares a `ValEntry`.
+    deferred_cmp_defs: Vec<*const nir_def>,
 }
 
 impl Default for Isel {
@@ -458,6 +473,7 @@ impl Default for Isel {
             fs_mimg_ready: false,
             fs_has_tex: false,
             tex_coord_defs: Vec::new(),
+            deferred_cmp_defs: Vec::new(),
         }
     }
 }
@@ -1373,6 +1389,148 @@ impl Isel {
             reg_class: RegClass::Sgpr,
             fixed: false,
         });
+    }
+
+    /// Resolve one ALU source into a semantic operand, the C++ `resolve_src`
+    /// (`lg1xx_aco_isel.cpp:1892`). A constant folds to its bits then to an
+    /// inline operand or a materialized SGPR, the non-inline-constant SGPR
+    /// materialization VOP1/VOP2/VOP3/VOPC carry no 32-bit literal, and anything
+    /// else resolves through [`Isel::resolve_vgpr_operand`]. The per-source
+    /// swizzle lives in the `nir_alu_src`, read as `swizzle[0]`, the component
+    /// the operand reads. Returns `None` for a null source or an unresolvable
+    /// def, the caller maps it to its reject reason.
+    fn resolve_src(&mut self, asrc: &nir_alu_src) -> Option<Operand> {
+        // SAFETY: asrc.src.ssa is either NULL, which as_ref yields None for, or
+        // a pointer to the source def the shader owns for as long as asrc.
+        let def = unsafe { asrc.src.ssa.as_ref() }?;
+        let comp = u32::from(asrc.swizzle[0]);
+        if let Some(bits) = def_const_bits(def, comp) {
+            if is_inline_const(bits) {
+                return Some(const_operand(bits));
+            }
+            let sgpr = self.materialize_const_sgpr(bits)?;
+            return Some(Operand::Temp {
+                id: sgpr,
+                class: RegClass::Sgpr,
+            });
+        }
+        self.resolve_vgpr_operand(def, comp)
+    }
+
+    /// Emit a `v_cmp` writing the mask register `dst`, the C++ `emit_cmp_to`
+    /// (`lg1xx_aco_isel.cpp:1978`). The caller chooses `dst`, VCC or a fixed even
+    /// SGPR pair, and this function does not touch the register allocator.
+    /// `aux[0]` is the VOPC condition code, `aux[1]` stays 0 (the unsigned bit is
+    /// carried by the condition code plus 8), `aux[2]` is the domain, 0 f32,
+    /// 1 i32, 2 u32.
+    fn emit_cmp_to(&mut self, cond: u8, domain: u32, a: Operand, b: Operand, dst: Operand) {
+        let ins = self.append(Opcode::VCmp);
+        ins.dst = dst;
+        ins.src[0] = a;
+        ins.src[1] = b;
+        ins.aux[0] = u32::from(cond);
+        ins.aux[1] = 0;
+        ins.aux[2] = domain;
+    }
+
+    /// Materialize a boolean lane mask into a mask register and return it, the
+    /// C++ `emit_mask_to_vcc` (`lg1xx_aco_isel.cpp:2085`). A deferred compare, a
+    /// def in `deferred_cmp_defs`, emits its `v_cmp` here, adjacent to this
+    /// consumer, writing VCC. Any other condition must already be a cached SGPR
+    /// value, copied to VCC with `s_mov_b64`. A non-scalar condition rejects, it
+    /// never emits a wrong mask. The mask lands on VCC, the C++ `mask_operand`
+    /// default. The `LG1XX_ACO_MASK=pair` form, a fixed even SGPR pair, is a
+    /// deferred A/B knob that is byte-identical while off, so this port emits
+    /// VCC only. Returns `None` when the condition cannot resolve to a scalar
+    /// mask.
+    fn emit_mask_to_vcc(&mut self, cond: &nir_def) -> Option<Operand> {
+        let cond_ptr = std::ptr::from_ref(cond);
+        let deferred = self
+            .deferred_cmp_defs
+            .iter()
+            .any(|&d| std::ptr::eq(d, cond_ptr));
+        if deferred {
+            let cmp = nir::as_alu(nir::def_instr(cond))?;
+            let (cond_code, is_unsigned, is_float) = cmp_cond_of(cmp.op)?;
+            // SAFETY: a compare carries exactly two sources, so as_slice(2) reads
+            // two nir_alu_src from the flexible array at the alu source offset,
+            // within the alu allocation.
+            let srcs = unsafe { cmp.src.as_slice(2) };
+            let mut a = self.resolve_src(&srcs[0])?;
+            let mut b = self.resolve_src(&srcs[1])?;
+            // A register operand goes to src0 and an inline constant to src1, the
+            // phaseR rule that an inline 0x80 in src0 is skipped by hardware.
+            // Swapping the operands swaps the condition code (lt<->gt, le<->ge).
+            let mut cond_code = cond_code;
+            normalize_cmp_src0(&mut a, &mut b, &mut cond_code);
+            let mask = Operand::Special(SpecialReg::Vcc);
+            self.emit_cmp_to(cond_code, cmp_domain(is_float, is_unsigned), a, b, mask);
+            return Some(mask);
+        }
+        let cv = *self.ctx_val(cond)?;
+        if cv.reg_class != RegClass::Sgpr {
+            // A non-scalar condition: reject, never emit a wrong mask.
+            return None;
+        }
+        // A cached SGPR compare result copies to VCC with s_mov_b64, the SOP1
+        // two-scalar move. The pair-form reuse and the move to a fresh even pair
+        // are the LG1XX_ACO_MASK=pair branches, deferred with that knob.
+        let mv = self.append(Opcode::SMovB64);
+        mv.dst = Operand::Special(SpecialReg::Vcc);
+        mv.src[0] = val_entry_operand(&cv, 0);
+        Some(Operand::Special(SpecialReg::Vcc))
+    }
+
+    /// Emit one ALU instruction, the C++ `emit_alu` (`lg1xx_aco_isel.cpp:2356`),
+    /// the compare slice's minimal body. A compare defers to its condition-slot
+    /// consumer when [`sole_cond_consumer`] finds one, otherwise it emits a
+    /// `v_cmp` into a fixed even SGPR pair from the mask pool and registers the
+    /// result. Every other ALU op rejects with `UnsupportedAluOp`, the full ALU
+    /// op set lands with the ALU slice.
+    ///
+    /// # Errors
+    ///
+    /// [`Select::UnsupportedAluOp`] for a non-compare op and for an unresolvable
+    /// compare source, mapped the way the export path maps a resolve failure, and
+    /// [`Select::RegisterExhausted`] when the mask-pair pool runs out.
+    fn emit_alu(&mut self, alu: &nir_alu_instr) -> Result<(), Select> {
+        let Some((cond, is_unsigned, is_float)) = cmp_cond_of(alu.op) else {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        };
+        // A compare whose sole consumer is a condition slot defers to that
+        // consumer, which emits the v_cmp adjacent to it through
+        // emit_mask_to_vcc, so the mask cannot be clobbered in between.
+        if sole_cond_consumer(&alu.def).is_some() {
+            self.deferred_cmp_defs.push(std::ptr::from_ref(&alu.def));
+            return Ok(());
+        }
+        // SAFETY: a compare carries exactly two sources, so as_slice(2) reads two
+        // nir_alu_src from the flexible array at the alu source offset, within
+        // the alu allocation.
+        let srcs = unsafe { alu.src.as_slice(2) };
+        let a = self
+            .resolve_src(&srcs[0])
+            .ok_or(Select::UnsupportedAluOp(alu.op))?;
+        let b = self
+            .resolve_src(&srcs[1])
+            .ok_or(Select::UnsupportedAluOp(alu.op))?;
+        // A compare that does not defer lands in a fixed even SGPR pair from the
+        // mask pool, not an RA temp pair, because the linear-scan allocator does
+        // not align width-2 runs, so a temp pair could land on an illegal odd base.
+        let dst = self.alloc_mask_pair().ok_or(Select::RegisterExhausted)?;
+        let Operand::Fixed { phys: dst_phys, .. } = dst else {
+            // INFALLIBLE: alloc_mask_pair only hands out a Fixed SGPR pair, so
+            // this arm is unreachable. It rejects defensively, no panic.
+            return Err(Select::RegisterExhausted);
+        };
+        self.emit_cmp_to(cond, cmp_domain(is_float, is_unsigned), a, b, dst);
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: dst_phys,
+            reg_class: RegClass::Sgpr,
+            fixed: true,
+        });
+        Ok(())
     }
 
     /// Route a `load_input` to the vertex-fetch or the interpolation path, the
@@ -2699,7 +2857,32 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
             c.emit_uniform_load(intr);
             Ok(())
         }
-        // terminate_if has an emit function that lands with the compare slice.
+        // The discard (C++ :3313), the NIR condition becomes a lane mask on
+        // VCC, then exec &= ~vcc, s_andn2_b64 (SOP2 0x153). A killed lane goes
+        // inactive in the remaining instructions. The condition is usually a
+        // divergent compare whose sole consumer is this terminate_if, so it
+        // defers and emit_mask_to_vcc emits the v_cmp to VCC here, adjacent to
+        // the kill, and the WQM epilogue's s_and_b64 (not a mov) keeps a killed
+        // lane from reviving.
+        nir_intrinsic_op_nir_intrinsic_terminate_if => {
+            let Some(cond) = nir::intrinsic_src0_def(intr) else {
+                // The C++ reads src[0].ssa unchecked, and a null condition
+                // rejects cleanly inside emit_mask_to_vcc through its ctx_val
+                // null check, so both reject, this rejects it before emitting
+                // the mask or the s_andn2.
+                return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+            };
+            let Some(mask) = c.emit_mask_to_vcc(cond) else {
+                // A condition that does not materialize to a scalar lane mask
+                // rejects the terminate_if, the C++ emit_mask_to_vcc false.
+                return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
+            };
+            let an = c.append(Opcode::SAndn2B64);
+            an.dst = Operand::Special(SpecialReg::Exec);
+            an.src[0] = Operand::Special(SpecialReg::Exec);
+            an.src[1] = mask;
+            Ok(())
+        }
         _ => Err(Select::UnsupportedIntrinsic(intr.intrinsic)),
     }
 }
@@ -2708,8 +2891,9 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
 /// vecN ops emit nothing, the operand resolver reads them per component. A
 /// scalar mov whose source traces back to a `Fixed` fetch dest aliases the same
 /// physical register instead of emitting a `v_mov_b32`, the C++
-/// `try_alias_fetch_mov` call (`:3343`). `emit_alu` (C++ `:2356`) lands with the
-/// ALU slice, so every other ALU op is rejected here.
+/// `try_alias_fetch_mov` call (`:3343`). Every other op goes to [`Isel::emit_alu`],
+/// the C++ `emit_alu` (`:2356`), whose compare slice lands the compare deferral
+/// and emission and rejects the rest until the ALU slice.
 fn select_alu(c: &mut Isel, alu: &nir_alu_instr) -> Result<(), Select> {
     if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
         return Ok(());
@@ -2717,7 +2901,136 @@ fn select_alu(c: &mut Isel, alu: &nir_alu_instr) -> Result<(), Select> {
     if try_alias_fetch_mov(c, alu) {
         return Ok(());
     }
-    Err(Select::UnsupportedAluOp(alu.op))
+    c.emit_alu(alu)
+}
+
+/// The VOPC condition code and domain of a NIR compare op, the C++ `cmp_cond_of`
+/// (`lg1xx_aco_isel.cpp:1920`). The condition code is the GCN verbatim value
+/// (lt=1, eq=2, le=3, gt=4, ne=5, ge=6), the unsigned bit rides the domain and
+/// the encoder's plus-8, and the flags name the domain: f32, i32 or u32. A
+/// non-compare op returns `None`. Ported from the `lg1xx_aco_isel.cpp:1925`
+/// switch.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ cmp_cond_of switch cases (lg1xx_aco_isel.cpp:1925 to :1937), so the pattern names stay lowercase to match both"
+)]
+#[must_use]
+fn cmp_cond_of(op: nir_op) -> Option<(u8, bool, bool)> {
+    // (cond, is_unsigned, is_float)
+    let mapped = match op {
+        nir_op_nir_op_flt | nir_op_nir_op_flt32 => (1, false, true),
+        nir_op_nir_op_feq | nir_op_nir_op_feq32 => (2, false, true),
+        nir_op_nir_op_fneu | nir_op_nir_op_fneu32 => (5, false, true),
+        nir_op_nir_op_fge | nir_op_nir_op_fge32 => (6, false, true),
+        nir_op_nir_op_ilt | nir_op_nir_op_ilt32 => (1, false, false),
+        nir_op_nir_op_ieq | nir_op_nir_op_ieq32 => (2, true, false),
+        nir_op_nir_op_ine | nir_op_nir_op_ine32 => (5, true, false),
+        nir_op_nir_op_ige | nir_op_nir_op_ige32 => (6, false, false),
+        nir_op_nir_op_ult | nir_op_nir_op_ult32 => (1, true, false),
+        nir_op_nir_op_uge | nir_op_nir_op_uge32 => (6, true, false),
+        _ => return None,
+    };
+    Some(mapped)
+}
+
+/// The `v_cmp` domain byte `aux[2]` from the compare's domain flags, 0 f32,
+/// 1 i32, 2 u32, the C++ `is_float ? 0u : (is_unsigned ? 2u : 1u)`
+/// (`lg1xx_aco_isel.cpp:2108`, `:2407`). One owner for the two call sites that
+/// derive it, the deferred `emit_mask_to_vcc` and the non-deferred `emit_alu`.
+#[must_use]
+fn cmp_domain(is_float: bool, is_unsigned: bool) -> u32 {
+    if is_float {
+        0
+    } else if is_unsigned {
+        2
+    } else {
+        1
+    }
+}
+
+/// The condition code after swapping the compare operands, the C++ `swap_cond`
+/// (`lg1xx_aco_isel.cpp:1942`). VOPC swaps lt<->gt and le<->ge, eq and ne are
+/// symmetric. [`normalize_cmp_src0`] uses it to keep the comparison equivalent
+/// when it moves a register operand back into src0.
+#[must_use]
+fn swap_cond(cond: u8) -> u8 {
+    match cond {
+        1 => 4,    // lt -> gt
+        3 => 6,    // le -> ge
+        4 => 1,    // gt -> lt
+        6 => 3,    // ge -> le
+        _ => cond, // eq / ne symmetric
+    }
+}
+
+/// Normalize the VOPC sources so a register operand sits in src0 and an inline
+/// constant in src1, swapping the operands and the condition code when needed,
+/// the C++ `normalize_cmp_src0` (`lg1xx_aco_isel.cpp:1959`). The phaseR hardware
+/// rule: an inline 0x80 in src0 is skipped. The swap is semantically equivalent
+/// (lt<->gt, le<->ge, eq/ne unchanged, NaN behavior identical). The deferred
+/// path calls this unconditionally. The non-deferred path only under
+/// `LG1XX_ACO_CMP0=reg`, which this port does not carry, so the non-deferred
+/// compare keeps its sources as resolved.
+fn normalize_cmp_src0(a: &mut Operand, b: &mut Operand, cond: &mut u8) {
+    let a_is_reg = matches!(a, Operand::Temp { .. } | Operand::Fixed { .. });
+    let b_is_reg = matches!(b, Operand::Temp { .. } | Operand::Fixed { .. });
+    if !a_is_reg && b_is_reg {
+        std::mem::swap(a, b);
+        *cond = swap_cond(*cond);
+    }
+}
+
+/// Whether `def`'s sole consumer is a condition slot, a `bcsel` or `b2f32`
+/// src[0] or a `terminate_if` src[0], returning that consumer instruction, the
+/// C++ `sole_cond_consumer` (`lg1xx_aco_isel.cpp:2046`). Only such a compare may
+/// defer its emission to the consumer, so the `v_cmp` stays adjacent to the
+/// consumer and the mask cannot be clobbered. A def with no uses, multiple uses,
+/// or a non-condition-slot consumer returns `None`. The `nir_foreach_use` walk
+/// skips if-statement condition uses, which [`nir::iter_uses`] mirrors.
+#[expect(
+    non_upper_case_globals,
+    reason = "the NIR enum constants come from bindgen and keep the C lowercase names, and this match mirrors the C++ sole_cond_consumer if/else type arms (lg1xx_aco_isel.cpp:2046 to :2071), so the pattern names stay lowercase to match both"
+)]
+#[must_use]
+fn sole_cond_consumer(def: &nir_def) -> Option<&nir_instr> {
+    let mut consumer: Option<&nir_instr> = None;
+    for src in nir::iter_uses(def) {
+        if consumer.is_some() {
+            // A second consumer: the compare cannot defer.
+            return None;
+        }
+        let instr = nir::src_use_instr(src)?;
+        let is_cond_slot = match instr.type_ {
+            nir_instr_type_nir_instr_type_alu => {
+                let a = nir::as_alu(instr)?;
+                if a.op != nir_op_nir_op_bcsel && a.op != nir_op_nir_op_b2f32 {
+                    false
+                } else {
+                    // SAFETY: a bcsel/b2f32 carries its condition as src[0], so
+                    // as_slice(1) reads the first nir_alu_src within the alu.
+                    let src0 = unsafe { a.src.as_slice(1) }.first();
+                    src0.is_some_and(|s| std::ptr::from_ref(&s.src) == std::ptr::from_ref(src))
+                }
+            }
+            nir_instr_type_nir_instr_type_intrinsic => {
+                let i = nir::as_intrinsic(instr)?;
+                if i.intrinsic == nir_intrinsic_op_nir_intrinsic_terminate_if {
+                    // SAFETY: terminate_if carries its condition as src[0], so
+                    // as_slice(1) reads the first nir_src within the intrinsic.
+                    let src0 = unsafe { i.src.as_slice(1) }.first();
+                    src0.is_some_and(|s| std::ptr::from_ref(s) == std::ptr::from_ref(src))
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !is_cond_slot {
+            return None;
+        }
+        consumer = Some(instr);
+    }
+    consumer
 }
 
 /// The vecN input count for a vec2..vec4 op, the enum position from vec2 plus
@@ -3287,11 +3600,11 @@ fn wqm_prologue_cond_from_value(wqm_raw: Option<&[u8]>, ubo_fix: bool) -> bool {
 mod tests {
     use super::*;
     use crate::testutil::{
-        alu_fixture, alu_vec_fixture, block, entrypoint_shader, entrypoint_shader_fs, instr,
-        intrinsic_fixture, leak_with, leak_with_tail, load_const_fixture, load_input_fixture,
-        load_interpolated_input_fixture, load_uniform_fixture, store_output_fixture,
-        store_output_fixture_with_location, tex_coord_fixture, tex_fixture, wire_empty,
-        wire_forward,
+        alu_fixture, alu_src_ref, alu_vec_fixture, block, entrypoint_shader, entrypoint_shader_fs,
+        instr, intrinsic_fixture, intrinsic_src_ref, leak_with, leak_with_tail, load_const_fixture,
+        load_input_fixture, load_interpolated_input_fixture, load_uniform_fixture, set_alu_parents,
+        store_output_fixture, store_output_fixture_with_location, terminate_if_fixture,
+        tex_coord_fixture, tex_fixture, wire_empty, wire_forward, wire_uses,
     };
     use lg1xx_nir_bindings::generated::{
         gl_varying_slot_VARYING_SLOT_POS, gl_varying_slot_VARYING_SLOT_PSIZ,
@@ -3310,9 +3623,14 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_barycentric_sample,
         nir_intrinsic_op_nir_intrinsic_load_vertex_id, nir_intrinsic_op_nir_intrinsic_store_output,
         nir_intrinsic_op_nir_intrinsic_store_pixel_local,
-        nir_intrinsic_op_nir_intrinsic_store_shared, nir_op_nir_op_fadd, nir_op_nir_op_mov,
-        nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader,
-        nir_texop_nir_texop_txd,
+        nir_intrinsic_op_nir_intrinsic_store_shared, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel,
+        nir_op_nir_op_fadd, nir_op_nir_op_feq, nir_op_nir_op_feq32, nir_op_nir_op_fge,
+        nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32, nir_op_nir_op_fneu,
+        nir_op_nir_op_fneu32, nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige,
+        nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32, nir_op_nir_op_ine,
+        nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge, nir_op_nir_op_uge32,
+        nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2, nir_op_nir_op_vec3,
+        nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_shader, nir_texop_nir_texop_txd,
     };
 
     /// An `Isel` with one empty block, the current block set to it, so dispatch
@@ -5014,6 +5332,399 @@ mod tests {
             select_alu(&mut c, fadd),
             Err(Select::UnsupportedAluOp(nir_op_nir_op_fadd))
         );
+    }
+
+    #[test]
+    fn cmp_cond_of_maps_every_compare_op() {
+        // The C++ cmp_cond_of switch (lg1xx_aco_isel.cpp:1925): the condition
+        // code is the GCN verbatim value (lt=1, eq=2, le=3, gt=4, ne=5, ge=6),
+        // and the two flags name the domain. Each NIR compare op and its 32-bit
+        // variant map to one tuple. A non-compare op returns None. Dropping any
+        // arm returns None and fails the Some assertion for that op.
+        let cases: &[(nir_op, (u8, bool, bool))] = &[
+            (nir_op_nir_op_flt, (1, false, true)),
+            (nir_op_nir_op_flt32, (1, false, true)),
+            (nir_op_nir_op_feq, (2, false, true)),
+            (nir_op_nir_op_feq32, (2, false, true)),
+            (nir_op_nir_op_fneu, (5, false, true)),
+            (nir_op_nir_op_fneu32, (5, false, true)),
+            (nir_op_nir_op_fge, (6, false, true)),
+            (nir_op_nir_op_fge32, (6, false, true)),
+            (nir_op_nir_op_ilt, (1, false, false)),
+            (nir_op_nir_op_ilt32, (1, false, false)),
+            (nir_op_nir_op_ieq, (2, true, false)),
+            (nir_op_nir_op_ieq32, (2, true, false)),
+            (nir_op_nir_op_ine, (5, true, false)),
+            (nir_op_nir_op_ine32, (5, true, false)),
+            (nir_op_nir_op_ige, (6, false, false)),
+            (nir_op_nir_op_ige32, (6, false, false)),
+            (nir_op_nir_op_ult, (1, true, false)),
+            (nir_op_nir_op_ult32, (1, true, false)),
+            (nir_op_nir_op_uge, (6, true, false)),
+            (nir_op_nir_op_uge32, (6, true, false)),
+        ];
+        for &(op, want) in cases {
+            assert_eq!(cmp_cond_of(op), Some(want), "op {op}");
+        }
+        assert_eq!(cmp_cond_of(nir_op_nir_op_fadd), None);
+        assert_eq!(cmp_cond_of(nir_op_nir_op_mov), None);
+    }
+
+    #[test]
+    fn swap_cond_swaps_the_ordered_pairs() {
+        // VOPC swaps lt<->gt and le<->ge, eq and ne are symmetric, the C++
+        // swap_cond (lg1xx_aco_isel.cpp:1942). A wrong mapping would flip the
+        // comparison direction when normalize_cmp_src0 moves a register to src0.
+        assert_eq!(swap_cond(1), 4); // lt -> gt
+        assert_eq!(swap_cond(3), 6); // le -> ge
+        assert_eq!(swap_cond(4), 1); // gt -> lt
+        assert_eq!(swap_cond(6), 3); // ge -> le
+        assert_eq!(swap_cond(2), 2); // eq symmetric
+        assert_eq!(swap_cond(5), 5); // ne symmetric
+    }
+
+    #[test]
+    fn normalize_cmp_src0_moves_a_register_to_src0() {
+        // The phaseR rule that an inline 0x80 in src0 is skipped by hardware, so
+        // a register operand goes to src0 and an inline constant to src1, the
+        // C++ normalize_cmp_src0 (lg1xx_aco_isel.cpp:1959). Swapping the
+        // operands swaps the condition code.
+        let reg = Operand::Temp {
+            id: 3,
+            class: RegClass::Sgpr,
+        };
+        let imm = const_operand(0x3f80_0000); // ImmF32(1.0), not a register
+        // A register already in src0 is normalized, no swap, cond unchanged.
+        let (mut a, mut b, mut cond) = (reg, imm, 1u8);
+        normalize_cmp_src0(&mut a, &mut b, &mut cond);
+        assert_eq!(a, reg);
+        assert_eq!(b, imm);
+        assert_eq!(cond, 1);
+        // An immediate in src0 and a register in src1 swaps both, lt -> gt.
+        let (mut a, mut b, mut cond) = (imm, reg, 1u8);
+        normalize_cmp_src0(&mut a, &mut b, &mut cond);
+        assert_eq!(a, reg);
+        assert_eq!(b, imm);
+        assert_eq!(cond, 4);
+        // Two registers never swap, the condition is unchanged.
+        let other = Operand::Temp {
+            id: 4,
+            class: RegClass::Sgpr,
+        };
+        let (mut a, mut b, mut cond) = (reg, other, 3u8);
+        normalize_cmp_src0(&mut a, &mut b, &mut cond);
+        assert_eq!(cond, 3);
+    }
+
+    #[test]
+    fn cmp_domain_maps_the_flags_to_the_three_domain_bytes() {
+        // The v_cmp domain byte aux[2]: 0 f32, 1 i32, 2 u32, the C++
+        // is_float ? 0 : (is_unsigned ? 2 : 1). cmp_domain is the single owner
+        // the deferred and non-deferred call sites share, so this pins all
+        // three branches. A flipped mapping would emit the wrong domain and fail
+        // the v_cmp domain assertion in the terminate_if test.
+        assert_eq!(cmp_domain(true, false), 0); // f32
+        assert_eq!(cmp_domain(false, false), 1); // i32
+        assert_eq!(cmp_domain(false, true), 2); // u32
+        assert_eq!(cmp_domain(true, true), 0); // float wins, the C++ order
+    }
+
+    #[test]
+    fn sole_cond_consumer_finds_a_terminate_if_consumer() {
+        // A compare whose sole use is a terminate_if src[0] defers to it, the
+        // C++ sole_cond_consumer (lg1xx_aco_isel.cpp:2046). The use list wires
+        // the terminate_if condition source into the compare def, and the
+        // recovered consumer is the terminate_if instruction.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let ti = terminate_if_fixture(std::ptr::from_mut(&mut cmp.def));
+        wire_uses(&mut cmp.def, &mut [intrinsic_src_ref(ti, 0)]);
+        let got = sole_cond_consumer(&cmp.def);
+        let expected = std::ptr::from_mut(ti).cast::<nir_instr>();
+        assert_eq!(got.map(std::ptr::from_ref), Some(expected.cast_const()));
+    }
+
+    #[test]
+    fn sole_cond_consumer_finds_a_bcsel_condition_slot() {
+        // A compare whose sole use is a bcsel src[0], the condition slot, defers,
+        // the C++ sole_cond_consumer bcsel arm (lg1xx_aco_isel.cpp:2058). The
+        // bcsel carries the compare as src[0] and two value sources after it.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let tval = load_const_fixture(&[0x3f80_0000]);
+        let fval = load_const_fixture(&[0x4000_0000]);
+        let bcsel = alu_vec_fixture(
+            nir_op_nir_op_bcsel,
+            &[
+                cmp_def,
+                std::ptr::from_mut(&mut tval.def),
+                std::ptr::from_mut(&mut fval.def),
+            ],
+            0,
+        );
+        set_alu_parents(bcsel, 3);
+        wire_uses(&mut cmp.def, &mut [alu_src_ref(bcsel, 0)]);
+        let got = sole_cond_consumer(&cmp.def);
+        let expected = std::ptr::from_mut(bcsel).cast::<nir_instr>();
+        assert_eq!(got.map(std::ptr::from_ref), Some(expected.cast_const()));
+    }
+
+    #[test]
+    fn sole_cond_consumer_finds_a_b2f32_condition_slot() {
+        // A compare whose sole use is a b2f32 src[0], the condition slot, defers,
+        // the C++ sole_cond_consumer b2f32 arm. b2f32 carries one source.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let b2f32 = alu_vec_fixture(nir_op_nir_op_b2f32, &[cmp_def], 0);
+        set_alu_parents(b2f32, 1);
+        wire_uses(&mut cmp.def, &mut [alu_src_ref(b2f32, 0)]);
+        let got = sole_cond_consumer(&cmp.def);
+        let expected = std::ptr::from_mut(b2f32).cast::<nir_instr>();
+        assert_eq!(got.map(std::ptr::from_ref), Some(expected.cast_const()));
+    }
+
+    #[test]
+    fn sole_cond_consumer_rejects_a_second_consumer() {
+        // Two consumers: the compare cannot defer, the C++ returns NULL on the
+        // second use. Dropping the multi-consumer guard would return the first
+        // consumer and fail the None assertion.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let ti1 = terminate_if_fixture(cmp_def);
+        let ti2 = terminate_if_fixture(cmp_def);
+        wire_uses(
+            &mut cmp.def,
+            &mut [intrinsic_src_ref(ti1, 0), intrinsic_src_ref(ti2, 0)],
+        );
+        assert!(sole_cond_consumer(&cmp.def).is_none());
+    }
+
+    #[test]
+    fn sole_cond_consumer_rejects_a_non_condition_slot_consumer() {
+        // An fadd consumes the compare, but fadd is not a condition-slot op
+        // (bcsel, b2f32 or terminate_if), so the compare cannot defer. The
+        // fadd source carries its parent so the walk reaches the op check.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let fadd = alu_vec_fixture(nir_op_nir_op_fadd, &[cmp_def], 0);
+        set_alu_parents(fadd, 1);
+        wire_uses(&mut cmp.def, &mut [alu_src_ref(fadd, 0)]);
+        assert!(sole_cond_consumer(&cmp.def).is_none());
+    }
+
+    #[test]
+    fn emit_alu_defers_a_compare_whose_sole_consumer_is_terminate_if() {
+        // The deferral: a compare whose sole consumer is a terminate_if
+        // condition slot is not emitted at its own position, emit_alu records
+        // its def and emits nothing. The v_cmp lands at the consumer instead.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let ti = terminate_if_fixture(std::ptr::from_mut(&mut cmp.def));
+        wire_uses(&mut cmp.def, &mut [intrinsic_src_ref(ti, 0)]);
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        assert_eq!(c.deferred_cmp_defs.len(), 1);
+        assert!(std::ptr::eq(
+            c.deferred_cmp_defs[0],
+            std::ptr::from_ref(&cmp.def)
+        ));
+    }
+
+    #[test]
+    fn terminate_if_emits_vcmp_and_s_andn2_for_a_deferred_compare() {
+        // The full discard path through the block walk: the compare defers, then
+        // the terminate_if emits the deferred v_cmp to VCC adjacent to the kill
+        // and the s_andn2_b64 that deactivates the killed lanes, the C++
+        // terminate_if arm (lg1xx_aco_isel.cpp:3313). Two instructions, nothing
+        // else. Reverting the terminate_if arm or the deferral returns an
+        // UnsupportedIntrinsic or a different instruction count.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let ti = terminate_if_fixture(std::ptr::from_mut(&mut cmp.def));
+        wire_uses(&mut cmp.def, &mut [intrinsic_src_ref(ti, 0)]);
+        let b = block();
+        wire_forward(
+            &mut b.instr_list,
+            &mut [&mut cmp.instr.node, &mut ti.instr.node],
+        );
+        assert_eq!(select_block(&mut c, b), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].dst, Operand::Special(SpecialReg::Vcc));
+        assert_eq!(ins[0].aux[0], 1); // flt: lt condition code
+        assert_eq!(ins[0].aux[2], 0); // f32 domain
+        assert_eq!(ins[1].opcode, Opcode::SAndn2B64);
+        assert_eq!(ins[1].dst, Operand::Special(SpecialReg::Exec));
+        assert_eq!(ins[1].src[0], Operand::Special(SpecialReg::Exec));
+        assert_eq!(ins[1].src[1], Operand::Special(SpecialReg::Vcc));
+    }
+
+    #[test]
+    fn emit_alu_emits_a_compare_with_no_consumer_to_a_mask_pair() {
+        // A compare with no condition-slot consumer is not deferred, it emits a
+        // v_cmp into a fixed even SGPR pair from the mask pool and registers the
+        // result, the C++ multi-consumer branch (lg1xx_aco_isel.cpp:2394). The
+        // pair base is even by construction, the linear-scan RA does not align
+        // width-2 runs.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        assert_eq!(c.deferred_cmp_defs.len(), 0);
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Fixed {
+                phys: MASK_PAIR_POOL_BASE,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.vals.len(), 1);
+        assert!(c.vals[0].fixed);
+        assert_eq!(c.vals[0].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_mask_to_vcc_copies_a_cached_sgpr_compare_to_vcc() {
+        // The non-deferred emit_mask_to_vcc branch: a condition already cached
+        // as an SGPR (a non-deferred compare emitted to a mask pair) copies to
+        // VCC with s_mov_b64, the C++ vcc form (lg1xx_aco_isel.cpp:2134). A
+        // non-scalar condition would reject, this one is a fixed SGPR.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        let mask = c.emit_mask_to_vcc(unsafe { &*cmp_def }).unwrap();
+        assert_eq!(mask, Operand::Special(SpecialReg::Vcc));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[1].opcode, Opcode::SMovB64);
+        assert_eq!(ins[1].dst, Operand::Special(SpecialReg::Vcc));
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Fixed {
+                phys: MASK_PAIR_POOL_BASE,
+                class: RegClass::Sgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_mask_to_vcc_rejects_a_non_scalar_condition() {
+        // The non-scalar reject branch: a condition cached as a VGPR is not a
+        // scalar lane mask, emit_mask_to_vcc rejects it and emits nothing, the
+        // C++ `cv->reg_class != RegClass::SGPR` false
+        // (lg1xx_aco_isel.cpp:2113). A future change that emitted a wrong mask
+        // for a VGPR condition would fail both the None assertion and the
+        // empty-block assertion.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        // Register the compare def as a VGPR value, not a scalar mask, so the
+        // non-scalar reject is the only path emit_mask_to_vcc can take.
+        let cmp_def: *const nir_def = std::ptr::from_ref(&cmp.def);
+        c.vals.push(ValEntry {
+            def: cmp_def,
+            temp: 0,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(c.emit_mask_to_vcc(unsafe { &*cmp_def }).is_none());
+        // The reject happens before any v_cmp or s_mov_b64, the block stays empty.
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
     }
 
     #[test]
