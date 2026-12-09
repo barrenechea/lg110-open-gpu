@@ -248,8 +248,9 @@ pub enum Select {
     /// to stderr, this port has no spill so the reason rides the variant. Raised
     /// by `Isel::constants_pass` when [`Isel::materialize_constants`] returns
     /// false, which `alloc_vgpr` or its `emit_const_body` causes when the virtual
-    /// space runs out, and by `Isel::emit_alu` when the mask-pair pool for a
-    /// compare that does not defer runs out.
+    /// space runs out, by `Isel::emit_alu` when the mask-pair pool for a compare
+    /// that does not defer runs out, and by the `bcsel` and `b2f32` selects when
+    /// `alloc_vgpr` runs out of virtual VGPR ids.
     RegisterExhausted,
 }
 
@@ -1481,54 +1482,202 @@ impl Isel {
         Some(Operand::Special(SpecialReg::Vcc))
     }
 
+    /// Whether `cond` can serve as a mask, a deferred compare or a condition
+    /// already cached as an SGPR, the C++ `cond_is_mask`
+    /// (`lg1xx_aco_isel.cpp:2142`). A deferred compare emits its `v_cmp` at the
+    /// consumer through [`Isel::emit_mask_to_vcc`], and a cached SGPR condition
+    /// copies to VCC there, so both are legal masks.
+    #[must_use]
+    fn cond_is_mask(&self, cond: &nir_def) -> bool {
+        let cond_ptr = std::ptr::from_ref(cond);
+        if self
+            .deferred_cmp_defs
+            .iter()
+            .any(|&d| std::ptr::eq(d, cond_ptr))
+        {
+            return true;
+        }
+        self.ctx_val(cond)
+            .is_some_and(|cv| cv.reg_class == RegClass::Sgpr)
+    }
+
+    /// The one `v_cndmask_b32` emission point of the select path, `dst = mask ?
+    /// true_v : false_v`, the C++ `emit_cndmask` (`lg1xx_aco_isel.cpp:1994`). The
+    /// C++ routes bcsel, b2f32, fsign and isign through it, so the opcode gate
+    /// counts one source use point. The mask is VCC or a fixed even SGPR pair, both of which occupy
+    /// the src2 byte in the encoding, and the `LG1xx` cndmask, GCN-reversed per
+    /// the C++ header, selects `dst = src2 ? src1 : src0`, so the false value
+    /// lands in src0 and the true value in src1.
+    fn emit_cndmask(&mut self, mask: Operand, false_v: Operand, true_v: Operand, dst_temp: u32) {
+        let ins = self.append(Opcode::VCndmaskB32);
+        ins.dst = Operand::Temp {
+            id: dst_temp,
+            class: RegClass::Vgpr,
+        };
+        ins.src[0] = false_v;
+        ins.src[1] = true_v;
+        ins.src[2] = mask;
+    }
+
+    /// Mask select, `dst = cond ? true_v : false_v`, the C++ `emit_select_vcc`
+    /// (`lg1xx_aco_isel.cpp:2152`). It materializes the condition into a mask
+    /// register through [`Isel::emit_mask_to_vcc`] and emits the `v_cndmask_b32`
+    /// through [`Isel::emit_cndmask`], returning false when the condition is not
+    /// a mask.
+    fn emit_select_vcc(
+        &mut self,
+        cond: &nir_def,
+        false_v: Operand,
+        true_v: Operand,
+        dst_temp: u32,
+    ) -> bool {
+        let Some(mask) = self.emit_mask_to_vcc(cond) else {
+            return false;
+        };
+        self.emit_cndmask(mask, false_v, true_v, dst_temp);
+        true
+    }
+
     /// Emit one ALU instruction, the C++ `emit_alu` (`lg1xx_aco_isel.cpp:2356`),
-    /// the compare slice's minimal body. A compare defers to its condition-slot
-    /// consumer when [`sole_cond_consumer`] finds one, otherwise it emits a
-    /// `v_cmp` into a fixed even SGPR pair from the mask pool and registers the
-    /// result. Every other ALU op rejects with `UnsupportedAluOp`, the full ALU
-    /// op set lands with the ALU slice.
+    /// the compare and select slice's body. A compare defers to its
+    /// condition-slot consumer when [`sole_cond_consumer`] finds one, otherwise
+    /// it emits a `v_cmp` into a fixed even SGPR pair from the mask pool and
+    /// registers the result. A `bcsel` resolves its condition through
+    /// [`resolve_bool_def`] and emits a `v_cndmask_b32` through
+    /// [`Isel::emit_bcsel`], and a `b2f32` does the same through
+    /// [`Isel::emit_b2f32`]. Every other ALU op rejects with `UnsupportedAluOp`,
+    /// the full ALU op set lands with the ALU slice.
     ///
     /// # Errors
     ///
-    /// [`Select::UnsupportedAluOp`] for a non-compare op and for an unresolvable
-    /// compare source, mapped the way the export path maps a resolve failure, and
-    /// [`Select::RegisterExhausted`] when the mask-pair pool runs out.
+    /// [`Select::UnsupportedAluOp`] for an unhandled op, an unresolvable source,
+    /// and a `bcsel` or `b2f32` whose condition is not a mask or whose select
+    /// fails to materialize, mapped the way the export path maps a resolve
+    /// failure, and [`Select::RegisterExhausted`] when the mask-pair pool or the
+    /// VGPR space runs out.
     fn emit_alu(&mut self, alu: &nir_alu_instr) -> Result<(), Select> {
-        let Some((cond, is_unsigned, is_float)) = cmp_cond_of(alu.op) else {
-            return Err(Select::UnsupportedAluOp(alu.op));
-        };
-        // A compare whose sole consumer is a condition slot defers to that
-        // consumer, which emits the v_cmp adjacent to it through
-        // emit_mask_to_vcc, so the mask cannot be clobbered in between.
-        if sole_cond_consumer(&alu.def).is_some() {
-            self.deferred_cmp_defs.push(std::ptr::from_ref(&alu.def));
+        if let Some((cond, is_unsigned, is_float)) = cmp_cond_of(alu.op) {
+            // A compare whose sole consumer is a condition slot defers to that
+            // consumer, which emits the v_cmp adjacent to it through
+            // emit_mask_to_vcc, so the mask cannot be clobbered in between.
+            if sole_cond_consumer(&alu.def).is_some() {
+                self.deferred_cmp_defs.push(std::ptr::from_ref(&alu.def));
+                return Ok(());
+            }
+            // SAFETY: a compare carries exactly two sources, so as_slice(2) reads two
+            // nir_alu_src from the flexible array at the alu source offset, within
+            // the alu allocation.
+            let srcs = unsafe { alu.src.as_slice(2) };
+            let a = self
+                .resolve_src(&srcs[0])
+                .ok_or(Select::UnsupportedAluOp(alu.op))?;
+            let b = self
+                .resolve_src(&srcs[1])
+                .ok_or(Select::UnsupportedAluOp(alu.op))?;
+            // A compare that does not defer lands in a fixed even SGPR pair from the
+            // mask pool, not an RA temp pair, because the linear-scan allocator does
+            // not align width-2 runs, so a temp pair could land on an illegal odd base.
+            let dst = self.alloc_mask_pair().ok_or(Select::RegisterExhausted)?;
+            let Operand::Fixed { phys: dst_phys, .. } = dst else {
+                // INFALLIBLE: alloc_mask_pair only hands out a Fixed SGPR pair, so
+                // this arm is unreachable. It rejects defensively, no panic.
+                return Err(Select::RegisterExhausted);
+            };
+            self.emit_cmp_to(cond, cmp_domain(is_float, is_unsigned), a, b, dst);
+            self.vals.push(ValEntry {
+                def: std::ptr::from_ref(&alu.def),
+                temp: dst_phys,
+                reg_class: RegClass::Sgpr,
+                fixed: true,
+            });
             return Ok(());
         }
-        // SAFETY: a compare carries exactly two sources, so as_slice(2) reads two
-        // nir_alu_src from the flexible array at the alu source offset, within
-        // the alu allocation.
-        let srcs = unsafe { alu.src.as_slice(2) };
+        if alu.op == nir_op_nir_op_bcsel {
+            return self.emit_bcsel(alu);
+        }
+        if alu.op == nir_op_nir_op_b2f32 {
+            return self.emit_b2f32(alu);
+        }
+        Err(Select::UnsupportedAluOp(alu.op))
+    }
+
+    /// Emit a `bcsel`, `dst = cond ? true_v : false_v`, as a `v_cndmask_b32` over
+    /// a mask condition, the C++ `emit_alu` bcsel branch
+    /// (`lg1xx_aco_isel.cpp:2420`). Because the condition may be a vecN packed
+    /// def, a `mix(vec, bvec)` product, [`resolve_bool_def`] drills to the scalar
+    /// def that produces the channel. The condition must be a lane mask, a deferred
+    /// compare or a cached SGPR, or this rejects. NIR `bcsel(cond, a, b)` is
+    /// `cond ? a : b`, so the false value `b` (src[2]) lands in the cndmask src0
+    /// and the true value `a` (src[1]) in src1, the `LG1xx` cndmask
+    /// `dst = vcc ? src1 : src0`. The C++ prints a bcsel cond unsupported
+    /// diagnostic to stderr and returns false for a non-mask condition, this
+    /// crate has no stderr sink, so the reason rides the variant.
+    fn emit_bcsel(&mut self, alu: &nir_alu_instr) -> Result<(), Select> {
+        // SAFETY: a bcsel carries three sources, so as_slice(3) reads three
+        // nir_alu_src from the flexible array at the alu source offset, within the
+        // alu allocation.
+        let srcs = unsafe { alu.src.as_slice(3) };
+        // SAFETY: srcs[0].src.ssa is either NULL, which as_ref yields None for, or
+        // a pointer to the source def the shader owns for as long as alu.
+        let cond_def = unsafe { srcs[0].src.ssa.as_ref() }
+            .and_then(|d| resolve_bool_def(d, u32::from(srcs[0].swizzle[0])));
+        let Some(cond_def) = cond_def else {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        };
+        if !self.cond_is_mask(cond_def) {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        }
         let a = self
-            .resolve_src(&srcs[0])
-            .ok_or(Select::UnsupportedAluOp(alu.op))?;
-        let b = self
             .resolve_src(&srcs[1])
             .ok_or(Select::UnsupportedAluOp(alu.op))?;
-        // A compare that does not defer lands in a fixed even SGPR pair from the
-        // mask pool, not an RA temp pair, because the linear-scan allocator does
-        // not align width-2 runs, so a temp pair could land on an illegal odd base.
-        let dst = self.alloc_mask_pair().ok_or(Select::RegisterExhausted)?;
-        let Operand::Fixed { phys: dst_phys, .. } = dst else {
-            // INFALLIBLE: alloc_mask_pair only hands out a Fixed SGPR pair, so
-            // this arm is unreachable. It rejects defensively, no panic.
-            return Err(Select::RegisterExhausted);
-        };
-        self.emit_cmp_to(cond, cmp_domain(is_float, is_unsigned), a, b, dst);
+        let b = self
+            .resolve_src(&srcs[2])
+            .ok_or(Select::UnsupportedAluOp(alu.op))?;
+        let vidx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        if !self.emit_select_vcc(cond_def, b, a, vidx) {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        }
         self.vals.push(ValEntry {
             def: std::ptr::from_ref(&alu.def),
-            temp: dst_phys,
-            reg_class: RegClass::Sgpr,
-            fixed: true,
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Emit a `b2f32`, `dst = cond ? 1.0 : 0.0`, as a `v_cndmask_b32` over a mask
+    /// condition, the C++ `emit_alu` b2f32 branch (`lg1xx_aco_isel.cpp:2451`). The
+    /// condition is a lane mask converted per lane, not the wave-uniform
+    /// `s_and_b32 + s_cselect_b32` the spec R9 warns about, which a divergent
+    /// condition would collapse to one wave value. The C++ passes `imm_i32(0)` as
+    /// the false value and `imm_f32(1.0)` as the true value, ported byte-exactly.
+    fn emit_b2f32(&mut self, alu: &nir_alu_instr) -> Result<(), Select> {
+        // SAFETY: a b2f32 carries one source, so as_slice(1) reads the single
+        // nir_alu_src at the head of the flexible array at the alu source offset,
+        // within the alu allocation.
+        let Some(src0) = unsafe { alu.src.as_slice(1) }.first() else {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        };
+        // SAFETY: src0.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let cond_def = unsafe { src0.src.ssa.as_ref() }
+            .and_then(|d| resolve_bool_def(d, u32::from(src0.swizzle[0])));
+        let Some(cond_def) = cond_def else {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        };
+        if !self.cond_is_mask(cond_def) {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        }
+        let vidx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        if !self.emit_select_vcc(cond_def, Operand::ImmI32(0), Operand::ImmF32(1.0), vidx) {
+            return Err(Select::UnsupportedAluOp(alu.op));
+        }
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
         });
         Ok(())
     }
@@ -3108,6 +3257,62 @@ fn resolve_interp_def(def: &nir_def, comp: u32) -> Option<&nir_def> {
         return resolve_interp_def(src_def, u32::from(src.swizzle[swizzle]));
     }
     None
+}
+
+/// Resolve condition channel `comp` of `def` down to the scalar def that
+/// actually produces it, following the vecN and mov pack ALUs, the C++
+/// `resolve_bool_def` (`lg1xx_aco_isel.cpp:2021`). A real GLSL `mix(vec2, vec2,
+/// bvec2)` makes `nir_lower_alu_to_scalar` produce a `%c = vec2(flt(...).x, ...)`
+/// plus a scalar bcsel whose cond still points at the vec2 packed def, and a vecN
+/// emits no instruction and has no `ValEntry`, so the walk must drill to the scalar
+/// def before resolving the condition or the bcsel/b2f32 silently reject. A def
+/// that is already scalar, a compare result, a constant or a non-ALU, resolves to
+/// itself. Returns `None` when the channel does not resolve, an out-of-range
+/// component for example.
+///
+/// The C++ reads `nir_op_infos[alu->op].num_inputs` to bound the vecN component,
+/// but that extern static needs the linked NIR library the cargo tests lack, a
+/// `RUST_PORT.md` 6.2 watch item, so this derives the count from the enum
+/// position, the same workaround [`resolve_interp_def`] uses.
+fn resolve_bool_def(def: &nir_def, comp: u32) -> Option<&nir_def> {
+    let instr = nir::def_instr(def);
+    if instr.type_ != nir_instr_type_nir_instr_type_alu {
+        // Already a scalar def: a constant or a non-ALU. A compare result is an
+        // ALU, it falls through to the final return below.
+        return Some(def);
+    }
+    let alu = nir::as_alu(instr)?;
+    if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
+        let num_inputs = vecn_num_inputs(alu.op);
+        if comp >= num_inputs {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(num_inputs) reads num_inputs nir_alu_src elements from it. For
+        // a vecN op the array holds exactly num_inputs elements, the enum position
+        // plus two, so the slice stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(usize::try_from(num_inputs).ok()?) }
+            .get(usize::try_from(comp).ok()?)?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        return resolve_bool_def(src_def, u32::from(src.swizzle[0]));
+    }
+    if alu.op == nir_op_nir_op_mov {
+        if comp >= 4 {
+            return None;
+        }
+        // SAFETY: alu.src is the flexible array at the end of the alu instr, and
+        // as_slice(1) reads the single nir_alu_src at its head. A mov carries one
+        // source, so the element stays within the alu allocation.
+        let src = unsafe { alu.src.as_slice(1) }.first()?;
+        // SAFETY: src.src.ssa is either NULL, which as_ref yields None for, or a
+        // pointer to the source def the shader owns for as long as alu.
+        let src_def = unsafe { src.src.ssa.as_ref() }?;
+        let swizzle = usize::try_from(comp).ok()?;
+        return resolve_bool_def(src_def, u32::from(src.swizzle[swizzle]));
+    }
+    Some(def)
 }
 
 /// True if `def` is one of the FS texture-coordinate interps, the defs registered
@@ -5725,6 +5930,256 @@ mod tests {
         assert!(c.emit_mask_to_vcc(unsafe { &*cmp_def }).is_none());
         // The reject happens before any v_cmp or s_mov_b64, the block stays empty.
         assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+    }
+
+    #[test]
+    fn resolve_bool_def_returns_a_scalar_def_unchanged() {
+        // A compare def is already a scalar bool def, resolve_bool_def returns it
+        // unchanged, the C++ resolve_bool_def non-vecN non-mov return def
+        // (lg1xx_aco_isel.cpp:2039). Returning None for a scalar def, or drilling
+        // into a compare's sources, fails the Some assertion.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        let got = unsafe { resolve_bool_def(&*cmp_def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(cmp_def.cast_const()));
+    }
+
+    #[test]
+    fn resolve_bool_def_returns_a_non_alu_def_unchanged() {
+        // A non-ALU def, a load_const for example, resolves to itself through the
+        // type_ != alu arm, the C++ resolve_bool_def non-alu return def
+        // (lg1xx_aco_isel.cpp:2027). Removing the arm lets the walk reach
+        // nir::as_alu, which returns None for the load_const, and the Some
+        // assertion fails.
+        let c = load_const_fixture(&[0x3f80_0000]);
+        let def = std::ptr::from_ref(&c.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        let got = unsafe { resolve_bool_def(&*def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(def));
+    }
+
+    #[test]
+    fn resolve_bool_def_drills_through_a_vec2_pack() {
+        // A vecN packed def, a mix(vec, bvec) product, drills to the scalar compare
+        // it packs, the C++ resolve_bool_def vecN arm (lg1xx_aco_isel.cpp:2029).
+        // The vec2 carries the compare as src[0] and the walk recurses into
+        // src[comp] with the source swizzle. Dropping the vecN arm returns the pack
+        // def and fails the assertion.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let pack = alu_vec_fixture(nir_op_nir_op_vec2, &[cmp_def, cmp_def], 0);
+        let pack_def = std::ptr::from_mut(&mut pack.def);
+        // SAFETY: the fixtures leak, so the def pointers stay valid for the call.
+        let got = unsafe { resolve_bool_def(&*pack_def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(cmp_def.cast_const()));
+    }
+
+    #[test]
+    fn resolve_bool_def_drills_through_a_mov() {
+        // A mov repacks one source, resolve_bool_def reads src[0] and recurses with
+        // the source swizzle, the C++ resolve_bool_def mov arm
+        // (lg1xx_aco_isel.cpp:2034). Dropping the mov arm returns the mov def and
+        // fails the assertion.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let mv = alu_vec_fixture(nir_op_nir_op_mov, &[cmp_def], 0);
+        let mv_def = std::ptr::from_mut(&mut mv.def);
+        // SAFETY: the fixtures leak, so the def pointers stay valid for the call.
+        let got = unsafe { resolve_bool_def(&*mv_def, 0) };
+        assert_eq!(got.map(std::ptr::from_ref), Some(cmp_def.cast_const()));
+    }
+
+    #[test]
+    fn resolve_bool_def_rejects_an_out_of_range_component() {
+        // A vec2 has two inputs, component 2 is past the bound the enum-position
+        // count gives (lg1xx_aco_isel.cpp:2030), so the walk rejects before any
+        // recursion. Removing the vecN arm returns the pack def and fails the
+        // None assertion.
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let pack = alu_vec_fixture(
+            nir_op_nir_op_vec2,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let pack_def = std::ptr::from_mut(&mut pack.def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(unsafe { resolve_bool_def(&*pack_def, 2) }.is_none());
+    }
+
+    #[test]
+    fn cond_is_mask_accepts_a_deferred_compare_and_a_cached_sgpr() {
+        // cond_is_mask (lg1xx_aco_isel.cpp:2142) accepts a deferred compare and a
+        // condition already cached as an SGPR, and rejects a VGPR cache and an
+        // uncached def. Returning true unconditionally fails the two false cases,
+        // returning false always fails the two true cases.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_ref(&cmp.def);
+        // A deferred compare is a mask.
+        c.deferred_cmp_defs.push(cmp_def);
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(c.cond_is_mask(unsafe { &*cmp_def }));
+        // A cached SGPR is a mask.
+        c.deferred_cmp_defs.clear();
+        c.vals.push(ValEntry {
+            def: cmp_def,
+            temp: 0,
+            reg_class: RegClass::Sgpr,
+            fixed: true,
+        });
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(c.cond_is_mask(unsafe { &*cmp_def }));
+        // A VGPR cache is not a mask.
+        c.vals.clear();
+        c.vals.push(ValEntry {
+            def: cmp_def,
+            temp: 0,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(!c.cond_is_mask(unsafe { &*cmp_def }));
+        // An uncached def is not a mask.
+        c.vals.clear();
+        // SAFETY: the fixture leaks, so the def pointer stays valid for the call.
+        assert!(!c.cond_is_mask(unsafe { &*cmp_def }));
+    }
+
+    #[test]
+    fn emit_alu_emits_a_bcsel_over_a_deferred_compare() {
+        // The select path: a compare whose sole consumer is a bcsel condition slot
+        // defers, then the bcsel resolves the deferred compare as its mask and
+        // emits a v_cmp to VCC adjacent to a v_cndmask_b32 reading that VCC from
+        // src2, the C++ emit_alu bcsel branch (lg1xx_aco_isel.cpp:2420). Two
+        // instructions. Reverting the bcsel branch returns UnsupportedAluOp and
+        // emits nothing, failing the Ok assertion.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let tval = load_const_fixture(&[0x3f80_0000]);
+        let fval = load_const_fixture(&[0x4000_0000]);
+        let bcsel = alu_vec_fixture(
+            nir_op_nir_op_bcsel,
+            &[
+                cmp_def,
+                std::ptr::from_mut(&mut tval.def),
+                std::ptr::from_mut(&mut fval.def),
+            ],
+            0,
+        );
+        set_alu_parents(bcsel, 3);
+        wire_uses(&mut cmp.def, &mut [alu_src_ref(bcsel, 0)]);
+        // The compare defers to the bcsel condition slot, emitting nothing.
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        assert_eq!(c.deferred_cmp_defs.len(), 1);
+        // The bcsel emits the deferred v_cmp to VCC and the v_cndmask over it.
+        assert_eq!(c.emit_alu(bcsel), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].dst, Operand::Special(SpecialReg::Vcc));
+        assert_eq!(ins[1].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[1].src[2], Operand::Special(SpecialReg::Vcc));
+        // The false value b (fval, 2.0) lands in src0 and the true value a
+        // (tval, 1.0) in src1, the LG1xx cndmask dst = vcc ? src1 : src0. A
+        // false/true swap at the emit_select_vcc call site fails these two.
+        assert_eq!(ins[1].src[0], Operand::ImmF32(2.0));
+        assert_eq!(ins[1].src[1], Operand::ImmF32(1.0));
+        assert!(matches!(
+            ins[1].dst,
+            Operand::Temp {
+                class: RegClass::Vgpr,
+                ..
+            }
+        ));
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+        assert!(!c.vals[0].fixed);
+    }
+
+    #[test]
+    fn emit_alu_emits_a_b2f32_as_zero_or_one() {
+        // b2f32(cond) = cond ? 1.0 : 0.0, emitted as a v_cndmask over a deferred
+        // compare mask, the C++ emit_alu b2f32 branch (lg1xx_aco_isel.cpp:2451).
+        // The false value is imm_i32(0) and the true value imm_f32(1.0), the C++
+        // operands, so src0 and src1 pin them. Reverting the b2f32 branch returns
+        // UnsupportedAluOp, failing the Ok assertion.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        let cmp_def = std::ptr::from_mut(&mut cmp.def);
+        let b2f32 = alu_vec_fixture(nir_op_nir_op_b2f32, &[cmp_def], 0);
+        set_alu_parents(b2f32, 1);
+        wire_uses(&mut cmp.def, &mut [alu_src_ref(b2f32, 0)]);
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        assert_eq!(c.emit_alu(b2f32), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].dst, Operand::Special(SpecialReg::Vcc));
+        assert_eq!(ins[1].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[1].src[0], Operand::ImmI32(0));
+        assert_eq!(ins[1].src[1], Operand::ImmF32(1.0));
+        assert_eq!(ins[1].src[2], Operand::Special(SpecialReg::Vcc));
     }
 
     #[test]
