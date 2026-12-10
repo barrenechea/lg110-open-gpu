@@ -1561,10 +1561,11 @@ mod tests {
         nir_intrinsic_op_nir_intrinsic_load_base_vertex, nir_intrinsic_op_nir_intrinsic_load_input,
         nir_intrinsic_op_nir_intrinsic_store_output, nir_jump_instr, nir_jump_type_nir_jump_break,
         nir_loop, nir_op_nir_op_f2i32, nir_op_nir_op_f2u32, nir_op_nir_op_fabs, nir_op_nir_op_fadd,
-        nir_op_nir_op_fceil, nir_op_nir_op_fcos, nir_op_nir_op_fdiv, nir_op_nir_op_fexp2,
-        nir_op_nir_op_ffloor, nir_op_nir_op_ffma, nir_op_nir_op_ffract, nir_op_nir_op_flog2,
-        nir_op_nir_op_flrp, nir_op_nir_op_fmax, nir_op_nir_op_fmin, nir_op_nir_op_fmul,
-        nir_op_nir_op_fneg, nir_op_nir_op_frcp, nir_op_nir_op_frsq, nir_op_nir_op_fsat,
+        nir_op_nir_op_fceil, nir_op_nir_op_fcos, nir_op_nir_op_fdiv, nir_op_nir_op_fdot3,
+        nir_op_nir_op_fexp2, nir_op_nir_op_ffloor, nir_op_nir_op_ffma, nir_op_nir_op_ffract,
+        nir_op_nir_op_flog2, nir_op_nir_op_flrp, nir_op_nir_op_fmax, nir_op_nir_op_fmin,
+        nir_op_nir_op_fmod, nir_op_nir_op_fmul, nir_op_nir_op_fneg, nir_op_nir_op_fpow,
+        nir_op_nir_op_frcp, nir_op_nir_op_frem, nir_op_nir_op_frsq, nir_op_nir_op_fsat,
         nir_op_nir_op_fsign, nir_op_nir_op_fsin, nir_op_nir_op_fsqrt, nir_op_nir_op_fsub,
         nir_op_nir_op_ftrunc, nir_op_nir_op_i2f32, nir_op_nir_op_iadd, nir_op_nir_op_iand,
         nir_op_nir_op_ior, nir_op_nir_op_ishl, nir_op_nir_op_ishr, nir_op_nir_op_isign,
@@ -1679,10 +1680,11 @@ mod tests {
         // it lowers, the stand-in for the un-linkable nir_op_infos. These counts
         // pin every op the isel emit_alu lowers, the single-op mappings
         // (lg1xx_aco_isel.cpp:2520) and the float lowering sequences (fmax
-        // through isign, :2555-2808). flrp joins ffma as a three-source op,
+        // through frem, :2555-2847). flrp joins ffma as a three-source op,
         // fabs, fsat, fsign and isign carry one source like the conversions,
-        // fmax, fmin and fdiv carry two. A wrong count here mis-sizes the source
-        // walk the isel path reads, so the counts are pinned next to the table.
+        // fmax, fmin, fdiv, fdot3, fpow, fmod and frem carry two. A wrong count
+        // here mis-sizes the source walk the isel path reads, so the counts are
+        // pinned next to the table.
         let table: &[(u32, u8)] = &[
             (nir_op_nir_op_mov, 1),
             (nir_op_nir_op_fadd, 2),
@@ -1720,6 +1722,10 @@ mod tests {
             (nir_op_nir_op_fsat, 1),
             (nir_op_nir_op_fsign, 1),
             (nir_op_nir_op_isign, 1),
+            (nir_op_nir_op_fdot3, 2),
+            (nir_op_nir_op_fpow, 2),
+            (nir_op_nir_op_fmod, 2),
+            (nir_op_nir_op_frem, 2),
         ];
         for &(op, expected) in table {
             assert_eq!(
