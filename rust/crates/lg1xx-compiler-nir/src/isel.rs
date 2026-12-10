@@ -49,16 +49,18 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
     nir_intrinsic_op_nir_intrinsic_store_output, nir_intrinsic_op_nir_intrinsic_terminate_if,
     nir_jump_type_nir_jump_break, nir_loop, nir_op, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel,
-    nir_op_nir_op_f2i32, nir_op_nir_op_f2u32, nir_op_nir_op_fadd, nir_op_nir_op_fceil,
-    nir_op_nir_op_fcos, nir_op_nir_op_feq, nir_op_nir_op_feq32, nir_op_nir_op_fexp2,
-    nir_op_nir_op_ffloor, nir_op_nir_op_ffma, nir_op_nir_op_ffract, nir_op_nir_op_fge,
-    nir_op_nir_op_fge32, nir_op_nir_op_flog2, nir_op_nir_op_flt, nir_op_nir_op_flt32,
-    nir_op_nir_op_fmul, nir_op_nir_op_fneg, nir_op_nir_op_fneu, nir_op_nir_op_fneu32,
-    nir_op_nir_op_frcp, nir_op_nir_op_frsq, nir_op_nir_op_fsin, nir_op_nir_op_fsqrt,
-    nir_op_nir_op_fsub, nir_op_nir_op_ftrunc, nir_op_nir_op_i2f32, nir_op_nir_op_iadd,
-    nir_op_nir_op_iand, nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige,
-    nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32, nir_op_nir_op_ine,
-    nir_op_nir_op_ine32, nir_op_nir_op_ior, nir_op_nir_op_ishl, nir_op_nir_op_ishr,
+    nir_op_nir_op_f2i32, nir_op_nir_op_f2u32, nir_op_nir_op_fabs, nir_op_nir_op_fadd,
+    nir_op_nir_op_fceil, nir_op_nir_op_fcos, nir_op_nir_op_fdiv, nir_op_nir_op_feq,
+    nir_op_nir_op_feq32, nir_op_nir_op_fexp2, nir_op_nir_op_ffloor, nir_op_nir_op_ffma,
+    nir_op_nir_op_ffract, nir_op_nir_op_fge, nir_op_nir_op_fge32, nir_op_nir_op_flog2,
+    nir_op_nir_op_flrp, nir_op_nir_op_flt, nir_op_nir_op_flt32, nir_op_nir_op_fmax,
+    nir_op_nir_op_fmin, nir_op_nir_op_fmul, nir_op_nir_op_fneg, nir_op_nir_op_fneu,
+    nir_op_nir_op_fneu32, nir_op_nir_op_frcp, nir_op_nir_op_frsq, nir_op_nir_op_fsat,
+    nir_op_nir_op_fsign, nir_op_nir_op_fsin, nir_op_nir_op_fsqrt, nir_op_nir_op_fsub,
+    nir_op_nir_op_ftrunc, nir_op_nir_op_i2f32, nir_op_nir_op_iadd, nir_op_nir_op_iand,
+    nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige, nir_op_nir_op_ige32,
+    nir_op_nir_op_ilt, nir_op_nir_op_ilt32, nir_op_nir_op_ine, nir_op_nir_op_ine32,
+    nir_op_nir_op_ior, nir_op_nir_op_ishl, nir_op_nir_op_ishr, nir_op_nir_op_isign,
     nir_op_nir_op_ixor, nir_op_nir_op_mov, nir_op_nir_op_u2f32, nir_op_nir_op_uge,
     nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_ushr,
     nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_phi_instr, nir_shader, nir_tex_instr, nir_texop,
@@ -999,6 +1001,65 @@ impl Isel {
         Some(())
     }
 
+    /// Materialize -inf into a VGPR through the constant pool, the third source
+    /// of the 0x10B0 max family (fmax, fabs, fsat), where -inf is max's identity
+    /// element. The pool holds at most one -inf VGPR per shader, shared by every
+    /// max-family emission point, so the cost does not grow with the number of
+    /// uses. Returns `None` when a virtual register runs out. Ported from
+    /// `lg1xx_aco_isel.cpp` `materialize_neg_inf_vgpr` (`:620`).
+    fn materialize_neg_inf_vgpr(&mut self) -> Option<Operand> {
+        let vgpr = self.materialize_const_vgpr(0xff80_0000)?;
+        Some(Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        })
+    }
+
+    /// Materialize +inf or -inf into a VGPR, the med3 third operand of fmin, as
+    /// `s_mov_b32 s, <inf literal>` (SOP1 allows the literal) then
+    /// `v_mov_b32 v, s`. The SGPR goes through
+    /// [`Isel::materialize_const_sgpr`]'s per-shader cache, the VGPR is fresh
+    /// each call. `positive` picks 0x7f800000, else 0xff800000. Returns `None`
+    /// when a virtual register runs out. Ported from `lg1xx_aco_isel.cpp`
+    /// `materialize_inf_vgpr` (`:590`).
+    fn materialize_inf_vgpr(&mut self, positive: bool) -> Option<Operand> {
+        let bits = if positive { 0x7f80_0000 } else { 0xff80_0000 };
+        let sgpr = self.materialize_const_sgpr(bits)?;
+        let vgpr = self.alloc_vgpr()?;
+        let mov = self.append(Opcode::VMovB32);
+        mov.dst = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        mov.src[0] = Operand::Temp {
+            id: sgpr,
+            class: RegClass::Sgpr,
+        };
+        Some(Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        })
+    }
+
+    /// Materialize a float ALU (VOP3) src0 the hardware does not accept as an
+    /// inline constant, the multi-instruction-sequence twin of the regular
+    /// path's src0 tail. Inline 0 becomes [`Isel::materialize_zero_vgpr`]'s
+    /// `v_mul_f32` zero, any other inline becomes a `v_mov_b32` into a fresh
+    /// VGPR, and a non-inline constant is already an SGPR from
+    /// [`Isel::resolve_src`], which the VOP3 src0 slot allows. Returns `None`
+    /// when a virtual register runs out. Ported from `lg1xx_aco_isel.cpp`
+    /// `materialize_float_alu_src0` (`:684`).
+    fn materialize_float_alu_src0(&mut self, src0: &mut Operand) -> Option<()> {
+        if matches!(*src0, Operand::ImmI32(0)) {
+            *src0 = self.materialize_zero_vgpr(Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr,
+            })?;
+            return Some(());
+        }
+        self.materialize_src0_inline(Opcode::VMulF32, src0)
+    }
+
     /// Pass 1b: sort the constant pool by `(uses ascending, bits ascending)` so
     /// the emission order is deterministic, then materialize each entry with
     /// `emit_const_body`. Returns false when a virtual register runs out.
@@ -1676,6 +1737,32 @@ impl Isel {
         true
     }
 
+    /// Compare and select in one step, `dst_temp = (a cond b) ? true_v :
+    /// false_v`, the C++ `emit_cmp_select` (`lg1xx_aco_isel.cpp:2164`), used by
+    /// the fsign and isign lowering sequences. It emits the `v_cmp` into the
+    /// mask and the `v_cndmask_b32` over it through [`Isel::emit_cmp_to`] and
+    /// [`Isel::emit_cndmask`]. The C++ `mask_operand` picks VCC by default and a
+    /// fixed even SGPR pair only under the deferred `LG1XX_ACO_MASK=pair` knob,
+    /// which this port does not emit, so the mask is VCC and this cannot fail.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the C++ emit_cmp_select (lg1xx_aco_isel.cpp:2164) takes seven parameters, this mirrors them one to one plus the receiver"
+    )]
+    fn emit_cmp_select(
+        &mut self,
+        cond: u8,
+        domain: u32,
+        a: Operand,
+        b: Operand,
+        false_v: Operand,
+        true_v: Operand,
+        dst_temp: u32,
+    ) {
+        let mask = Operand::Special(SpecialReg::Vcc);
+        self.emit_cmp_to(cond, domain, a, b, mask);
+        self.emit_cndmask(mask, false_v, true_v, dst_temp);
+    }
+
     /// Emit one ALU instruction, the C++ `emit_alu` (`lg1xx_aco_isel.cpp:2356`),
     /// the compare and select slice's body. A compare defers to its
     /// condition-slot consumer when [`sole_cond_consumer`] finds one, otherwise
@@ -1688,8 +1775,14 @@ impl Isel {
     /// matches the SGPR phi of [`select_loop`]. A boolean `iand`, `ior` or `ixor`
     /// with `bit_size` 1 and two scalar operands takes the R3 SOP2 scalar path.
     /// Otherwise the regular ALU path emits the direct single-op mappings, one
-    /// `v_*` instruction each. The lowering sequences and any op the C++ default
-    /// arm rejects are not landed and reject with `UnsupportedAluOp`.
+    /// `v_*` instruction each, or dispatches the float lowering sequences fmax,
+    /// fmin, fsat, fabs, fdiv, flrp, fsign and isign to their `lower_*` methods,
+    /// each a short multi-instruction sequence over the materialized identity
+    /// operands. Each sequence is its own method rather than an inline arm of
+    /// this switch, the emitted instruction bytes match the C++ cases either
+    /// way. The dot, pow and mod sequences, fdot3, fpow, fmod and frem, are not
+    /// landed, and any op the C++ default arm rejects returns
+    /// `UnsupportedAluOp`.
     ///
     /// # Errors
     ///
@@ -1697,8 +1790,9 @@ impl Isel {
     /// and a `bcsel` or `b2f32` whose condition is not a mask or whose select
     /// fails to materialize, mapped the way the export path maps a resolve
     /// failure, and [`Select::RegisterExhausted`] when the mask-pair pool, the
-    /// VGPR space the regular ALU path and the select arms allocate from, or the
-    /// SGPR space the loop-counter iadd and the R3 boolean arm allocate from runs out.
+    /// VGPR space the regular ALU path, the select arms and the lowering
+    /// sequences allocate from, or the SGPR space the loop-counter iadd and the
+    /// R3 boolean arm allocate from runs out.
     #[expect(
         non_upper_case_globals,
         reason = "the NIR op constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ emit_alu op switch (lg1xx_aco_isel.cpp:2520 to :2865), so the pattern names stay lowercase to match both"
@@ -1837,9 +1931,11 @@ impl Isel {
             }
         }
         // Regular ALU (C++ :2505). Resolve the op's sources, flush any pending
-        // interp p2, allocate the destination VGPR, emit the op, materialize an
-        // inline src0, and register the def. The lowering sequences and the ops
-        // the C++ default arm rejects are not in this switch yet.
+        // interp p2, and allocate the destination VGPR. The float lowering
+        // sequences (fmax through isign) dispatch to their lower_* method and
+        // return, the single-op mappings below set op and fall through to the
+        // src0 materialization tail, and any other op rejects like the C++
+        // default arm.
         let num = divergence::alu_num_inputs(alu.op).ok_or(Select::UnsupportedAluOp(alu.op))?;
         // SAFETY: as_slice(num) reads num nir_alu_src from the flexible array at
         // the alu source offset, within the alu allocation.
@@ -1861,6 +1957,14 @@ impl Isel {
             reason = "fmul and fneg both lower to v_mul_f32, the C++ fmul case and the fneg case (lg1xx_aco_isel.cpp:2761) share the opcode, and fneg carries the src1 = -1.0 override after this match, so the identical bodies are intentional"
         )]
         let op = match alu.op {
+            nir_op_nir_op_fmax => return self.lower_fmax(alu, &mut src, vidx),
+            nir_op_nir_op_fmin => return self.lower_fmin(alu, &mut src, vidx),
+            nir_op_nir_op_fsat => return self.lower_fsat(alu, &mut src, vidx),
+            nir_op_nir_op_fabs => return self.lower_fabs(alu, &mut src, vidx),
+            nir_op_nir_op_fdiv => return self.lower_fdiv(alu, &mut src, vidx),
+            nir_op_nir_op_flrp => return self.lower_flrp(alu, &mut src, vidx),
+            nir_op_nir_op_fsign => return self.lower_fsign(alu, &mut src, vidx),
+            nir_op_nir_op_isign => return self.lower_isign(alu, &mut src, vidx),
             nir_op_nir_op_mov => Opcode::VMovB32,
             nir_op_nir_op_fadd => Opcode::VAddF32,
             nir_op_nir_op_fsub => Opcode::VSubF32,
@@ -1996,6 +2100,383 @@ impl Isel {
         if !self.emit_select_vcc(cond_def, Operand::ImmI32(0), Operand::ImmF32(1.0), vidx) {
             return Err(Select::UnsupportedAluOp(alu.op));
         }
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fmax(a, b)` as `v_max_f32(a, b, -inf)`, the C++ `emit_alu` fmax
+    /// case (`lg1xx_aco_isel.cpp:2555`). The third source is a -inf VGPR, max's
+    /// identity element, and the hardware requires a real operand there, a left
+    /// src2 slot encodes as s0 and produces wrong frames. Both sources
+    /// materialize inline constants first, an inline 0 through the SGPR
+    /// fallback, so the 0x80 literal never lands in the VOP3 src0 slot.
+    fn lower_fmax(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        for i in 0..2 {
+            let other = src[1 - i];
+            if matches!(src[i], Operand::ImmI32(0)) {
+                src[i] = self
+                    .materialize_zero_vgpr(other)
+                    .ok_or(Select::RegisterExhausted)?;
+            } else if matches!(src[i], Operand::ImmI32(_) | Operand::ImmF32(_)) {
+                self.materialize_src0_inline(Opcode::VMaxF32, &mut src[i])
+                    .ok_or(Select::RegisterExhausted)?;
+            }
+        }
+        // The -inf identity must be materialized before the append, the
+        // constant-pool move is an in-place append and would otherwise land
+        // after its use point.
+        let neg_inf = self
+            .materialize_neg_inf_vgpr()
+            .ok_or(Select::RegisterExhausted)?;
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let ins = self.append(Opcode::VMaxF32);
+        ins.dst = dst;
+        ins.src[0] = src[0];
+        ins.src[1] = src[1];
+        ins.src[2] = neg_inf;
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fmin(a, b)` as `v_med3_f32(a, b, -inf)`, the C++ `emit_alu` fmin
+    /// case (`lg1xx_aco_isel.cpp:2583`). The median of {a, b, -inf} is min(a, b)
+    /// because -inf sorts below both, and the 0x10B0 max opcode cannot produce a
+    /// minimum, `v_min_f32` was disproven on real hardware. The source
+    /// materialization matches fmax, the inline constants move through the same
+    /// `v_max_f32` register-only rule, only the third operand and the final
+    /// opcode differ.
+    fn lower_fmin(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        for i in 0..2 {
+            let other = src[1 - i];
+            if matches!(src[i], Operand::ImmI32(0)) {
+                src[i] = self
+                    .materialize_zero_vgpr(other)
+                    .ok_or(Select::RegisterExhausted)?;
+            } else if matches!(src[i], Operand::ImmI32(_) | Operand::ImmF32(_)) {
+                self.materialize_src0_inline(Opcode::VMaxF32, &mut src[i])
+                    .ok_or(Select::RegisterExhausted)?;
+            }
+        }
+        // The med3 third operand is -inf, materialized through the SGPR literal
+        // path, the C++ `materialize_inf_vgpr(c, false, ...)` call.
+        let inf = self
+            .materialize_inf_vgpr(false)
+            .ok_or(Select::RegisterExhausted)?;
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let ins = self.append(Opcode::VMed3F32);
+        ins.dst = dst;
+        ins.src[0] = src[0];
+        ins.src[1] = src[1];
+        ins.src[2] = inf;
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fsat(x)` as `v_max_f32_clamp(x, 0, -inf)`, the C++ `emit_alu` fsat
+    /// case (`lg1xx_aco_isel.cpp:2607`). The clamp bit restricts the result to
+    /// [0, 1] and max(x, 0, -inf) lifts x to 0 from below, so the sequence is
+    /// clamp(x, 0, 1). The second source is a zero VGPR built from x itself with
+    /// `v_mul_f32`, the third the -inf identity, both real operands because a
+    /// left src2 slot encodes as s0 and the 2-source form was ruled bad on real
+    /// hardware.
+    fn lower_fsat(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        self.materialize_float_alu_src0(&mut src[0])
+            .ok_or(Select::RegisterExhausted)?;
+        let zero = self
+            .materialize_zero_vgpr(src[0])
+            .ok_or(Select::RegisterExhausted)?;
+        let neg_inf = self
+            .materialize_neg_inf_vgpr()
+            .ok_or(Select::RegisterExhausted)?;
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let sat = self.append(Opcode::VMaxF32Clamp);
+        sat.dst = dst;
+        sat.src[0] = src[0];
+        sat.src[1] = zero;
+        sat.src[2] = neg_inf;
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fabs(x)` as `v_mul_f32(x, -1.0)` then `v_max_f32(x, -x, -inf)`, the
+    /// C++ `emit_alu` fabs case (`lg1xx_aco_isel.cpp:2736`). The first product
+    /// is -x, and max(x, -x) is the magnitude with -inf as max's identity in the
+    /// third slot the hardware requires. The C++ uses x directly in both src0
+    /// slots without a separate materialization, ported as-is.
+    fn lower_fabs(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        let tvidx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let neg = self.append(Opcode::VMulF32);
+        neg.dst = Operand::Temp {
+            id: tvidx,
+            class: RegClass::Vgpr,
+        };
+        neg.src[0] = src[0];
+        neg.src[1] = Operand::ImmF32(-1.0);
+        let neg_inf = self
+            .materialize_neg_inf_vgpr()
+            .ok_or(Select::RegisterExhausted)?;
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let ins = self.append(Opcode::VMaxF32);
+        ins.dst = dst;
+        ins.src[0] = src[0];
+        ins.src[1] = Operand::Temp {
+            id: tvidx,
+            class: RegClass::Vgpr,
+        };
+        ins.src[2] = neg_inf;
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fdiv(x, y)` as `v_rcp_f32(1/y)` then `v_mul_f32(x, rcp)`, the C++
+    /// `emit_alu` fdiv case (`lg1xx_aco_isel.cpp:2636`). The hardware has no
+    /// divide instruction, so the quotient is x times the reciprocal of y. Both
+    /// sources materialize their inline constants first, the reciprocal feeds
+    /// the multiply through a temporary VGPR.
+    fn lower_fdiv(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        self.materialize_float_alu_src0(&mut src[0])
+            .ok_or(Select::RegisterExhausted)?;
+        self.materialize_float_alu_src0(&mut src[1])
+            .ok_or(Select::RegisterExhausted)?;
+        let ridx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let rcp = self.append(Opcode::VRcpF32);
+        rcp.dst = Operand::Temp {
+            id: ridx,
+            class: RegClass::Vgpr,
+        };
+        rcp.src[0] = src[1];
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let mul = self.append(Opcode::VMulF32);
+        mul.dst = dst;
+        mul.src[0] = src[0];
+        mul.src[1] = Operand::Temp {
+            id: ridx,
+            class: RegClass::Vgpr,
+        };
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `flrp(a, b, t)` as `v_sub_f32(b, a)` then `v_fma_f32(t, b-a, a)`,
+    /// the C++ `emit_alu` flrp case (`lg1xx_aco_isel.cpp:2653`). The product
+    /// t * (b - a) plus a is the lerp, and the difference rides a temporary VGPR
+    /// between the subtract and the fused multiply-add. The C++ materializes a
+    /// and b, a also being the fma addend, and uses t directly in the fma src0.
+    fn lower_flrp(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        self.materialize_float_alu_src0(&mut src[0])
+            .ok_or(Select::RegisterExhausted)?;
+        self.materialize_float_alu_src0(&mut src[1])
+            .ok_or(Select::RegisterExhausted)?;
+        let didx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let sub = self.append(Opcode::VSubF32);
+        sub.dst = Operand::Temp {
+            id: didx,
+            class: RegClass::Vgpr,
+        };
+        sub.src[0] = src[1];
+        sub.src[1] = src[0];
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let fma = self.append(Opcode::VFmaF32);
+        fma.dst = dst;
+        fma.src[0] = src[2];
+        fma.src[1] = Operand::Temp {
+            id: didx,
+            class: RegClass::Vgpr,
+        };
+        fma.src[2] = src[0];
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `fsign(x)` as two mask selects then `v_sub_f32(t1, t2)`, the C++
+    /// `emit_alu` fsign case (`lg1xx_aco_isel.cpp:2769`). t1 is 1.0 where x >= 0
+    /// and t2 is 1.0 where x <= 0, so the difference is 1 for x > 0, -1 for x < 0
+    /// and 0 for x = 0. The >= and <= forms make x = plus or minus 0.0 satisfy
+    /// both sides and cancel to 0, matching the GLSL sign convention a pure bit
+    /// test would break on -0.0. The constant 0 stays in src1, the phaseR rule
+    /// bars an inline 0 in src0.
+    fn lower_fsign(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        self.materialize_float_alu_src0(&mut src[0])
+            .ok_or(Select::RegisterExhausted)?;
+        let t1 = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let t2 = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        // cond 6 is ge and cond 3 is le, domain 0 the float compare group.
+        self.emit_cmp_select(
+            6,
+            0,
+            src[0],
+            Operand::ImmI32(0),
+            Operand::ImmI32(0),
+            Operand::ImmF32(1.0),
+            t1,
+        );
+        self.emit_cmp_select(
+            3,
+            0,
+            src[0],
+            Operand::ImmI32(0),
+            Operand::ImmI32(0),
+            Operand::ImmF32(1.0),
+            t2,
+        );
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let sub = self.append(Opcode::VSubF32);
+        sub.dst = dst;
+        sub.src[0] = Operand::Temp {
+            id: t1,
+            class: RegClass::Vgpr,
+        };
+        sub.src[1] = Operand::Temp {
+            id: t2,
+            class: RegClass::Vgpr,
+        };
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
+    }
+
+    /// Lower `isign(x)` as two mask selects then `v_add_u32(t1, t2)`, the C++
+    /// `emit_alu` isign case (`lg1xx_aco_isel.cpp:2792`). t1 is 1 where x >= 0
+    /// and t2 is -1 where x <= 0, so the sum is 1 for x > 0, -1 for x < 0 and 0
+    /// for x = 0. The add over a -1 cndmask replaces a subtraction, the C++
+    /// avoids `v_sub_u32` on purpose. This is the signed integer domain, so no
+    /// float src0 materialization runs and the constant 0 stays in src1.
+    fn lower_isign(
+        &mut self,
+        alu: &nir_alu_instr,
+        src: &mut [Operand; 3],
+        vidx: u32,
+    ) -> Result<(), Select> {
+        let t1 = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let t2 = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        // cond 6 is ge and cond 3 is le, domain 1 the signed integer group.
+        self.emit_cmp_select(
+            6,
+            1,
+            src[0],
+            Operand::ImmI32(0),
+            Operand::ImmI32(0),
+            Operand::ImmI32(1),
+            t1,
+        );
+        self.emit_cmp_select(
+            3,
+            1,
+            src[0],
+            Operand::ImmI32(0),
+            Operand::ImmI32(0),
+            Operand::ImmI32(-1),
+            t2,
+        );
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        let add = self.append(Opcode::VAddU32);
+        add.dst = dst;
+        add.src[0] = Operand::Temp {
+            id: t1,
+            class: RegClass::Vgpr,
+        };
+        add.src[1] = Operand::Temp {
+            id: t2,
+            class: RegClass::Vgpr,
+        };
         self.vals.push(ValEntry {
             def: std::ptr::from_ref(&alu.def),
             temp: vidx,
@@ -6296,6 +6777,635 @@ mod tests {
         );
     }
 
+    /// An `Isel` with `n` leaked `mov` defs pre-registered as VGPR temps v0
+    /// through v(n-1), clean register sources a lowering sequence reads without
+    /// any constant materialization, and `next_vgpr` at n so the sequence's
+    /// destination and its materialized constants allocate fresh VGPRs. The
+    /// defs are `mov` fixtures, never constant-folded, and they leak, so the
+    /// pointers stay valid for the value table and the `alu_vec_fixture` the
+    /// caller builds from them.
+    fn isel_with_vgpr_srcs(n: usize) -> (Isel, Vec<*mut nir_def>) {
+        let mut c = ctx_with_block();
+        let mut defs = Vec::with_capacity(n);
+        for index in 0..n {
+            let fixture = alu_fixture(nir_op_nir_op_mov);
+            let def = std::ptr::from_mut(&mut fixture.def);
+            c.vals.push(ValEntry {
+                def,
+                temp: u32::try_from(index).expect("the source index fits a u32"),
+                reg_class: RegClass::Vgpr,
+                fixed: false,
+            });
+            defs.push(def);
+        }
+        c.next_vgpr = u32::try_from(n).expect("the source count fits a u32");
+        (c, defs)
+    }
+
+    #[test]
+    fn emit_alu_lowers_fmax_to_v_max_f32_with_a_neg_inf_third_source() {
+        // fmax (C++ :2555) lowers to v_max_f32(a, b, -inf), the third source a
+        // real -inf VGPR because a left src2 slot encodes as s0 and the hardware
+        // needs the max family's third operand. With register sources a=v0 and
+        // b=v1 the only materialization is the -inf, an s_mov_b32 literal into
+        // an SGPR then a v_mov_b32 into a fresh VGPR, so the emission is
+        // s_mov_b32, v_mov_b32, v_max_f32 and the max carries all three sources.
+        // Dropping the third source, emitting a v_min_f32, or skipping the -inf
+        // materialization changes the sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(2);
+        let alu = alu_vec_fixture(nir_op_nir_op_fmax, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 3);
+        assert_eq!(ins[0].opcode, Opcode::SMovB32);
+        assert_eq!(ins[1].opcode, Opcode::VMovB32);
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(ins[2].opcode, Opcode::VMaxF32);
+        assert_eq!(
+            ins[2].dst,
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[1],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[2],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_fmin_to_v_med3_f32_with_a_neg_inf_third_source() {
+        // fmin (C++ :2583) lowers to v_med3_f32(a, b, -inf), the median of three
+        // values being the minimum because -inf sorts below both, the 0x10B0 max
+        // opcode unable to produce a minimum. The source materialization matches
+        // fmax, only the third operand path and the final opcode differ, so the
+        // emission is s_mov_b32, v_mov_b32, v_med3_f32. Emitting a v_max_f32 or a
+        // v_min_f32 instead changes the final opcode and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(2);
+        let alu = alu_vec_fixture(nir_op_nir_op_fmin, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 3);
+        assert_eq!(ins[0].opcode, Opcode::SMovB32);
+        assert_eq!(ins[1].opcode, Opcode::VMovB32);
+        assert_eq!(ins[2].opcode, Opcode::VMed3F32);
+        assert_eq!(
+            ins[2].dst,
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[1],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[2].src[2],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_fmin_allocates_a_fresh_neg_inf_vgpr_per_call() {
+        // fmin takes its -inf through the non-pooled materialize_inf_vgpr (C++
+        // :2597), a fresh VGPR per call, unlike the pooled max family (fmax, fabs,
+        // fsat) that shares one -inf VGPR. Two fmin calls move the literal into two
+        // distinct VGPRs, v3 then v5, the second reusing the cached -inf SGPR so it
+        // adds only a v_mov and the med3. A lower_fmin switched to the pooled helper
+        // would share one -inf VGPR, emit four instructions and reuse v3, fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(2);
+        let first = alu_vec_fixture(nir_op_nir_op_fmin, &defs, 0);
+        assert_eq!(c.emit_alu(first), Ok(()));
+        let second = alu_vec_fixture(nir_op_nir_op_fmin, &defs, 0);
+        assert_eq!(c.emit_alu(second), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 5);
+        assert_eq!(
+            ins[2].src[2],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[3].opcode, Opcode::VMovB32);
+        assert_eq!(ins[4].opcode, Opcode::VMed3F32);
+        assert_eq!(
+            ins[4].src[2],
+            Operand::Temp {
+                id: 5,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_fsat_to_v_max_f32_clamp_with_zero_and_neg_inf() {
+        // fsat (C++ :2607) lowers to v_max_f32_clamp(x, 0, -inf), the clamp bit
+        // restricting the result to [0, 1] and max(x, 0, -inf) lifting x to 0
+        // from below. The zero second source is a v_mul_f32 of x by inline 0 and
+        // the third the -inf identity, both real operands. With x=v0 the emission
+        // is v_mul_f32 (zero), s_mov_b32, v_mov_b32 (-inf), v_max_f32_clamp, four
+        // instructions. Dropping the zero, the -inf, or the clamp bit changes the
+        // sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(1);
+        let alu = alu_vec_fixture(nir_op_nir_op_fsat, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 4);
+        assert_eq!(ins[0].opcode, Opcode::VMulF32);
+        assert_eq!(
+            ins[0].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[0].src[1], Operand::ImmI32(0));
+        assert_eq!(ins[1].opcode, Opcode::SMovB32);
+        assert_eq!(ins[2].opcode, Opcode::VMovB32);
+        assert_eq!(ins[3].opcode, Opcode::VMaxF32Clamp);
+        assert_eq!(
+            ins[3].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[3].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[3].src[1],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[3].src[2],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_fabs_to_v_mul_f32_then_v_max_f32() {
+        // fabs (C++ :2736) lowers to v_mul_f32(x, -1.0) then v_max_f32(x, -x,
+        // -inf), the magnitude being max(x, -x) with -inf as the max identity in
+        // the third slot. The C++ uses x directly in both src0 slots, no separate
+        // materialization. With x=v0 the emission is v_mul_f32 (neg), s_mov_b32,
+        // v_mov_b32 (-inf), v_max_f32, four instructions, the neg product riding a
+        // temporary VGPR. Emitting a v_sub_f32 or dropping the max changes the
+        // sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(1);
+        let alu = alu_vec_fixture(nir_op_nir_op_fabs, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 4);
+        assert_eq!(ins[0].opcode, Opcode::VMulF32);
+        assert_eq!(ins[0].src[1], Operand::ImmF32(-1.0));
+        assert_eq!(ins[1].opcode, Opcode::SMovB32);
+        assert_eq!(ins[2].opcode, Opcode::VMovB32);
+        assert_eq!(ins[3].opcode, Opcode::VMaxF32);
+        assert_eq!(
+            ins[3].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[3].src[1],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_fdiv_to_v_rcp_f32_then_v_mul_f32() {
+        // fdiv (C++ :2636) lowers to v_rcp_f32(1/y) then v_mul_f32(x, rcp), the
+        // hardware having no divide instruction. Both sources materialize their
+        // inline constants first, the reciprocal feeding the multiply through a
+        // temporary VGPR. With register sources a=v0 and b=v1 there is no
+        // materialization, so the emission is v_rcp_f32 then v_mul_f32, two
+        // instructions. Swapping the multiply operands or emitting a single
+        // instruction changes the sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(2);
+        let alu = alu_vec_fixture(nir_op_nir_op_fdiv, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VRcpF32);
+        assert_eq!(
+            ins[0].src[0],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[1].opcode, Opcode::VMulF32);
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[1].src[1],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_flrp_to_v_sub_f32_then_v_fma_f32() {
+        // flrp (C++ :2653) lowers to v_sub_f32(b, a) then v_fma_f32(t, b-a, a),
+        // the product t * (b - a) plus a being the lerp, the difference riding a
+        // temporary VGPR. The C++ materializes a and b and uses t directly in the
+        // fma src0. With register sources a=v0, b=v1, t=v2 the emission is
+        // v_sub_f32 then v_fma_f32, two instructions, the sub carrying (b, a) and
+        // the fma carrying (t, b-a, a). Swapping the sub operands or the fma
+        // sources changes the sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(3);
+        let alu = alu_vec_fixture(nir_op_nir_op_flrp, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VSubF32);
+        assert_eq!(
+            ins[0].src[0],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[0].src[1],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[1].opcode, Opcode::VFmaF32);
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[1].src[1],
+            Operand::Temp {
+                id: 4,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[1].src[2],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_fsign_to_two_mask_selects_then_v_sub_f32() {
+        // fsign (C++ :2769) lowers to two mask selects then v_sub_f32(t1, t2), t1
+        // being 1.0 where x >= 0 and t2 1.0 where x <= 0, so the difference is 1,
+        // -1 or 0 for x > 0, x < 0 and x = 0, the >= / <= forms cancelling at
+        // plus or minus zero. The constant 0 stays in src1, the phaseR rule. With
+        // x=v0 the emission is v_cmp, v_cndmask_b32, v_cmp, v_cndmask_b32,
+        // v_sub_f32, five instructions, the first compare condition 6 (ge) and
+        // the second 3 (le), both domain 0 (float). Flipping a condition code or
+        // the final opcode changes the sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(1);
+        let alu = alu_vec_fixture(nir_op_nir_op_fsign, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 5);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].aux[0], 6);
+        assert_eq!(ins[0].aux[2], 0);
+        assert_eq!(ins[1].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[1].src[1], Operand::ImmF32(1.0));
+        assert_eq!(ins[2].opcode, Opcode::VCmp);
+        assert_eq!(ins[2].aux[0], 3);
+        assert_eq!(ins[2].aux[2], 0);
+        assert_eq!(ins[3].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[4].opcode, Opcode::VSubF32);
+        assert_eq!(
+            ins[4].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[4].src[0],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[4].src[1],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_lowers_isign_to_two_mask_selects_then_v_add_u32() {
+        // isign (C++ :2792) lowers to two mask selects then v_add_u32(t1, t2), t1
+        // being 1 where x >= 0 and t2 -1 where x <= 0, the add over a -1 cndmask
+        // replacing a subtraction the C++ avoids on purpose. This is the signed
+        // integer domain, so no float src0 materialization runs and the constant 0
+        // stays in src1. With x=v0 the emission is v_cmp, v_cndmask_b32, v_cmp,
+        // v_cndmask_b32, v_add_u32, five instructions, the compares condition 6
+        // (ge) and 3 (le), both domain 1 (signed int). Flipping the final opcode
+        // to a subtraction or a domain changes the sequence and this fails.
+        let (mut c, defs) = isel_with_vgpr_srcs(1);
+        let alu = alu_vec_fixture(nir_op_nir_op_isign, &defs, 0);
+        assert_eq!(c.emit_alu(alu), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 5);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].aux[0], 6);
+        assert_eq!(ins[0].aux[2], 1);
+        assert_eq!(ins[1].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[1].src[1], Operand::ImmI32(1));
+        assert_eq!(ins[2].opcode, Opcode::VCmp);
+        assert_eq!(ins[2].aux[0], 3);
+        assert_eq!(ins[2].aux[2], 1);
+        assert_eq!(ins[3].opcode, Opcode::VCndmaskB32);
+        assert_eq!(ins[3].src[1], Operand::ImmI32(-1));
+        assert_eq!(ins[4].opcode, Opcode::VAddU32);
+        assert_eq!(
+            ins[4].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[4].src[0],
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(
+            ins[4].src[1],
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn materialize_neg_inf_vgpr_materializes_minus_inf_through_the_pool() {
+        // materialize_neg_inf_vgpr (C++ :620) is the max-family third source, a
+        // -inf VGPR through the constant pool, so the first call emits an
+        // s_mov_b32 carrying the -inf literal into an SGPR and a v_mov_b32 into a
+        // fresh VGPR, and a second call is a pool hit returning the same VGPR with
+        // no new instruction. The dedup is the point, N max-family emissions cost
+        // one -inf, not N. Skipping the pool or emitting a fresh -inf per call
+        // changes the second call's instruction count and this fails.
+        let mut c = ctx_with_block();
+        let first = c.materialize_neg_inf_vgpr().expect("a VGPR is free");
+        assert_eq!(
+            first,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::SMovB32);
+        // -8_388_608 is 0xff800000, the -inf bit pattern, as the i32 literal the
+        // SOP1 path carries.
+        assert_eq!(ins[0].src[0], Operand::ImmI32(-8_388_608));
+        assert_eq!(ins[1].opcode, Opcode::VMovB32);
+        let second = c.materialize_neg_inf_vgpr().expect("the pool holds -inf");
+        assert_eq!(second, first);
+        assert_eq!(c.prog.blocks[0].instructions.len(), 2);
+    }
+
+    #[test]
+    fn materialize_inf_vgpr_moves_an_sgpr_literal_into_a_fresh_vgpr() {
+        // materialize_inf_vgpr (C++ :590) is the fmin med3 third operand: an
+        // s_mov_b32 carries the inf literal into an SGPR, a v_mov_b32 moves it
+        // into a fresh VGPR, and the positive flag picks 0x7f800000 over
+        // 0xff800000. The VGPR is fresh each call, the med3 operand consumed by
+        // one med3, the SGPR cached per bit pattern. The negative call moves
+        // v0, the positive call a distinct literal and SGPR into v1, and a second
+        // negative call reuses the cached SGPR but still moves a fresh v2.
+        let mut c = ctx_with_block();
+        let neg = c.materialize_inf_vgpr(false).expect("registers are free");
+        assert_eq!(
+            neg,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::SMovB32);
+        assert_eq!(ins[0].src[0], Operand::ImmI32(-8_388_608));
+        assert_eq!(ins[1].opcode, Opcode::VMovB32);
+        let pos = c.materialize_inf_vgpr(true).expect("registers are free");
+        assert_eq!(
+            pos,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins2 = &c.prog.blocks[0].instructions;
+        assert_eq!(ins2.len(), 4);
+        assert_eq!(ins2[2].opcode, Opcode::SMovB32);
+        // 2_139_095_040 is 0x7f800000, the +inf bit pattern, as an i32 literal.
+        assert_eq!(ins2[2].src[0], Operand::ImmI32(2_139_095_040));
+        assert_eq!(ins2[3].opcode, Opcode::VMovB32);
+        let neg2 = c.materialize_inf_vgpr(false).expect("registers are free");
+        assert_eq!(
+            neg2,
+            Operand::Temp {
+                id: 2,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins3 = &c.prog.blocks[0].instructions;
+        // The cached -inf SGPR means no new s_mov_b32, only the fresh v2 move.
+        assert_eq!(ins3.len(), 5);
+        assert_eq!(ins3[4].opcode, Opcode::VMovB32);
+    }
+
+    #[test]
+    fn materialize_float_alu_src0_moves_inline_constants_and_keeps_registers() {
+        // materialize_float_alu_src0 (C++ :684) is the multi-instruction twin of
+        // the regular path's src0 tail: a register src0 stays put, an inline 0
+        // becomes a v_mul_f32 zero, any other inline becomes a v_mov_b32 into a
+        // fresh VGPR, because the VOP3 float src0 slot rejects inline constants.
+        // A register source emits nothing, an inline float moves one v_mov_b32,
+        // and an inline 0 moves one v_mul_f32. Dropping the zero branch or the
+        // register check changes the emission and this fails.
+        let mut c = ctx_with_block();
+        let mut reg = Operand::Temp {
+            id: 3,
+            class: RegClass::Vgpr,
+        };
+        c.materialize_float_alu_src0(&mut reg)
+            .expect("registers are free");
+        assert_eq!(
+            reg,
+            Operand::Temp {
+                id: 3,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        let mut f = Operand::ImmF32(1.0);
+        c.materialize_float_alu_src0(&mut f)
+            .expect("a VGPR is free");
+        assert_eq!(
+            f,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::VMovB32);
+        assert_eq!(ins[0].src[0], Operand::ImmF32(1.0));
+        let mut z = Operand::ImmI32(0);
+        c.materialize_float_alu_src0(&mut z)
+            .expect("a VGPR is free");
+        assert_eq!(
+            z,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        let ins2 = &c.prog.blocks[0].instructions;
+        assert_eq!(ins2.len(), 2);
+        assert_eq!(ins2[1].opcode, Opcode::VMulF32);
+        assert_eq!(ins2[1].src[1], Operand::ImmI32(0));
+    }
+
+    #[test]
+    fn emit_cmp_select_emits_a_vcmp_and_cndmask_over_vcc() {
+        // emit_cmp_select (C++ :2164) is the fsign/isign building block: a v_cmp
+        // writing VCC, then a v_cndmask_b32 selecting the true and false values
+        // over VCC into the destination temp. The C++ mask_operand picks VCC by
+        // default, the pair form a deferred knob this port does not emit, so the
+        // mask is VCC and the cndmask src2 is VCC. Swapping the true and false
+        // values swaps src1 and src0, and dropping the v_cmp leaves the cndmask
+        // over an unwritten mask.
+        let mut c = ctx_with_block();
+        c.emit_cmp_select(
+            6,
+            0,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr,
+            },
+            Operand::ImmI32(0),
+            Operand::ImmI32(0),
+            Operand::ImmF32(1.0),
+            1,
+        );
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(ins[0].dst, Operand::Special(SpecialReg::Vcc));
+        assert_eq!(ins[0].aux[0], 6);
+        assert_eq!(ins[0].aux[2], 0);
+        assert_eq!(ins[1].opcode, Opcode::VCndmaskB32);
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[1].src[0], Operand::ImmI32(0));
+        assert_eq!(ins[1].src[1], Operand::ImmF32(1.0));
+        assert_eq!(ins[1].src[2], Operand::Special(SpecialReg::Vcc));
+    }
+
     #[test]
     fn emit_alu_maps_every_single_op_nir_op_to_its_opcode() {
         // The regular ALU path lowers each single-op NIR op to one VOP opcode, the
@@ -6312,9 +7422,10 @@ mod tests {
         // that stops materializing or a non-float op that starts, changes the count
         // and fails here, and a dedicated test pins the owner's set against the C++
         // list.
-        // The lowering sequences (fmax, fmin, fsat, fdiv, flrp, fdot3, fpow, fabs,
-        // fsign, isign, fmod, frem) are not in this table, they land in later
-        // slices.
+        // The lowering sequences are multi-instruction, not single-op mappings,
+        // so they are not in this table. fmax, fmin, fsat, fabs, fdiv, flrp,
+        // fsign and isign each have their own lowering test, and fdot3, fpow,
+        // fmod and frem land in a later slice.
         let table: &[(u32, Opcode)] = &[
             (nir_op_nir_op_mov, Opcode::VMovB32),
             (nir_op_nir_op_fadd, Opcode::VAddF32),
