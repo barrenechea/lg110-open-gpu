@@ -640,7 +640,9 @@ fn all_srcs_invariant(instr: &nir_instr, loop_: &nir_loop) -> bool {
 }
 
 /// The input count of an ALU opcode, or `None` when the opcode is out of range.
-fn alu_num_inputs(op: u32) -> Option<usize> {
+/// `pub(crate)` so the instruction selector's regular `emit_alu` path resolves
+/// the same source count the C++ reads from `nir_op_infos[].num_inputs`.
+pub(crate) fn alu_num_inputs(op: u32) -> Option<usize> {
     let idx = usize::try_from(op).ok()?;
     ALU_NUM_INPUTS.get(idx).copied().map(usize::from)
 }
@@ -1558,10 +1560,17 @@ mod tests {
         nir_intrinsic_index_flag_NIR_INTRINSIC_ACCESS,
         nir_intrinsic_op_nir_intrinsic_load_base_vertex, nir_intrinsic_op_nir_intrinsic_load_input,
         nir_intrinsic_op_nir_intrinsic_store_output, nir_jump_instr, nir_jump_type_nir_jump_break,
-        nir_loop, nir_op_nir_op_fadd, nir_op_nir_op_iadd, nir_op_nir_op_mov, nir_phi_instr,
-        nir_phi_src, nir_tex_instr, nir_tex_src, nir_tex_src_type_nir_tex_src_sampler_deref,
-        nir_texop_nir_texop_sparse_residency_intel, nir_texop_nir_texop_tex, nir_variable,
-        nir_variable_mode_nir_var_function_temp, nir_variable_mode_nir_var_uniform,
+        nir_loop, nir_op_nir_op_f2i32, nir_op_nir_op_f2u32, nir_op_nir_op_fadd,
+        nir_op_nir_op_fceil, nir_op_nir_op_fcos, nir_op_nir_op_fexp2, nir_op_nir_op_ffloor,
+        nir_op_nir_op_ffma, nir_op_nir_op_ffract, nir_op_nir_op_flog2, nir_op_nir_op_fmul,
+        nir_op_nir_op_fneg, nir_op_nir_op_frcp, nir_op_nir_op_frsq, nir_op_nir_op_fsin,
+        nir_op_nir_op_fsqrt, nir_op_nir_op_fsub, nir_op_nir_op_ftrunc, nir_op_nir_op_i2f32,
+        nir_op_nir_op_iadd, nir_op_nir_op_iand, nir_op_nir_op_ior, nir_op_nir_op_ishl,
+        nir_op_nir_op_ishr, nir_op_nir_op_ixor, nir_op_nir_op_mov, nir_op_nir_op_u2f32,
+        nir_op_nir_op_ushr, nir_phi_instr, nir_phi_src, nir_tex_instr, nir_tex_src,
+        nir_tex_src_type_nir_tex_src_sampler_deref, nir_texop_nir_texop_sparse_residency_intel,
+        nir_texop_nir_texop_tex, nir_variable, nir_variable_mode_nir_var_function_temp,
+        nir_variable_mode_nir_var_uniform,
     };
     use lg1xx_nir_bindings::nir_intrinsics_meta::NIR_INTRINSIC_INDEX_MAP;
 
@@ -1658,6 +1667,54 @@ mod tests {
             assert_eq!(
                 access_slot, 0,
                 "an always-uniform intrinsic declares an access slot"
+            );
+        }
+    }
+
+    #[test]
+    fn alu_num_inputs_pins_every_regular_alu_op_count() {
+        // The regular ALU path sizes its source walk from this table for each op
+        // it lowers, the stand-in for the un-linkable nir_op_infos. These counts
+        // pin the single-op mappings the isel emit_alu op switch lowers
+        // (lg1xx_aco_isel.cpp:2520): ffma is the only three-source op, mov, the
+        // single-source float ops and the four conversions carry one source, and
+        // the rest carry two. A wrong count here mis-sizes the source walk the
+        // isel path reads, so the counts are pinned next to the table.
+        let table: &[(u32, u8)] = &[
+            (nir_op_nir_op_mov, 1),
+            (nir_op_nir_op_fadd, 2),
+            (nir_op_nir_op_fsub, 2),
+            (nir_op_nir_op_fmul, 2),
+            (nir_op_nir_op_ffma, 3),
+            (nir_op_nir_op_fsqrt, 1),
+            (nir_op_nir_op_frcp, 1),
+            (nir_op_nir_op_ffract, 1),
+            (nir_op_nir_op_ftrunc, 1),
+            (nir_op_nir_op_fceil, 1),
+            (nir_op_nir_op_ffloor, 1),
+            (nir_op_nir_op_fexp2, 1),
+            (nir_op_nir_op_flog2, 1),
+            (nir_op_nir_op_frsq, 1),
+            (nir_op_nir_op_fsin, 1),
+            (nir_op_nir_op_fcos, 1),
+            (nir_op_nir_op_fneg, 1),
+            (nir_op_nir_op_iand, 2),
+            (nir_op_nir_op_ior, 2),
+            (nir_op_nir_op_ixor, 2),
+            (nir_op_nir_op_ishl, 2),
+            (nir_op_nir_op_ushr, 2),
+            (nir_op_nir_op_ishr, 2),
+            (nir_op_nir_op_i2f32, 1),
+            (nir_op_nir_op_u2f32, 1),
+            (nir_op_nir_op_f2i32, 1),
+            (nir_op_nir_op_f2u32, 1),
+            (nir_op_nir_op_iadd, 2),
+        ];
+        for &(op, expected) in table {
+            assert_eq!(
+                alu_num_inputs(op),
+                Some(usize::from(expected)),
+                "the op {op:?} carries {expected} sources"
             );
         }
     }

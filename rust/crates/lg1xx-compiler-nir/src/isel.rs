@@ -15,11 +15,12 @@
 //! before the control-flow walk. The allocation hands out consecutive virtual
 //! temp ids, the invariant the register allocator's wide-def aliasing assumes.
 //!
-//! The remaining instruction bodies, the ALU ops and the control flow are later
-//! slices. Until they land, every instruction the dispatch does not accept is
-//! rejected with a [`Select`] reason, so a single-block shader whose
-//! instructions are all skips still selects into a program ending in
-//! `s_endpgm`, and the pipeline and the C bridge remain provable end to end.
+//! The if and loop control flow and the regular ALU single-op mappings have
+//! landed. The ALU lowering sequences are later slices. Every instruction the
+//! dispatch does not accept is rejected with a [`Select`] reason, so a
+//! single-block shader whose instructions are all skips still selects into a
+//! program ending in `s_endpgm`, and the pipeline and the C bridge remain
+//! provable end to end.
 //! The NIR traversal and cast helpers live in the crate-private `nir` module.
 
 use lg1xx_compiler_core::ir::{
@@ -48,14 +49,21 @@ use lg1xx_nir_bindings::generated::{
     nir_intrinsic_op_nir_intrinsic_load_uniform, nir_intrinsic_op_nir_intrinsic_load_vertex_id,
     nir_intrinsic_op_nir_intrinsic_store_output, nir_intrinsic_op_nir_intrinsic_terminate_if,
     nir_jump_type_nir_jump_break, nir_loop, nir_op, nir_op_nir_op_b2f32, nir_op_nir_op_bcsel,
-    nir_op_nir_op_feq, nir_op_nir_op_feq32, nir_op_nir_op_fge, nir_op_nir_op_fge32,
-    nir_op_nir_op_flt, nir_op_nir_op_flt32, nir_op_nir_op_fneu, nir_op_nir_op_fneu32,
-    nir_op_nir_op_iadd, nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige,
+    nir_op_nir_op_f2i32, nir_op_nir_op_f2u32, nir_op_nir_op_fadd, nir_op_nir_op_fceil,
+    nir_op_nir_op_fcos, nir_op_nir_op_feq, nir_op_nir_op_feq32, nir_op_nir_op_fexp2,
+    nir_op_nir_op_ffloor, nir_op_nir_op_ffma, nir_op_nir_op_ffract, nir_op_nir_op_fge,
+    nir_op_nir_op_fge32, nir_op_nir_op_flog2, nir_op_nir_op_flt, nir_op_nir_op_flt32,
+    nir_op_nir_op_fmul, nir_op_nir_op_fneg, nir_op_nir_op_fneu, nir_op_nir_op_fneu32,
+    nir_op_nir_op_frcp, nir_op_nir_op_frsq, nir_op_nir_op_fsin, nir_op_nir_op_fsqrt,
+    nir_op_nir_op_fsub, nir_op_nir_op_ftrunc, nir_op_nir_op_i2f32, nir_op_nir_op_iadd,
+    nir_op_nir_op_iand, nir_op_nir_op_ieq, nir_op_nir_op_ieq32, nir_op_nir_op_ige,
     nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32, nir_op_nir_op_ine,
-    nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge, nir_op_nir_op_uge32,
-    nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_phi_instr,
-    nir_shader, nir_tex_instr, nir_texop, nir_texop_nir_texop_tex, nir_texop_nir_texop_txb,
-    nir_texop_nir_texop_txf, nir_texop_nir_texop_txl, pipe_format_PIPE_FORMAT_R32_FLOAT,
+    nir_op_nir_op_ine32, nir_op_nir_op_ior, nir_op_nir_op_ishl, nir_op_nir_op_ishr,
+    nir_op_nir_op_ixor, nir_op_nir_op_mov, nir_op_nir_op_u2f32, nir_op_nir_op_uge,
+    nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_ushr,
+    nir_op_nir_op_vec2, nir_op_nir_op_vec4, nir_phi_instr, nir_shader, nir_tex_instr, nir_texop,
+    nir_texop_nir_texop_tex, nir_texop_nir_texop_txb, nir_texop_nir_texop_txf,
+    nir_texop_nir_texop_txl, pipe_format_PIPE_FORMAT_R32_FLOAT,
     pipe_format_PIPE_FORMAT_R32G32_FLOAT, pipe_format_PIPE_FORMAT_R32G32B32_FLOAT,
     pipe_format_PIPE_FORMAT_R32G32B32A32_FLOAT,
 };
@@ -234,8 +242,8 @@ pub enum Select {
     /// An intrinsic the walk does not handle. The C++ `select_block` intrinsic
     /// switch default (`:3332`).
     UnsupportedIntrinsic(nir_intrinsic_op),
-    /// An ALU op the walk does not handle. The C++ `emit_alu` (`:2356`) lands
-    /// with the ALU slice.
+    /// An ALU op the regular ALU path does not lower, a lowering sequence not
+    /// landed or an op the C++ `emit_alu` (`:2356`) default arm rejects.
     UnsupportedAluOp(nir_op),
     /// A texture op this slice does not emit, a bias/lod sample (`txb`, `txl`)
     /// for example. The C++ `emit_tex` (`:1748`) rejects them by default.
@@ -454,7 +462,7 @@ pub struct Isel {
     /// (`lg1xx_aco_isel.cpp:280`): the header phis classified as SGPR and the
     /// `iadd` defs feeding their latch edges. [`Isel::emit_alu`] emits `s_add_i32`
     /// for an `iadd` whose def is in this set, while a plain single-block shader's
-    /// `iadd` is unmarked and rejects until the ALU slice lands `v_add_u32`.
+    /// `iadd` is unmarked and lowers as `v_add_u32` through the regular ALU path.
     /// Compared by address, the same way
     /// [`Isel::ctx_val`] compares a `ValEntry`.
     loop_uniform_defs: Vec<*const nir_def>,
@@ -676,6 +684,41 @@ fn buffer_load_format_width(ncomp: u32, conservative: bool) -> u32 {
     }
 }
 
+/// Whether an opcode is a VOP3 float ALU op whose src0 slot does not accept
+/// inline constants, so [`Isel::materialize_src0_inline`] moves an inline src0
+/// out of the slot with a `v_mov_b32` into a fresh VGPR first. The closed-source
+/// capture has no inline src0 on these float ALU ops, so the port materializes
+/// them to match the C++. Integer, select and shift ops allow src0 inline and
+/// stay out of this set. One owner for the float src0
+/// list, read by the materialization and pinned against the C++ list by the
+/// `op_src0_is_register_only_pins_the_cxx_float_src0_list` test. Ported from the
+/// float case list of `lg1xx_aco_isel.cpp` `materialize_src0_inline` (`:636`).
+#[must_use]
+fn op_src0_is_register_only(op: Opcode) -> bool {
+    matches!(
+        op,
+        Opcode::VAddF32
+            | Opcode::VSubF32
+            | Opcode::VMulF32
+            | Opcode::VMinF32
+            | Opcode::VMaxF32
+            | Opcode::VMacF32
+            | Opcode::VMadF32
+            | Opcode::VFmaF32
+            | Opcode::VSqrtF32
+            | Opcode::VRcpF32
+            | Opcode::VFractF32
+            | Opcode::VTruncF32
+            | Opcode::VCeilF32
+            | Opcode::VFloorF32
+            | Opcode::VExpF32
+            | Opcode::VLogF32
+            | Opcode::VRsqF32
+            | Opcode::VSinF32
+            | Opcode::VCosF32
+    )
+}
+
 impl Isel {
     /// Hand out the next virtual VGPR temp id, or `None` when the virtual id
     /// space is exhausted, a case where the C++ prints "spill unsupported" to
@@ -872,6 +915,88 @@ impl Isel {
             uses: 1,
         });
         Some(vgpr)
+    }
+
+    /// Materialize the zero constant into a fresh VGPR through an SGPR, the
+    /// degenerate path taken when no finite register is available as the
+    /// `v_mul_f32` src0, the fmin/fmax case where both operands are inline
+    /// constants.
+    /// `s_mov_b32` carries the 32-bit literal 0, then `v_mov_b32` moves it into a
+    /// VGPR. Returns `None` when a virtual register runs out. Ported from
+    /// `lg1xx_aco_isel.cpp` `materialize_zero_via_sgpr` (`:549`).
+    fn materialize_zero_via_sgpr(&mut self) -> Option<Operand> {
+        let sgpr = self.materialize_const_sgpr(0)?;
+        let vgpr = self.alloc_vgpr()?;
+        let mov = self.append(Opcode::VMovB32);
+        mov.dst = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        mov.src[0] = Operand::Temp {
+            id: sgpr,
+            class: RegClass::Sgpr,
+        };
+        Some(Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        })
+    }
+
+    /// Materialize the zero constant `0.0f` into a VGPR as `v_mul_f32 v, finite,
+    /// 0`, src1 the inline 0. Never `v_mov_b32 v, 0`, the inline 0 in src0 is
+    /// skipped by the hardware (phaseR), leaving `v` unwritten. `finite` must be a
+    /// known-finite register, else inf times 0 is NaN. When `finite` is not a
+    /// register, the both-inline-constants case, this routes to
+    /// [`Isel::materialize_zero_via_sgpr`]. Returns `None` when a virtual register
+    /// runs out. Ported from `lg1xx_aco_isel.cpp` `materialize_zero_vgpr` (`:571`).
+    fn materialize_zero_vgpr(&mut self, finite: Operand) -> Option<Operand> {
+        if !matches!(finite, Operand::Temp { .. } | Operand::Fixed { .. }) {
+            return self.materialize_zero_via_sgpr();
+        }
+        let vgpr = self.alloc_vgpr()?;
+        let mul = self.append(Opcode::VMulF32);
+        mul.dst = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        mul.src[0] = finite;
+        mul.src[1] = Operand::ImmI32(0);
+        Some(Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        })
+    }
+
+    /// Materialize an inline-constant src0 into a VGPR for the VOP3 float ALU
+    /// ops, whose src0 slot does not accept inline constants (the closed-source
+    /// capture has none, plus the phaseR finding that inline 0 in src0 skips the
+    /// whole wave). Integer, select and shift ops allow src0 inline, so this
+    /// returns unchanged for them. Inline 0 is left to
+    /// [`Isel::materialize_zero_vgpr`], which the regular ALU path routes to it.
+    /// Returns `None` when a virtual register runs out. Ported from
+    /// `lg1xx_aco_isel.cpp` `materialize_src0_inline` (`:636`).
+    fn materialize_src0_inline(&mut self, op: Opcode, src0: &mut Operand) -> Option<()> {
+        if !matches!(*src0, Operand::ImmI32(_) | Operand::ImmF32(_)) {
+            return Some(());
+        }
+        if matches!(*src0, Operand::ImmI32(0)) {
+            return Some(());
+        }
+        if !op_src0_is_register_only(op) {
+            return Some(());
+        }
+        let vgpr = self.alloc_vgpr()?;
+        let mov = self.append(Opcode::VMovB32);
+        mov.dst = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        mov.src[0] = *src0;
+        *src0 = Operand::Temp {
+            id: vgpr,
+            class: RegClass::Vgpr,
+        };
+        Some(())
     }
 
     /// Pass 1b: sort the constant pool by `(uses ascending, bits ascending)` so
@@ -1560,8 +1685,11 @@ impl Isel {
     /// [`Isel::emit_bcsel`], and a `b2f32` does the same through
     /// [`Isel::emit_b2f32`]. A loop-uniform `iadd`, the C++ `emit_alu` B2 P2 arm
     /// (`lg1xx_aco_isel.cpp:2364`), emits `s_add_i32` into an SGPR so the counter
-    /// matches the SGPR phi of [`select_loop`]. Every other ALU op rejects with
-    /// `UnsupportedAluOp`, the full ALU op set lands with the ALU slice.
+    /// matches the SGPR phi of [`select_loop`]. A boolean `iand`, `ior` or `ixor`
+    /// with `bit_size` 1 and two scalar operands takes the R3 SOP2 scalar path.
+    /// Otherwise the regular ALU path emits the direct single-op mappings, one
+    /// `v_*` instruction each. The lowering sequences and any op the C++ default
+    /// arm rejects are not landed and reject with `UnsupportedAluOp`.
     ///
     /// # Errors
     ///
@@ -1569,12 +1697,21 @@ impl Isel {
     /// and a `bcsel` or `b2f32` whose condition is not a mask or whose select
     /// fails to materialize, mapped the way the export path maps a resolve
     /// failure, and [`Select::RegisterExhausted`] when the mask-pair pool, the
-    /// VGPR space or the SGPR space the loop-counter iadd allocates from runs out.
+    /// VGPR space the regular ALU path and the select arms allocate from, or the
+    /// SGPR space the loop-counter iadd and the R3 boolean arm allocate from runs out.
+    #[expect(
+        non_upper_case_globals,
+        reason = "the NIR op constants come from bindgen and keep the C lowercase names, and the match arms mirror the C++ emit_alu op switch (lg1xx_aco_isel.cpp:2520 to :2865), so the pattern names stay lowercase to match both"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a faithful port of the C++ emit_alu (lg1xx_aco_isel.cpp:2356), one function holding the loop-uniform iadd, compare deferral, bcsel, b2f32, R3 boolean SOP2 and regular ALU switch arms, so it stays one unit to match the C++"
+    )]
     fn emit_alu(&mut self, alu: &nir_alu_instr) -> Result<(), Select> {
         // B2 P2 (C++ :2361): only the loop-counter iadd defs select_loop marks
         // emit s_add_i32 into an SGPR, matching the SGPR phi they feed. A plain
-        // single-block shader's iadd is unmarked and keeps rejecting until the ALU
-        // slice lands v_add_u32.
+        // single-block shader's iadd is unmarked and takes the v_add_u32 arm of
+        // the regular ALU path below.
         if alu.op == nir_op_nir_op_iadd && self.def_is_loop_uniform(&alu.def) {
             // SAFETY: an iadd carries exactly two sources, so as_slice(2) reads two
             // nir_alu_src from the flexible array at the alu source offset, within
@@ -1644,7 +1781,147 @@ impl Isel {
         if alu.op == nir_op_nir_op_b2f32 {
             return self.emit_b2f32(alu);
         }
-        Err(Select::UnsupportedAluOp(alu.op))
+        // R3 (C++ :2470): a boolean iand/ior/ixor, bit_size 1, with two scalar
+        // operands emits the SOP2 scalar form, keeping the condition in an SGPR
+        // for the bcsel path. A 32-bit or non-scalar-operand boolean falls through
+        // to the VOP3 regular path below.
+        if matches!(
+            alu.op,
+            nir_op_nir_op_iand | nir_op_nir_op_ior | nir_op_nir_op_ixor
+        ) && alu.def.bit_size == 1
+        {
+            // SAFETY: iand/ior/ixor carry exactly two sources, as_slice(2) reads two
+            // nir_alu_src from the flexible array at the alu source offset, within
+            // the alu allocation.
+            let srcs = unsafe { alu.src.as_slice(2) };
+            let a = self
+                .resolve_src(&srcs[0])
+                .ok_or(Select::UnsupportedAluOp(alu.op))?;
+            let b = self
+                .resolve_src(&srcs[1])
+                .ok_or(Select::UnsupportedAluOp(alu.op))?;
+            let scalar = |o: Operand| {
+                matches!(
+                    o,
+                    Operand::Temp {
+                        class: RegClass::Sgpr,
+                        ..
+                    } | Operand::Fixed {
+                        class: RegClass::Sgpr,
+                        ..
+                    } | Operand::ImmI32(_)
+                        | Operand::ImmF32(_)
+                )
+            };
+            if scalar(a) && scalar(b) {
+                let sidx = self.alloc_sgpr().ok_or(Select::RegisterExhausted)?;
+                let sop = match alu.op {
+                    nir_op_nir_op_iand => Opcode::SAndB32,
+                    nir_op_nir_op_ior => Opcode::SOrB32,
+                    _ => Opcode::SXorB32,
+                };
+                let ins = self.append(sop);
+                ins.dst = Operand::Temp {
+                    id: sidx,
+                    class: RegClass::Sgpr,
+                };
+                ins.src[0] = a;
+                ins.src[1] = b;
+                self.vals.push(ValEntry {
+                    def: std::ptr::from_ref(&alu.def),
+                    temp: sidx,
+                    reg_class: RegClass::Sgpr,
+                    fixed: false,
+                });
+                return Ok(());
+            }
+        }
+        // Regular ALU (C++ :2505). Resolve the op's sources, flush any pending
+        // interp p2, allocate the destination VGPR, emit the op, materialize an
+        // inline src0, and register the def. The lowering sequences and the ops
+        // the C++ default arm rejects are not in this switch yet.
+        let num = divergence::alu_num_inputs(alu.op).ok_or(Select::UnsupportedAluOp(alu.op))?;
+        // SAFETY: as_slice(num) reads num nir_alu_src from the flexible array at
+        // the alu source offset, within the alu allocation.
+        let srcs = unsafe { alu.src.as_slice(num) };
+        let mut src = [Operand::None; 3];
+        for (i, asrc) in srcs.iter().enumerate().take(3) {
+            src[i] = self
+                .resolve_src(asrc)
+                .ok_or(Select::UnsupportedAluOp(alu.op))?;
+        }
+        self.flush_interp_p2();
+        let vidx = self.alloc_vgpr().ok_or(Select::RegisterExhausted)?;
+        let dst = Operand::Temp {
+            id: vidx,
+            class: RegClass::Vgpr,
+        };
+        #[expect(
+            clippy::match_same_arms,
+            reason = "fmul and fneg both lower to v_mul_f32, the C++ fmul case and the fneg case (lg1xx_aco_isel.cpp:2761) share the opcode, and fneg carries the src1 = -1.0 override after this match, so the identical bodies are intentional"
+        )]
+        let op = match alu.op {
+            nir_op_nir_op_mov => Opcode::VMovB32,
+            nir_op_nir_op_fadd => Opcode::VAddF32,
+            nir_op_nir_op_fsub => Opcode::VSubF32,
+            nir_op_nir_op_fmul => Opcode::VMulF32,
+            nir_op_nir_op_ffma => Opcode::VFmaF32,
+            nir_op_nir_op_fsqrt => Opcode::VSqrtF32,
+            nir_op_nir_op_frcp => Opcode::VRcpF32,
+            nir_op_nir_op_ffract => Opcode::VFractF32,
+            nir_op_nir_op_ftrunc => Opcode::VTruncF32,
+            nir_op_nir_op_fceil => Opcode::VCeilF32,
+            nir_op_nir_op_ffloor => Opcode::VFloorF32,
+            nir_op_nir_op_fexp2 => Opcode::VExpF32,
+            nir_op_nir_op_flog2 => Opcode::VLogF32,
+            nir_op_nir_op_frsq => Opcode::VRsqF32,
+            nir_op_nir_op_fsin => Opcode::VSinF32,
+            nir_op_nir_op_fcos => Opcode::VCosF32,
+            nir_op_nir_op_fneg => Opcode::VMulF32,
+            nir_op_nir_op_iand => Opcode::VAndB32,
+            nir_op_nir_op_ior => Opcode::VOrB32,
+            nir_op_nir_op_ixor => Opcode::VXorB32,
+            nir_op_nir_op_ishl => Opcode::VLshlrevB32,
+            nir_op_nir_op_ushr => Opcode::VLshrrevB32,
+            nir_op_nir_op_ishr => Opcode::VAshrrevI32,
+            nir_op_nir_op_i2f32 => Opcode::VCvtF32I32,
+            nir_op_nir_op_u2f32 => Opcode::VCvtF32U32,
+            nir_op_nir_op_f2i32 => Opcode::VCvtI32F32,
+            nir_op_nir_op_f2u32 => Opcode::VCvtU32F32,
+            nir_op_nir_op_iadd => Opcode::VAddU32,
+            _ => return Err(Select::UnsupportedAluOp(alu.op)),
+        };
+        // fneg lowers to v_mul_f32 with src1 = -1.0, the C++ fneg case
+        // (lg1xx_aco_isel.cpp:2757). The override rides after the op match and
+        // before the src0 materialization tail, the C++ order.
+        if alu.op == nir_op_nir_op_fneg {
+            src[1] = Operand::ImmF32(-1.0);
+        }
+        // VOP3 float ALU src0 does not take inline constants (C++ :2867). Inline 0
+        // becomes v_mul_f32 against a finite VGPR, any other inline becomes a
+        // v_mov_b32 into a fresh VGPR.
+        if matches!(src[0], Operand::ImmI32(0)) {
+            src[0] = self
+                .materialize_zero_vgpr(Operand::Fixed {
+                    phys: 0,
+                    class: RegClass::Vgpr,
+                })
+                .ok_or(Select::RegisterExhausted)?;
+        } else if self.materialize_src0_inline(op, &mut src[0]).is_none() {
+            return Err(Select::RegisterExhausted);
+        }
+        let ins = self.append(op);
+        ins.dst = dst;
+        ins.src[0] = src[0];
+        ins.src[1] = src[1];
+        ins.src[2] = src[2];
+        self.vals.push(ValEntry {
+            def: std::ptr::from_ref(&alu.def),
+            temp: vidx,
+            reg_class: RegClass::Vgpr,
+            fixed: false,
+        });
+        Ok(())
     }
 
     /// Emit a `bcsel`, `dst = cond ? true_v : false_v`, as a `v_cndmask_b32` over
@@ -2839,11 +3116,12 @@ fn fs_last_color_output(func_impl: &nir_function_impl) -> i32 {
 /// (`lg1xx_aco_isel.cpp:3716`). This is the walk skeleton: the entry checks,
 /// the single-block requirement, the pre-scans, the control-flow walk, the
 /// per-instruction dispatch and the `s_endpgm` terminator. The VS vertex fetch,
-/// the FS barycentric interpolation, the FS texture sampling and the exports
-/// have landed. The ALU ops and the control flow are later slices. Until they
-/// land, every instruction the dispatch does not accept is rejected with a
-/// [`Select`] reason, so a single-block shader whose instructions are all skips
-/// still selects into a program ending in `s_endpgm`.
+/// the FS barycentric interpolation, the FS texture sampling, the exports, the
+/// if and loop control flow and the regular ALU single-op mappings have landed.
+/// The ALU lowering sequences are later slices. Every instruction the dispatch
+/// does not accept is rejected with a [`Select`] reason, so a single-block
+/// shader whose instructions are all skips still selects into a program ending
+/// in `s_endpgm`.
 ///
 /// The `attr_src_formats` argument is the VS vertex-fetch format array the real
 /// isel reads, one `pipe_format` per attribute location. The attribute pre-scan
@@ -3864,8 +4142,8 @@ fn select_intrinsic(c: &mut Isel, intr: &nir_intrinsic_instr) -> Result<(), Sele
 /// scalar mov whose source traces back to a `Fixed` fetch dest aliases the same
 /// physical register instead of emitting a `v_mov_b32`, the C++
 /// `try_alias_fetch_mov` call (`:3343`). Every other op goes to [`Isel::emit_alu`],
-/// the C++ `emit_alu` (`:2356`), whose compare slice lands the compare deferral
-/// and emission and rejects the rest until the ALU slice.
+/// the C++ `emit_alu` (`:2356`), which lands the compare deferral, bcsel, b2f32,
+/// the R3 boolean SOP2 path and the regular ALU single-op mappings.
 fn select_alu(c: &mut Isel, alu: &nir_alu_instr) -> Result<(), Select> {
     if alu.op >= nir_op_nir_op_vec2 && alu.op <= nir_op_nir_op_vec4 {
         return Ok(());
@@ -4658,10 +4936,10 @@ mod tests {
         nir_op_nir_op_fge32, nir_op_nir_op_flt, nir_op_nir_op_flt32, nir_op_nir_op_fneu,
         nir_op_nir_op_fneu32, nir_op_nir_op_iadd, nir_op_nir_op_ieq, nir_op_nir_op_ieq32,
         nir_op_nir_op_ige, nir_op_nir_op_ige32, nir_op_nir_op_ilt, nir_op_nir_op_ilt32,
-        nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_mov, nir_op_nir_op_uge,
-        nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32, nir_op_nir_op_vec2,
-        nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5, nir_phi_instr, nir_phi_src,
-        nir_shader, nir_texop_nir_texop_txd,
+        nir_op_nir_op_ine, nir_op_nir_op_ine32, nir_op_nir_op_ineg, nir_op_nir_op_mov,
+        nir_op_nir_op_uge, nir_op_nir_op_uge32, nir_op_nir_op_ult, nir_op_nir_op_ult32,
+        nir_op_nir_op_vec2, nir_op_nir_op_vec3, nir_op_nir_op_vec4, nir_op_nir_op_vec5,
+        nir_phi_instr, nir_phi_src, nir_shader, nir_texop_nir_texop_txd,
     };
 
     /// An `Isel` with one empty block, the current block set to it, so dispatch
@@ -5509,12 +5787,12 @@ mod tests {
     fn emit_alu_emits_a_marked_loop_counter_iadd_as_s_add_i32() {
         // B2 P2 (C++ :2361): an iadd def select_loop marked loop uniform, the
         // counter chain feeding an SGPR phi, emits s_add_i32 into an SGPR, not
-        // the v_add_u32 fallback the ALU slice would take. The two constant
+        // the v_add_u32 fallback the regular ALU path takes. The two constant
         // sources resolve to immediates and the result registers in the value
         // table so a phi edge copy reads it back. The arm fires only for a def in
-        // the loop uniform set, so removing the arm or inverting that guard
-        // leaves this iadd rejecting with UnsupportedAluOp and the emit and
-        // opcode assertions fail.
+        // the loop uniform set, so removing the arm or inverting that guard lets
+        // this iadd fall to the regular ALU path and lower as v_add_u32 into a
+        // VGPR, where the SAddI32 opcode and the SGPR dst assertions fail.
         let mut c = ctx_with_block();
         let prev = load_const_fixture(&[7]);
         let one = load_const_fixture(&[1]);
@@ -5545,12 +5823,14 @@ mod tests {
     }
 
     #[test]
-    fn emit_alu_rejects_an_unmarked_iadd() {
+    fn emit_alu_lowers_an_unmarked_iadd_as_v_add_u32() {
         // The B2 P2 boundary in the other direction: a plain shader's iadd is
-        // not in the loop uniform set, so it keeps rejecting with
-        // UnsupportedAluOp until the ALU slice lands v_add_u32. Only the marked
-        // counter chain lowers. Reverting the guard to accept every iadd lets
-        // this one emit and the assertion fails.
+        // not in the loop uniform set, so it takes the regular ALU path and
+        // lowers as v_add_u32 into a VGPR. Only the marked counter chain takes
+        // the s_add_i32 SGPR arm above. The two constant sources resolve to
+        // immediates and iadd is an integer op, so src0 stays inline. Removing
+        // the iadd arm from the regular switch makes this reject with
+        // UnsupportedAluOp and the emit assertion fails.
         let mut c = ctx_with_block();
         let prev = load_const_fixture(&[7]);
         let one = load_const_fixture(&[1]);
@@ -5562,11 +5842,631 @@ mod tests {
             ],
             0,
         );
+        assert_eq!(c.emit_alu(add), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::VAddU32);
         assert_eq!(
-            c.emit_alu(add),
-            Err(Select::UnsupportedAluOp(nir_op_nir_op_iadd))
+            ins[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
         );
-        assert_eq!(c.prog.blocks[0].instructions.len(), 0);
+        assert_eq!(ins[0].src[0], Operand::ImmI32(7));
+        assert_eq!(ins[0].src[1], Operand::ImmI32(1));
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].reg_class, RegClass::Vgpr);
+    }
+
+    #[test]
+    fn emit_alu_scalarizes_a_boolean_iand_to_sop2() {
+        // R3 (C++ :2470): a bit_size 1 iand with two scalar operands emits
+        // s_and_b32, keeping the condition scalar for the bcsel path. The two
+        // immediate sources are scalar, so the SOP2 arm fires and the def
+        // registers in the value table as an SGPR. Raising the def bit_size to 32
+        // skips this arm and emits v_and_b32 instead, so the opcode and the
+        // register class assertions fail.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[1]);
+        let b = load_const_fixture(&[1]);
+        let and = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        and.def.bit_size = 1;
+        assert_eq!(c.emit_alu(and), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::SAndB32);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(ins[0].src[0], Operand::ImmI32(1));
+        assert_eq!(ins[0].src[1], Operand::ImmI32(1));
+        assert_eq!(c.vals.len(), 1);
+        assert_eq!(c.vals[0].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_alu_scalarizes_a_boolean_ior_to_sop2() {
+        // R3 (C++ :2494): the ior sibling of the iand SOP2 arm, a bit_size 1 ior
+        // with two scalar operands emits s_or_b32. The two immediate sources are
+        // scalar, so the SOP2 arm fires. Sending the ior arm to s_xor_b32, or
+        // dropping it into the xor catch-all, changes the opcode and this fails.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[1]);
+        let b = load_const_fixture(&[1]);
+        let or = alu_vec_fixture(
+            nir_op_nir_op_ior,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        or.def.bit_size = 1;
+        assert_eq!(c.emit_alu(or), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::SOrB32);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.vals[0].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_alu_scalarizes_a_boolean_ixor_to_sop2() {
+        // R3 (C++ :2495): the ixor sibling of the iand SOP2 arm, a bit_size 1 ixor
+        // with two scalar operands emits s_xor_b32. The two immediate sources are
+        // scalar, so the SOP2 arm fires. Swapping the ixor arm with s_or_b32
+        // changes the opcode and this fails.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[1]);
+        let b = load_const_fixture(&[1]);
+        let xor = alu_vec_fixture(
+            nir_op_nir_op_ixor,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        xor.def.bit_size = 1;
+        assert_eq!(c.emit_alu(xor), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::SXorB32);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.vals[0].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_alu_keeps_a_vgpr_boolean_on_the_vop3_path() {
+        // R3 (C++ :2489) scalar guard: a bit_size 1 iand with a non-scalar operand
+        // keeps the VOP3 path, so no illegal scalar SOP2 operand is ever emitted
+        // (the C++ comment at :2478). The first source is an iadd result, a VGPR,
+        // so the scalar guard fails and the regular path emits v_and_b32 into a
+        // VGPR. Removing or inverting the guard sends this VGPR boolean to
+        // s_and_b32 and the opcode and register class assertions fail.
+        let mut c = ctx_with_block();
+        let prev = load_const_fixture(&[7]);
+        let one = load_const_fixture(&[1]);
+        let add = alu_vec_fixture(
+            nir_op_nir_op_iadd,
+            &[
+                std::ptr::from_mut(&mut prev.def),
+                std::ptr::from_mut(&mut one.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(add), Ok(()));
+        let a = load_const_fixture(&[1]);
+        let and = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut add.def),
+                std::ptr::from_mut(&mut a.def),
+            ],
+            0,
+        );
+        and.def.bit_size = 1;
+        assert_eq!(c.emit_alu(and), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        // The iadd emitted v_add_u32, then the boolean iand falls through R3 to
+        // v_and_b32, not s_and_b32.
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[1].opcode, Opcode::VAndB32);
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_keeps_a_32bit_iand_on_the_vop3_path() {
+        // R3 (C++ :2481) gate: only bit_size 1 booleans take the SOP2 scalar path.
+        // A bit_size 32 iand with two scalar operands skips the R3 arm and the
+        // regular path emits v_and_b32. Setting the def bit_size to 1 makes this
+        // take the SOP2 arm (s_and_b32) instead and the opcode assertion fails.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[1]);
+        let b = load_const_fixture(&[1]);
+        let and = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        and.def.bit_size = 32;
+        assert_eq!(c.emit_alu(and), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::VAndB32);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_scalarizes_a_boolean_iand_off_an_sgpr_def_to_sop2() {
+        // R3 (C++ :2470) scalar guard, the Temp{Sgpr} branch: the second iand's
+        // first source is the first iand's def, an SSA value already living in an
+        // SGPR, so resolve_src returns a Temp SGPR and the scalar closure accepts
+        // it. The arm fires and the second iand also emits s_and_b32. Dropping
+        // Temp{Sgpr} from the closure sends the second iand to the regular path
+        // as v_and_b32 into a VGPR and the opcode assertion fails.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[1]);
+        let b = load_const_fixture(&[1]);
+        let first = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        first.def.bit_size = 1;
+        assert_eq!(c.emit_alu(first), Ok(()));
+        let one = load_const_fixture(&[1]);
+        let second = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut first.def),
+                std::ptr::from_mut(&mut one.def),
+            ],
+            0,
+        );
+        second.def.bit_size = 1;
+        assert_eq!(c.emit_alu(second), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::SAndB32);
+        assert_eq!(ins[1].opcode, Opcode::SAndB32);
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(ins[1].src[1], Operand::ImmI32(1));
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.vals.len(), 2);
+        assert_eq!(c.vals[1].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_alu_scalarizes_a_boolean_iand_off_a_vcmp_mask_pair_to_sop2() {
+        // R3 (C++ :2470), the Fixed{Sgpr} branch, the case this arm exists
+        // for: a non-deferred compare lands its v_cmp in a fixed even SGPR
+        // pair from the mask pool and registers the def as a fixed SGPR
+        // ValEntry, so a boolean iand consuming that mask resolves src0 to a
+        // Fixed SGPR operand, which the scalar closure accepts, and the iand
+        // emits s_and_b32 instead of falling to the VOP3 path. Dropping
+        // Fixed{Sgpr} from the closure changes the opcode and this fails.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let cmp = alu_vec_fixture(
+            nir_op_nir_op_flt,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(cmp), Ok(()));
+        let b = load_const_fixture(&[1]);
+        let and = alu_vec_fixture(
+            nir_op_nir_op_iand,
+            &[
+                std::ptr::from_mut(&mut cmp.def),
+                std::ptr::from_mut(&mut b.def),
+            ],
+            0,
+        );
+        and.def.bit_size = 1;
+        assert_eq!(c.emit_alu(and), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VCmp);
+        assert_eq!(
+            ins[0].dst,
+            Operand::Fixed {
+                phys: MASK_PAIR_POOL_BASE,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(ins[1].opcode, Opcode::SAndB32);
+        // The iand reads the v_cmp's fixed mask pair as src0, the Fixed{Sgpr}
+        // branch of the scalar closure.
+        assert_eq!(ins[1].src[0], ins[0].dst);
+        assert_eq!(ins[1].src[1], Operand::ImmI32(1));
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
+        assert_eq!(c.vals.len(), 2);
+        assert_eq!(c.vals[1].reg_class, RegClass::Sgpr);
+    }
+
+    #[test]
+    fn emit_alu_materializes_an_inline_float_src0_for_a_float_op() {
+        // VOP3 float ALU src0 does not take inline constants (C++ :2867). An fadd
+        // whose src0 is the inline float 1.0 materializes it to a VGPR with
+        // v_mov_b32 first, so the emission is v_mov_b32 then v_add_f32. Skipping
+        // the materialization lets the inline float reach src0 and the two
+        // instruction assertions fail.
+        let mut c = ctx_with_block();
+        let one = load_const_fixture(&[0x3f80_0000]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let add = alu_vec_fixture(
+            nir_op_nir_op_fadd,
+            &[
+                std::ptr::from_mut(&mut one.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(add), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VMovB32);
+        assert_eq!(ins[0].src[0], Operand::ImmF32(1.0));
+        assert_eq!(ins[1].opcode, Opcode::VAddF32);
+        // The regular path allocates the fadd destination first, so the
+        // materialized src0 takes the next temp id.
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 1,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[1].src[1], Operand::ImmF32(2.0));
+    }
+
+    #[test]
+    fn emit_alu_materializes_a_zero_src0_with_v_mul() {
+        // Inline 0 in a VOP3 float src0 is skipped by the hardware (phaseR), so
+        // an fadd whose src0 is 0 materializes the zero with v_mul_f32 v, v0, 0
+        // first, never a v_mov_b32 with an inline 0. The emission is v_mul_f32
+        // then v_add_f32. Removing the zero branch routes the inline 0 through
+        // materialize_src0_inline, which returns it unchanged, so the emission
+        // is a single v_add_f32 and the instruction-count assertion fails.
+        let mut c = ctx_with_block();
+        let zero = load_const_fixture(&[0]);
+        let two = load_const_fixture(&[0x4000_0000]);
+        let add = alu_vec_fixture(
+            nir_op_nir_op_fadd,
+            &[
+                std::ptr::from_mut(&mut zero.def),
+                std::ptr::from_mut(&mut two.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(add), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VMulF32);
+        assert_eq!(
+            ins[0].src[0],
+            Operand::Fixed {
+                phys: 0,
+                class: RegClass::Vgpr
+            }
+        );
+        assert_eq!(ins[0].src[1], Operand::ImmI32(0));
+        assert_eq!(ins[1].opcode, Opcode::VAddF32);
+    }
+
+    #[test]
+    fn emit_alu_keeps_an_inline_src0_for_a_conversion_op() {
+        // Integer and conversion ops allow src0 inline, unlike the VOP3 float
+        // ALU. An i2f32, a single-source conversion, with a constant src0 emits
+        // one v_cvt_f32_i32 and no materialize move. Adding the conversion opcode
+        // to the materialize_src0_inline float list emits a v_mov_b32 first and
+        // the instruction count assertion fails.
+        let mut c = ctx_with_block();
+        let seven = load_const_fixture(&[7]);
+        let cvt = alu_vec_fixture(
+            nir_op_nir_op_i2f32,
+            &[std::ptr::from_mut(&mut seven.def)],
+            0,
+        );
+        assert_eq!(c.emit_alu(cvt), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].opcode, Opcode::VCvtF32I32);
+        assert_eq!(ins[0].src[0], Operand::ImmI32(7));
+    }
+
+    #[test]
+    fn emit_alu_resolves_three_sources_for_ffma() {
+        // ffma is a three-source VOP3 op, the widest the regular ALU source walk
+        // reads. Its src0 is an inline float, so it materializes to a VGPR first
+        // and the emission is v_mov_b32 then v_fma_f32 carrying all three
+        // sources. Capping the source walk at two drops src[2] and the fma
+        // operands no longer match.
+        let mut c = ctx_with_block();
+        let a = load_const_fixture(&[0x3f80_0000]);
+        let b = load_const_fixture(&[0x4000_0000]);
+        let d = load_const_fixture(&[0x4080_0000]);
+        let fma = alu_vec_fixture(
+            nir_op_nir_op_ffma,
+            &[
+                std::ptr::from_mut(&mut a.def),
+                std::ptr::from_mut(&mut b.def),
+                std::ptr::from_mut(&mut d.def),
+            ],
+            0,
+        );
+        assert_eq!(c.emit_alu(fma), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VMovB32);
+        assert_eq!(ins[1].opcode, Opcode::VFmaF32);
+        assert_eq!(ins[1].src[1], Operand::ImmF32(2.0));
+        assert_eq!(ins[1].src[2], Operand::ImmF32(4.0));
+    }
+
+    #[test]
+    fn emit_alu_lowers_fneg_to_v_mul_f32_with_minus_one_src1() {
+        // fneg (C++ :2757) is a single-op mapping with an operand override, not a
+        // lowering sequence: op = v_mul_f32, src[1] = -1.0. Its src0 is the inline
+        // float 2.0, so the materialization tail emits v_mov_b32 first and the
+        // emission is v_mov_b32 then v_mul_f32. The override sets src[1] to
+        // ImmF32(-1.0) after the op match. Removing it leaves src[1] as None,
+        // since fneg carries one source, and the src1 assertion fails.
+        let mut c = ctx_with_block();
+        let two = load_const_fixture(&[0x4000_0000]);
+        let neg = alu_vec_fixture(nir_op_nir_op_fneg, &[std::ptr::from_mut(&mut two.def)], 0);
+        assert_eq!(c.emit_alu(neg), Ok(()));
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::VMovB32);
+        assert_eq!(ins[0].src[0], Operand::ImmF32(2.0));
+        assert_eq!(ins[1].opcode, Opcode::VMulF32);
+        assert_eq!(ins[1].src[1], Operand::ImmF32(-1.0));
+        assert_eq!(
+            ins[1].dst,
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Vgpr
+            }
+        );
+    }
+
+    #[test]
+    fn emit_alu_maps_every_single_op_nir_op_to_its_opcode() {
+        // The regular ALU path lowers each single-op NIR op to one VOP opcode, the
+        // C++ emit_alu op switch (lg1xx_aco_isel.cpp:2520 to :2865). This table
+        // pins every mapping: a typo in an arm, a swapped opcode pair, or a
+        // dropped op changes the emission and this fails. Each row's source count
+        // comes from the owner, ALU_NUM_INPUTS through divergence::alu_num_inputs,
+        // the value emit_alu reads, and the divergence test pins that table against
+        // hand-checked counts. For a VOP3 float ALU op an inline-constant src0
+        // materializes into a VGPR with a v_mov_b32 first, so the mapped op is the
+        // last instruction and the row emits two. Integer, conversion and mov ops
+        // keep src0 inline and emit one. The owner, op_src0_is_register_only,
+        // predicts the count each row expects, so an emission change, a float op
+        // that stops materializing or a non-float op that starts, changes the count
+        // and fails here, and a dedicated test pins the owner's set against the C++
+        // list.
+        // The lowering sequences (fmax, fmin, fsat, fdiv, flrp, fdot3, fpow, fabs,
+        // fsign, isign, fmod, frem) are not in this table, they land in later
+        // slices.
+        let table: &[(u32, Opcode)] = &[
+            (nir_op_nir_op_mov, Opcode::VMovB32),
+            (nir_op_nir_op_fadd, Opcode::VAddF32),
+            (nir_op_nir_op_fsub, Opcode::VSubF32),
+            (nir_op_nir_op_fmul, Opcode::VMulF32),
+            (nir_op_nir_op_ffma, Opcode::VFmaF32),
+            (nir_op_nir_op_fsqrt, Opcode::VSqrtF32),
+            (nir_op_nir_op_frcp, Opcode::VRcpF32),
+            (nir_op_nir_op_ffract, Opcode::VFractF32),
+            (nir_op_nir_op_ftrunc, Opcode::VTruncF32),
+            (nir_op_nir_op_fceil, Opcode::VCeilF32),
+            (nir_op_nir_op_ffloor, Opcode::VFloorF32),
+            (nir_op_nir_op_fexp2, Opcode::VExpF32),
+            (nir_op_nir_op_flog2, Opcode::VLogF32),
+            (nir_op_nir_op_frsq, Opcode::VRsqF32),
+            (nir_op_nir_op_fsin, Opcode::VSinF32),
+            (nir_op_nir_op_fcos, Opcode::VCosF32),
+            (nir_op_nir_op_fneg, Opcode::VMulF32),
+            (nir_op_nir_op_iand, Opcode::VAndB32),
+            (nir_op_nir_op_ior, Opcode::VOrB32),
+            (nir_op_nir_op_ixor, Opcode::VXorB32),
+            (nir_op_nir_op_ishl, Opcode::VLshlrevB32),
+            (nir_op_nir_op_ushr, Opcode::VLshrrevB32),
+            (nir_op_nir_op_ishr, Opcode::VAshrrevI32),
+            (nir_op_nir_op_i2f32, Opcode::VCvtF32I32),
+            (nir_op_nir_op_u2f32, Opcode::VCvtF32U32),
+            (nir_op_nir_op_f2i32, Opcode::VCvtI32F32),
+            (nir_op_nir_op_f2u32, Opcode::VCvtU32F32),
+            (nir_op_nir_op_iadd, Opcode::VAddU32),
+        ];
+        for &(op, expected) in table {
+            let num_srcs =
+                divergence::alu_num_inputs(op).expect("every table op is in ALU_NUM_INPUTS");
+            let mut c = ctx_with_block();
+            let mut defs: Vec<*mut nir_def> = Vec::new();
+            for _ in 0..num_srcs {
+                let src = load_const_fixture(&[1]);
+                // SAFETY: src is a leaked 'static fixture, its def lives for the
+                // process lifetime, so this pointer stays valid for emit_alu.
+                defs.push(std::ptr::from_mut(&mut src.def));
+            }
+            let alu = alu_vec_fixture(op, &defs, 0);
+            assert_eq!(c.emit_alu(alu), Ok(()), "the op {op:?} lowers");
+            let ins = &c.prog.blocks[0].instructions;
+            if op_src0_is_register_only(expected) {
+                assert_eq!(
+                    ins.len(),
+                    2,
+                    "the op {op:?} materializes its inline src0 into two instructions"
+                );
+                assert_eq!(
+                    ins[0].opcode,
+                    Opcode::VMovB32,
+                    "the op {op:?} materializes with a v_mov_b32 first"
+                );
+            } else {
+                assert_eq!(
+                    ins.len(),
+                    1,
+                    "the op {op:?} keeps its inline src0 in one instruction"
+                );
+            }
+            let last = ins.last().expect("the op emits at least one instruction");
+            assert_eq!(last.opcode, expected, "the op {op:?} maps to {expected:?}");
+        }
+    }
+
+    #[test]
+    fn op_src0_is_register_only_pins_the_cxx_float_src0_list() {
+        // The C++ materialize_src0_inline float case list
+        // (lg1xx_aco_isel.cpp:636) owns which opcodes move an inline src0 into a
+        // VGPR. The emit_alu table test reads this predicate to predict each row's
+        // count, so it cannot catch an edit to the predicate itself. This test
+        // pins the predicate against the C++ list in both directions: every listed
+        // float opcode materializes, and every non-float opcode the regular ALU
+        // path emits keeps its src0 inline, so dropping a float opcode or adding a
+        // non-float one fails here.
+        let register_only = [
+            Opcode::VAddF32,
+            Opcode::VSubF32,
+            Opcode::VMulF32,
+            Opcode::VMinF32,
+            Opcode::VMaxF32,
+            Opcode::VMacF32,
+            Opcode::VMadF32,
+            Opcode::VFmaF32,
+            Opcode::VSqrtF32,
+            Opcode::VRcpF32,
+            Opcode::VFractF32,
+            Opcode::VTruncF32,
+            Opcode::VCeilF32,
+            Opcode::VFloorF32,
+            Opcode::VExpF32,
+            Opcode::VLogF32,
+            Opcode::VRsqF32,
+            Opcode::VSinF32,
+            Opcode::VCosF32,
+        ];
+        for op in register_only {
+            assert!(
+                op_src0_is_register_only(op),
+                "the C++ float src0 opcode {op:?} materializes"
+            );
+        }
+        // Mirrors the emit_alu op switch: every op it emits that keeps src0 inline
+        // belongs here, so a new one must be added or its src0 goes unpinned.
+        let inline_ok = [
+            Opcode::VMovB32,
+            Opcode::VAndB32,
+            Opcode::VOrB32,
+            Opcode::VXorB32,
+            Opcode::VLshlrevB32,
+            Opcode::VLshrrevB32,
+            Opcode::VAshrrevI32,
+            Opcode::VCvtF32I32,
+            Opcode::VCvtF32U32,
+            Opcode::VCvtI32F32,
+            Opcode::VCvtU32F32,
+            Opcode::VAddU32,
+        ];
+        for op in inline_ok {
+            assert!(
+                !op_src0_is_register_only(op),
+                "the non-float opcode {op:?} keeps its src0 inline"
+            );
+        }
+    }
+
+    #[test]
+    fn materialize_zero_vgpr_routes_a_non_register_finite_through_sgpr() {
+        // materialize_zero_vgpr multiplies a finite register by inline 0 to get a
+        // VGPR zero, but a non-register finite (the both-inline-constants case the
+        // fmin/fmax lowering sequences of a later slice hit) cannot supply a finite
+        // factor, so it routes through materialize_zero_via_sgpr: s_mov_b32 carries
+        // the 0 literal into an SGPR, then v_mov_b32 moves it into a VGPR. Passing
+        // an immediate pins that routing and the two-instruction emission. The
+        // register path is the zero materialization test above.
+        let mut c = ctx_with_block();
+        let zero = c.materialize_zero_vgpr(Operand::ImmI32(5));
+        assert!(zero.is_some());
+        let ins = &c.prog.blocks[0].instructions;
+        assert_eq!(ins.len(), 2);
+        assert_eq!(ins[0].opcode, Opcode::SMovB32);
+        assert_eq!(ins[0].src[0], Operand::ImmI32(0));
+        assert_eq!(ins[1].opcode, Opcode::VMovB32);
+        assert_eq!(
+            ins[1].src[0],
+            Operand::Temp {
+                id: 0,
+                class: RegClass::Sgpr
+            }
+        );
     }
 
     #[test]
@@ -5621,8 +6521,11 @@ mod tests {
         // [preheader][header][latch][exit]: the preheader holds the phi's
         // constant edge copy, the header the s_cmp, the latch the s_add_i32 then
         // the phi's latch edge copy then the back branch, and the exit s_endpgm.
-        // Reverting the marking leaves the iadd unmarked and rejects, reverting
-        // the phi registration or an edge copy drops an instruction here.
+        // Reverting the marking leaves the iadd unmarked and the regular ALU
+        // path lowers it as v_add_u32 into a VGPR. The SGPR phi's latch edge
+        // copy then rejects that VGPR source, so select_loop errors with
+        // Select::ControlFlow before the latch assertions. Reverting the phi
+        // registration or an edge copy drops an instruction here.
         let (shader, _impl_, _loop_node, _exit_if, header, latch, preheader, cond) = loop_fixture();
         // The SGPR counter phi, the preheader edge const 0, the latch edge the
         // iadd def. The iadd lives in the latch, src[0] the phi (loop-carried),
@@ -5912,15 +6815,20 @@ mod tests {
 
     #[test]
     fn select_block_rejects_an_unsupported_alu_op() {
-        // fadd has no emit function yet, so select_alu rejects it through the
-        // block walk.
+        // The regular ALU path lowers the single-op mappings, so the op that
+        // still rejects through the block walk is one the C++ emit_alu switch
+        // has no case for and its default arm rejects (lg1xx_aco_isel.cpp:2859).
+        // ineg, 0 - x, has no case. Its one source resolves to an inline
+        // constant, so the reject comes from the op arm, not a failed source
+        // resolve. Adding an ineg arm makes this emit and the assert fails.
         let b = block();
-        let alu = alu_fixture(nir_op_nir_op_fadd);
-        wire_forward(&mut b.instr_list, &mut [&mut alu.instr.node]);
+        let one = load_const_fixture(&[1]);
+        let ineg = alu_vec_fixture(nir_op_nir_op_ineg, &[std::ptr::from_mut(&mut one.def)], 0);
+        wire_forward(&mut b.instr_list, &mut [&mut ineg.instr.node]);
         let mut c = ctx_with_block();
         assert_eq!(
             select_block(&mut c, b, None),
-            Err(Select::UnsupportedAluOp(nir_op_nir_op_fadd))
+            Err(Select::UnsupportedAluOp(nir_op_nir_op_ineg))
         );
     }
 
@@ -7362,11 +8270,18 @@ mod tests {
 
     #[test]
     fn select_alu_rejects_other_ops() {
+        // The regular ALU path lowers the single-op mappings, so the ops that
+        // still reject are the ones the C++ emit_alu switch has no case for and
+        // its default arm rejects (lg1xx_aco_isel.cpp:2859). ineg, 0 - x, has no
+        // case. Its one source resolves to an inline constant, so the reject
+        // comes from the op arm, not a failed source resolve. Adding an ineg arm
+        // makes this emit and the assert fails.
         let mut c = Isel::default();
-        let fadd = alu_fixture(nir_op_nir_op_fadd);
+        let one = load_const_fixture(&[1]);
+        let ineg = alu_vec_fixture(nir_op_nir_op_ineg, &[std::ptr::from_mut(&mut one.def)], 0);
         assert_eq!(
-            select_alu(&mut c, fadd),
-            Err(Select::UnsupportedAluOp(nir_op_nir_op_fadd))
+            select_alu(&mut c, ineg),
+            Err(Select::UnsupportedAluOp(nir_op_nir_op_ineg))
         );
     }
 
