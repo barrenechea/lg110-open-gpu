@@ -99,6 +99,21 @@ pub(crate) fn wire_doubly(list: &mut exec_list, nodes: &mut [&mut exec_node]) {
     list.tail_sentinel.prev = std::ptr::from_mut(&mut *nodes[n - 1]);
 }
 
+/// Point a block's `predecessors` dynarray at `preds`, the shape `nir_add_pred`
+/// builds: `data` addresses a contiguous array of `nir_block *` and `size` is its
+/// byte length. The array is a leaked boxed-slice copy of `preds`, so `data`
+/// stays valid for the test process lifetime and the pointers in it address the
+/// leaked fixture blocks the caller passes. `block_num_preds` reads
+/// `size / sizeof(nir_block *)` and `loop_preheader` reads `data` as that many
+/// `nir_block *`, the same read `nir_foreach_pred` makes (`nir.h:3642`).
+pub(crate) fn wire_preds(block: &mut nir_block, preds: &[*mut nir_block]) {
+    let leaked: &'static mut [*mut nir_block] = Box::leak(preds.to_vec().into_boxed_slice());
+    block.predecessors.data = leaked.as_mut_ptr().cast::<::std::os::raw::c_void>();
+    block.predecessors.size =
+        u32::try_from(size_of_val(preds)).expect("the test pred count fits a u32");
+    block.predecessors.capacity = block.predecessors.size;
+}
+
 /// Leaks a fresh entrypoint shader, function and impl at the given stage and
 /// wires the shader's functions list forward-only, the caller wires the impl
 /// body.

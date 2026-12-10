@@ -111,11 +111,11 @@ pub(crate) fn entrypoint_mut(nir: &mut nir_shader) -> Option<&mut nir_function_i
     unsafe { impl_ptr.as_mut() }
 }
 
-/// Whether the function impl body has no nodes. A zeroed `exec_list` (NULL
-/// `next`) counts as empty. Ported from `exec_list_is_empty`
+/// Whether an `exec_list` holds no nodes. A zeroed `exec_list` (NULL `next`)
+/// counts as empty. Ported from `exec_list_is_empty`
 /// (`src/compiler/list.h:170`).
-pub(crate) fn body_is_empty(func_impl: &nir_function_impl) -> bool {
-    let list = &func_impl.body;
+#[must_use]
+pub(crate) fn exec_list_is_empty(list: &exec_list) -> bool {
     let head_next = list.head_sentinel.next;
     head_next.is_null()
         || std::ptr::eq(
@@ -124,15 +124,15 @@ pub(crate) fn body_is_empty(func_impl: &nir_function_impl) -> bool {
         )
 }
 
-/// Whether the function impl body has exactly one node. Ported from
+/// Whether an `exec_list` holds exactly one node. Ported from
 /// `exec_list_is_singular` (`src/compiler/list.h:186`), which is
 /// `!is_empty && head.next.next == &tail`.
-pub(crate) fn body_is_singular(func_impl: &nir_function_impl) -> bool {
-    let list = &func_impl.body;
-    if body_is_empty(func_impl) {
+#[must_use]
+pub(crate) fn exec_list_is_singular(list: &exec_list) -> bool {
+    if exec_list_is_empty(list) {
         return false;
     }
-    // SAFETY: body_is_empty being false means head.next is a real node, not
+    // SAFETY: exec_list_is_empty being false means head.next is a real node, not
     // NULL and not the tail sentinel, so reading its next pointer is safe.
     unsafe {
         let first = list.head_sentinel.next;
@@ -141,6 +141,18 @@ pub(crate) fn body_is_singular(func_impl: &nir_function_impl) -> bool {
             std::ptr::from_ref(&list.tail_sentinel),
         )
     }
+}
+
+/// Whether the function impl body has no nodes. A wrapper over
+/// [`exec_list_is_empty`] on the impl body.
+pub(crate) fn body_is_empty(func_impl: &nir_function_impl) -> bool {
+    exec_list_is_empty(&func_impl.body)
+}
+
+/// Whether the function impl body has exactly one node. A wrapper over
+/// [`exec_list_is_singular`] on the impl body.
+pub(crate) fn body_is_singular(func_impl: &nir_function_impl) -> bool {
+    exec_list_is_singular(&func_impl.body)
 }
 
 /// Iterate the function impl body's control-flow nodes. Ported from the
@@ -855,6 +867,48 @@ pub(crate) fn block_num_preds(block: &nir_block) -> usize {
     size / size_of::<*mut nir_block>()
 }
 
+/// The loop preheader, the unique predecessor of the loop header that is not the
+/// latch, the back edge. The C++ `select_loop` (`lg1xx_aco_isel.cpp:3449`) scans
+/// the header's predecessors for the non-latch one and rejects when there is none
+/// or more than one, so this returns `None` for both. The predecessors live in the
+/// header's `predecessors` dynarray, read the way `nir_foreach_pred` reads it,
+/// from `util_dynarray_begin` to `util_dynarray_end` (`nir.h:3642`).
+#[must_use]
+pub(crate) fn loop_preheader<'a>(
+    header: &'a nir_block,
+    latch: &nir_block,
+) -> Option<&'a nir_block> {
+    let count = block_num_preds(header);
+    if count == 0 {
+        return None;
+    }
+    // SAFETY: block_num_preds returned count = predecessors.size / sizeof(*mut nir_block),
+    // and a nonzero-size dynarray has data pointing at a contiguous array of count
+    // *mut nir_block elements, the same array nir_foreach_pred iterates, owned by the
+    // shader for as long as header, so from_raw_parts over count elements is in bounds
+    // and aligned.
+    let preds: &[*mut nir_block] = unsafe {
+        std::slice::from_raw_parts(header.predecessors.data.cast::<*mut nir_block>(), count)
+    };
+    let mut found: Option<&nir_block> = None;
+    for &pred_ptr in preds {
+        // SAFETY: as_ref is null-safe, returning None for a null predecessor, and a
+        // non-null predecessor is a valid nir_block the shader owns for as long as
+        // header, so the 'a reference the caller instantiates is valid. A null
+        // predecessor rejects, and the ? performs that reject here.
+        let pred = (unsafe { pred_ptr.as_ref() })?;
+        if std::ptr::eq(pred, latch) {
+            continue;
+        }
+        if found.is_some() {
+            // More than one non-latch predecessor, the C++ rejects it.
+            return None;
+        }
+        found = Some(pred);
+    }
+    found
+}
+
 /// The block a `nir_def` is defined in, the `nir_def_block` read (`nir.h:3245`),
 /// which is the defining instruction's `block`.
 pub(crate) fn def_block(def: &nir_def) -> Option<&nir_block> {
@@ -990,12 +1044,12 @@ mod tests {
     use super::{
         NIR_SRC_PARENT_IS_IF, block_cf_tree_next, block_cf_tree_prev, cf_node_cf_tree_last,
         intrinsic_base, intrinsic_component, intrinsic_index, intrinsic_io_semantics_location,
-        intrinsic_src0_def, intrinsic_write_mask, iter_uses, list_is_singular,
+        intrinsic_src0_def, intrinsic_write_mask, iter_uses, list_is_singular, loop_preheader,
     };
     use crate::testutil::{
         alu_vec_fixture, block, intrinsic_src_ref, leak_with, load_const_fixture,
         load_input_fixture, store_output_fixture, store_output_fixture_with_location,
-        terminate_if_fixture, wire_doubly, wire_uses,
+        terminate_if_fixture, wire_doubly, wire_preds, wire_uses,
     };
     use lg1xx_nir_bindings::generated::{
         list_head, nir_cf_node_type_nir_cf_node_loop,
@@ -1218,5 +1272,58 @@ mod tests {
             block_cf_tree_prev(&*cont1).map(std::ptr::from_ref),
             Some(body2_ptr)
         );
+    }
+
+    #[test]
+    fn loop_preheader_finds_the_unique_non_latch_predecessor() {
+        // The preheader is the loop header's only predecessor that is not the
+        // latch, the back edge. The C++ select_loop (:3449) scans the header's
+        // predecessors and rejects when there is none or more than one non-latch,
+        // so loop_preheader returns None for both. wire_preds sets the
+        // predecessors dynarray loop_preheader reads, the same array
+        // nir_foreach_pred iterates. Reverting loop_preheader to always return
+        // None, or making it not skip the latch, fails one assertion below.
+        let header = block();
+        let latch = block();
+        let pre1 = block();
+        let pre2 = block();
+        let pre1_ptr = std::ptr::from_mut(&mut *pre1).cast_const();
+
+        // No predecessors, so no preheader.
+        assert!(loop_preheader(header, latch).is_none());
+
+        // One non-latch predecessor beside the latch, that one is the preheader.
+        wire_preds(
+            &mut *header,
+            &[
+                std::ptr::from_mut(&mut *pre1),
+                std::ptr::from_mut(&mut *latch),
+            ],
+        );
+        assert_eq!(
+            loop_preheader(header, latch).map(std::ptr::from_ref),
+            Some(pre1_ptr)
+        );
+
+        // Two non-latch predecessors, the C++ rejects, so None.
+        wire_preds(
+            &mut *header,
+            &[
+                std::ptr::from_mut(&mut *pre1),
+                std::ptr::from_mut(&mut *pre2),
+                std::ptr::from_mut(&mut *latch),
+            ],
+        );
+        assert!(loop_preheader(header, latch).is_none());
+
+        // Only the latch, no non-latch predecessor, so None.
+        wire_preds(
+            &mut *header,
+            &[
+                std::ptr::from_mut(&mut *latch),
+                std::ptr::from_mut(&mut *latch),
+            ],
+        );
+        assert!(loop_preheader(header, latch).is_none());
     }
 }
