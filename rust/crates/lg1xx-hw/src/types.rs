@@ -10,11 +10,10 @@
 //! meaning the same. The field types map C `unsigned` and `uintN_t` to `u32`
 //! and `uN`, and C `float` to `f32`.
 //!
-//! Two types are deferred to later slices because they need the Mesa base or
-//! the differential harness design, recorded in `RUST_PORT.md`:
-//! `lg1xx_map_input` (the apply input, slice 14d) and `lg1xx_sampler_state`
-//! (which wraps the Gallium `pipe_sampler_state`, past slice 14b: the 14b-i
-//! `sampler_srd` encoder takes raw `u32` inputs and does not need it).
+//! One type is deferred to a later slice because it needs the Mesa base,
+//! recorded in `RUST_PORT.md`: `lg1xx_sampler_state` (which wraps the Gallium
+//! `pipe_sampler_state`, past slice 14b: the 14b-i `sampler_srd` encoder takes
+//! raw `u32` inputs and does not need it).
 
 /// The per-RT blend array bound. C: `lg1xx_state_map.h:267`
 /// `LG1XX_MAX_RT 8`. It is a `usize` because it sizes an array.
@@ -344,6 +343,128 @@ pub struct Draw2TexParams {
     pub arena_va: u64,
     /// The vertex count, 6, slot 2 is n and slot 8 is n-1. C: `lg1xx_state.h:509`.
     pub vertex_count: u32,
+}
+
+/// Mirror of `lg1xx_map_input`, the input to the pure state map. C:
+/// `lg1xx_state_map.h:532`. It carries the resolved GPU VAs, the geometry and
+/// draw parameters, and the state pointers. The C holds the state as
+/// `const T *` pointers where NULL means "use the captured default", mirrored
+/// here as owned `Option<T>` where `None` means the same. The two array
+/// pointers `rt_cbufs` and `fs_inputs` mirror as `Option` over a fixed array
+/// plus the C count, so a NULL pointer stays distinguishable from a present
+/// one. Owned versus borrowed is settled by the 14d-iv differential harness
+/// design. Owned is the current choice, recorded in `RUST_PORT.md`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct MapInput {
+    // geometry / draw parameters. C: `lg1xx_state_map.h:533`.
+    /// A `lg1xx_prim` value, the gallium `pipe_prim_type`. C:
+    /// `lg1xx_state_map.h:534`.
+    pub prim: u32,
+    /// The vertex element count, feeds the initiator bit 24 and bit 26. C:
+    /// `lg1xx_state_map.h:535`.
+    pub num_attrs: u32,
+    pub vertex_count: u32,
+    /// The closed slot 5 `draw_info->vertices_per_patch`, 0 keeps the captured
+    /// default of 3. C: `lg1xx_state_map.h:537`.
+    pub vertices_per_patch: u32,
+    /// The `glDrawArrays(first)` vertex-index window start. C:
+    /// `lg1xx_state_map.h:541`.
+    pub start: u32,
+    /// 1 means the FS samples a texture, a one-attribute plus one-varying quad.
+    /// C: `lg1xx_state_map.h:544`.
+    pub textured: u32,
+
+    // resolved GPU VAs from the caller, 0 leaves the slot unset. C:
+    // `lg1xx_state_map.h:548`.
+    /// The descriptor arena base, slots 76 to 115. C: `lg1xx_state_map.h:549`.
+    pub arena_va: u64,
+    /// The VS .text VA, slots 70/71. C: `lg1xx_state_map.h:550`.
+    pub vs_va: u64,
+    /// The VS .text byte size, feeds the slot 69 code-length derivation, 0
+    /// falls back to the old default. C: `lg1xx_state_map.h:551`.
+    pub vs_code_size: u32,
+    /// The closed VS `info.num_input_vgprs`, slot 69 byte 1, 0 means no truth so
+    /// the value falls back to 4. C: `lg1xx_state_map.h:553`.
+    pub vs_input_vgprs: u32,
+    /// CR-A-002, slot 68 byte 1 round4 of the VS `num_vgprs`, 0 means no truth so
+    /// it falls back to the `num_attrs >= 2` proxy. C: `lg1xx_state_map.h:558`.
+    pub vs_vgpr_decl: u32,
+    /// CR-A-003, slot 68 byte 0 round16 of the VS `num_sgprs`, 0 keeps the init
+    /// byte 0 of 0x10. C: `lg1xx_state_map.h:561`.
+    pub vs_sgpr_decl: u32,
+    /// The FS .text byte size, feeds the slot 93 code-length derivation, 0 keeps
+    /// the old default. C: `lg1xx_state_map.h:564`.
+    pub fs_code_size: u32,
+    /// The FS .text VA, slots 94/95. C: `lg1xx_state_map.h:567`.
+    pub fs_va: u64,
+    /// Slot 92 byte 0 round16 of the FS `num_sgprs`, 0 keeps the init. C:
+    /// `lg1xx_state_map.h:568`.
+    pub fs_sgpr_decl: u32,
+    /// Slot 92 byte 1 round4 of the FS `num_vgprs`, 0 keeps the init. C:
+    /// `lg1xx_state_map.h:571`.
+    pub fs_vgpr_decl: u32,
+    /// Slot 96 = ADDR | (ENA << 16), the FS input mask, 0 keeps the legacy
+    /// constant. C: `lg1xx_state_map.h:573`.
+    pub fs_input_ena: u32,
+    /// CONSUMER DRAFT, the slot 96 low half ADDR, filled only when
+    /// `LG1XX_FS_HEAD_FROM_CARRIERS` is on. C: `lg1xx_state_map.h:576`.
+    pub fs_input_addr: u32,
+    /// Slot 93 byte 1, the FS `info.num_input_vgprs`, 0 means no truth so it
+    /// falls back to 0x02. C: `lg1xx_state_map.h:579`.
+    pub fs_input_vgprs: u32,
+    /// The VBO SRD location in the arena, slots 84/85, 0 uses the arena C offset.
+    /// C: `lg1xx_state_map.h:581`.
+    pub vbo_srd_va: u64,
+
+    // state pointers, None means the captured default or zero. C:
+    // `lg1xx_state_map.h:584`.
+    /// Feeds slots 116 to 119, only meaningful in X11. C:
+    /// `lg1xx_state_map.h:585`.
+    pub viewport: Option<PipeViewport>,
+    /// The scissor, a no-op in the current driver. C: `lg1xx_state_map.h:586`.
+    pub scissor: Option<PipeScissor>,
+    /// Feeds slot 40, the blend control and colour write mask. C:
+    /// `lg1xx_state_map.h:587`.
+    pub blend: Option<PipeBlend>,
+    /// Feeds slot 34, the depth control word. C: `lg1xx_state_map.h:588`.
+    pub dsa: Option<PipeDepthStencil>,
+    /// Feeds slot 20 bit 7 and bit 8, the cull bits. C: `lg1xx_state_map.h:589`.
+    pub rast: Option<PipeRasterizer>,
+    /// The depth surface, None or a zero `base_va` skips the Z SRD. C:
+    /// `lg1xx_state_map.h:590`.
+    pub zbuf: Option<PipeFbZbuf>,
+    /// The RT0 render surface, slots 50/51. C: `lg1xx_state_map.h:591`.
+    pub cbuf: Option<PipeFbCbuf>,
+    /// GOV-0364, the RT1 to RT7 descriptors feeding closed slots 52 to 65, only
+    /// indices 1 to `rt_num - 1` are read so RT0 stays untouched. C:
+    /// `lg1xx_state_map.h:598`.
+    pub rt_cbufs: Option<[PipeFbCbuf; MAX_RT]>,
+    /// The number of cbufs, equal to `nr_cbufs`. C: `lg1xx_state_map.h:599`.
+    pub rt_num: u32,
+    /// The vertex buffer. C: `lg1xx_state_map.h:600`.
+    pub vbo: Option<PipeVbo>,
+    /// The constant buffers, index 0 is the VS and index 1 the FS. C:
+    /// `lg1xx_state_map.h:601`.
+    pub consts: [Option<PipeConst>; 2],
+    /// The A5 clear colour, feeds slots 100 to 103. C: `lg1xx_state_map.h:602`.
+    pub clear: Option<PipeClear>,
+
+    /// The `LG1XX_MAP_*` flags, bit 0 is `LG1XX_MAP_X11`. C:
+    /// `lg1xx_state_map.h:604`.
+    pub flags: u32,
+
+    /// GOV-0154 option A, the oracle and FS BIN diagnostic path ceiling written
+    /// into slot 92 byte 1 instead of the ACO derivation, 0 disables it. C:
+    /// `lg1xx_state_map.h:614`.
+    pub fs_vgpr_floor: u32,
+
+    /// GOV-0166/B, the per-FS-input SPI map, consumed only when
+    /// `LG1XX_SPI_INPUT_MAP` is on, None or a zero count writes nothing. C:
+    /// `lg1xx_state_map.h:621`.
+    pub fs_inputs: Option<[FsInput; MAX_FS_INPUTS]>,
+    /// The number of FS inputs carried. C: `lg1xx_state_map.h:622`.
+    pub num_fs_inputs: u32,
 }
 
 #[cfg(test)]

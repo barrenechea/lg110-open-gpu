@@ -306,6 +306,83 @@ pub const SLOT_VIEWPORT_3: usize = 119;
 /// `lg1xx_state.h:86` and `lg1xx_state_map.h:193`.
 pub const SLOT_GUARDBAND: usize = 120;
 
+// ---------------------------------------------------------------------------
+// Fixed state-block values the draw-state helpers write. C: `lg1xx_state.h`
+// `:261` to `:272`.
+// ---------------------------------------------------------------------------
+
+/// The initiator bit 30, set on every draw. C: `lg1xx_state.h:261`.
+pub const INITIATOR_BIT30: u32 = 1u32 << 30;
+
+/// The shift of the primitive field inside the initiator word. C:
+/// `lg1xx_state.h:262`.
+pub const INITIATOR_PRIM_SHIFT: u32 = 8;
+
+/// The two-attribute initiator field, bit 24 (varying) and bit 16. C:
+/// `lg1xx_state.h:263`.
+pub const INITIATOR_2ATTR: u32 = 0x0101_0000;
+
+/// The second-attribute implicit-fetch trigger bit, bit 22. C:
+/// `lg1xx_state.h:264`.
+pub const INITIATOR_IA_BIT22: u32 = 0x0040_0000;
+
+/// The one-attribute plus one-varying initiator field, bit 24 and bit 16. C:
+/// `lg1xx_state.h:265`.
+pub const INITIATOR_1ATTR_VARYING: u32 = 0x0101_0000;
+
+/// The headless CB base VA written to slot 20. C: `lg1xx_state.h:270`.
+pub const CB_BASE_VA: u32 = 0x2080_0000;
+
+/// The headless CB pitch and format written to slot 23, pitch 0x400 for a
+/// 256-wide BGRA8 surface. C: `lg1xx_state.h:271`.
+pub const CB_PITCH_FORMAT: u32 = 0x0400_ffff;
+
+/// The headless CB size written to slot 39, 256 KB. C: `lg1xx_state.h:272`.
+pub const CB_SIZE: u32 = 0x0004_0000;
+
+// ---------------------------------------------------------------------------
+// Arena descriptor-table offsets, added to the arena VA to place each
+// descriptor entry. C: `lg1xx_state_map.h:197` to `:207`.
+// ---------------------------------------------------------------------------
+
+/// The descriptor base offset, slots 76/77. C: `lg1xx_state_map.h:197`.
+pub const ARENA_DESC_OFF_BASE: u32 = 0x0000;
+
+/// The descriptor A offset, slots 78/79. C: `lg1xx_state_map.h:198`.
+pub const ARENA_DESC_OFF_A: u32 = 0x0100;
+
+/// The headless descriptor B offset, slots 82/83. C: `lg1xx_state_map.h:199`.
+pub const ARENA_DESC_OFF_B_HL: u32 = 0x1800;
+
+/// The headless descriptor C offset, slots 84/85, the VBO vertex-fetch
+/// descriptor. C: `lg1xx_state_map.h:200`.
+pub const ARENA_DESC_OFF_C_HL: u32 = 0x1700;
+
+/// The descriptor D offset, slots 100/101. C: `lg1xx_state_map.h:201`.
+pub const ARENA_DESC_OFF_D: u32 = 0x0080;
+
+/// The descriptor E offset, slots 102/103. C: `lg1xx_state_map.h:202`.
+pub const ARENA_DESC_OFF_E: u32 = 0x0200;
+
+/// The headless descriptor F offset, slots 106/107. C: `lg1xx_state_map.h:203`.
+pub const ARENA_DESC_OFF_F_HL: u32 = 0x2000;
+
+/// The X11 descriptor B offset, slots 82/83. C: `lg1xx_state_map.h:204`.
+pub const ARENA_DESC_OFF_B_X11: u32 = 0x2c00;
+
+/// The X11 descriptor C offset, slots 84/85, the VBO SRD. C:
+/// `lg1xx_state_map.h:205`.
+pub const ARENA_DESC_OFF_C_X11: u32 = 0x2b00;
+
+/// The X11 descriptor F offset, slots 106/107. C: `lg1xx_state_map.h:206`.
+pub const ARENA_DESC_OFF_F_X11: u32 = 0x3400;
+
+/// The descriptor S45 offset, slots 80/81, the constant region. C:
+/// `lg1xx_state_map.h:207`. Self-defined, not a closed anchor: the closed
+/// geometry draw puts this slot in the arena+0x3c80 family, varying per draw,
+/// so a capture with delta 0x2880 is our own sample.
+pub const ARENA_DESC_OFF_S45: u32 = 0x2880;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +590,31 @@ mod tests {
         assert_eq!(SLOT_DESC_D_HI, SLOT_CLEAR_G);
         assert_eq!(SLOT_DESC_E_LO, SLOT_CLEAR_B);
         assert_eq!(SLOT_DESC_E_HI, SLOT_CLEAR_A);
+    }
+
+    /// The fixed state-block values and the arena descriptor offsets must match
+    /// the C macros, so a transcription error fails here at the definition site.
+    /// C: `lg1xx_state.h:261` to `:272` and `lg1xx_state_map.h:197` to `:207`.
+    #[test]
+    fn fixed_values_and_arena_offsets_match_the_c_macros() {
+        assert_eq!(INITIATOR_BIT30, 0x4000_0000);
+        assert_eq!(INITIATOR_PRIM_SHIFT, 8);
+        assert_eq!(INITIATOR_2ATTR, 0x0101_0000);
+        assert_eq!(INITIATOR_IA_BIT22, 0x0040_0000);
+        assert_eq!(INITIATOR_1ATTR_VARYING, 0x0101_0000);
+        assert_eq!(CB_BASE_VA, 0x2080_0000);
+        assert_eq!(CB_PITCH_FORMAT, 0x0400_ffff);
+        assert_eq!(CB_SIZE, 0x0004_0000);
+        assert_eq!(ARENA_DESC_OFF_BASE, 0x0000);
+        assert_eq!(ARENA_DESC_OFF_A, 0x0100);
+        assert_eq!(ARENA_DESC_OFF_B_HL, 0x1800);
+        assert_eq!(ARENA_DESC_OFF_C_HL, 0x1700);
+        assert_eq!(ARENA_DESC_OFF_D, 0x0080);
+        assert_eq!(ARENA_DESC_OFF_E, 0x0200);
+        assert_eq!(ARENA_DESC_OFF_F_HL, 0x2000);
+        assert_eq!(ARENA_DESC_OFF_B_X11, 0x2c00);
+        assert_eq!(ARENA_DESC_OFF_C_X11, 0x2b00);
+        assert_eq!(ARENA_DESC_OFF_F_X11, 0x3400);
+        assert_eq!(ARENA_DESC_OFF_S45, 0x2880);
     }
 }

@@ -2,13 +2,15 @@
 //! 128-slot DRAW state block, plus its slot writers and the float helpers they
 //! share.
 //!
-//! Each function ports a C function from `lg1xx_state_map.c`, cited by source
-//! line. The C reads its environment gates with `getenv`, which a `no_std`
+//! Each function ports a C function from `lg1xx_state.c` or
+//! `lg1xx_state_map.c`, cited by source line. The C reads its environment
+//! gates with `getenv`, which a `no_std`
 //! crate cannot do, so every gate is an explicit parameter and the differential
 //! harness drives both sides from one value. The C `unsigned` arithmetic wraps
-//! like the `u32` here, and the u64 to u32 truncations follow the C
-//! `(uint32_t)` casts through infallible `try_from` helpers, because the
-//! workspace denies `as` casts.
+//! like the `u32` here, and the `u64` arena addition wraps like the C
+//! `uint64_t` addition through `wrapping_add`. The u64 to u32 truncations
+//! follow the C `(uint32_t)` casts through infallible `try_from` helpers,
+//! because the workspace denies `as` casts.
 //!
 //! `cb_surface` lands here first. `state_map_apply` and the remaining fans land
 //! with it (`RUST_PORT.md` 6.3). The `LG1XX_TRACE` fprintf arm of `cb_surface`
@@ -17,12 +19,21 @@
 
 use crate::pitch::{next_pow2_16, pitch_uni_el};
 use crate::slots::{
-    SLOT_CB_BASE_HI, SLOT_CB_BLEND_ALT32, SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI,
-    SLOT_CB_SRD_LO, SLOT_GUARDBAND, SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38,
-    SLOT_MISC49, SLOT_VIEWPORT, SLOT_VIEWPORT_0,
+    ARENA_DESC_OFF_A, ARENA_DESC_OFF_B_HL, ARENA_DESC_OFF_B_X11, ARENA_DESC_OFF_BASE,
+    ARENA_DESC_OFF_C_HL, ARENA_DESC_OFF_C_X11, ARENA_DESC_OFF_D, ARENA_DESC_OFF_E,
+    ARENA_DESC_OFF_F_HL, ARENA_DESC_OFF_F_X11, CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE,
+    INITIATOR_1ATTR_VARYING, INITIATOR_2ATTR, INITIATOR_BIT30, INITIATOR_IA_BIT22,
+    INITIATOR_PRIM_SHIFT, SLOT_CB_BASE_HI, SLOT_CB_BASE_LO, SLOT_CB_BLEND_ALT32,
+    SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI, SLOT_CB_SRD_LO, SLOT_CLEAR_A,
+    SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R, SLOT_DESC_A_LO, SLOT_DESC_B_LO, SLOT_DESC_BASE_LO,
+    SLOT_DESC_C_LO, SLOT_DESC_D_LO, SLOT_DESC_E_LO, SLOT_DESC_F_LO, SLOT_EVENT1_HEAD,
+    SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA, SLOT_EVENT2_HEAD,
+    SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND, SLOT_INITIATOR,
+    SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49, SLOT_VERTEX_COUNT,
+    SLOT_VIEWPORT, SLOT_VIEWPORT_0, STATE_SLOTS,
 };
 use crate::srd::cb_srd;
-use crate::types::{DrawState, PipeFbCbuf};
+use crate::types::{DrawState, MAX_FS_INPUTS, MapInput, PipeClear, PipeFbCbuf, PipeViewport};
 
 /// float bits to u32, bit-preserving, for the viewport and guardband floats.
 /// C: `lg1xx_state_map.c:62` `f32_bits`.
@@ -255,9 +266,285 @@ pub fn cb_surface(s: &mut DrawState, cb: &PipeFbCbuf, gates: CbSurfaceGates) {
     s.slots[SLOT_VIEWPORT_0 + 3] = f32_bits(h * 0.5_f32);
 }
 
+/// Zero the slot array and write the captured fixed draw-control, CB surface,
+/// event and guard-band defaults. C: `lg1xx_state.c:43`
+/// `lg1xx_draw_state_init`. The C memsets the slots then writes the captured
+/// values. This re-zeros and writes the same fixed set, so the result does not
+/// depend on the prior slot content.
+pub fn draw_state_init(s: &mut DrawState) {
+    s.slots = [0u32; STATE_SLOTS];
+    s.slots[SLOT_INITIATOR] = INITIATOR_BIT30 | (4u32 << INITIATOR_PRIM_SHIFT);
+    s.slots[SLOT_VERTEX_COUNT] = 3;
+    s.slots[4] = 0x0000_0001;
+    s.slots[5] = 0x0000_0003;
+    s.slots[8] = 0x0000_0002;
+    s.slots[SLOT_CB_BASE_LO] = CB_BASE_VA;
+    s.slots[SLOT_CB_BASE_HI] = 0;
+    s.slots[SLOT_CB_SLICE] = 0;
+    s.slots[SLOT_VIEWPORT] = CB_PITCH_FORMAT;
+    s.slots[SLOT_CB_SIZE] = CB_SIZE;
+    s.slots[27] = 0x3f80_0000;
+    s.slots[30] = 0x3f80_0000;
+    s.slots[31] = 0x8000_0000;
+    s.slots[SLOT_EVENT1_HEAD] = 0x0000_0410;
+    s.slots[SLOT_EVENT1_PARAM] = 0x0048_0401;
+    s.slots[SLOT_EVENT1_VALUE] = 0x5a5a_5000;
+    s.slots[SLOT_EVENT2_HEAD] = 0x0000_1810;
+    s.slots[SLOT_EVENT2_PARAM] = 0x003c_0202;
+    s.slots[SLOT_EVENT2_EXTRA] = 0x0001_0001;
+    s.slots[SLOT_EVENT2_VALUE] = 0x5a5a_5000;
+    s.slots[SLOT_GUARDBAND] = 0xffc0_0000;
+    s.slots[SLOT_GUARDBAND + 1] = 0xffc0_0000;
+    s.slots[SLOT_GUARDBAND + 2] = 0x7f80_0000;
+    s.slots[SLOT_GUARDBAND + 3] = 0x7f80_0000;
+    s.slots[SLOT_GUARDBAND + 4] = 0x3f80_0000;
+    s.slots[SLOT_GUARDBAND + 5] = 0x3f80_0000;
+    s.slots[SLOT_GUARDBAND + 6] = 0x0000_0000;
+    s.slots[SLOT_GUARDBAND + 7] = 0x3f80_0000;
+}
+
+/// Write the packet initiator word from the primitive, the attribute count and
+/// the varying flag. C: `lg1xx_state.c:85` `lg1xx_draw_state_set_initiator`.
+/// Two or more attributes set the `INITIATOR_2ATTR` field, and
+/// `clear_ia_bit22` (the C `LG1XX_TEST_CLEAR_IA_BIT22` gate) clears its bit 22
+/// implicit-fetch trigger. Fewer attributes with a varying flag set
+/// `INITIATOR_1ATTR_VARYING`.
+pub fn set_initiator(
+    s: &mut DrawState,
+    prim: u32,
+    num_attrs: u32,
+    varying: u32,
+    clear_ia_bit22: bool,
+) {
+    let mut v = INITIATOR_BIT30 | (prim << INITIATOR_PRIM_SHIFT);
+    if num_attrs >= 2 {
+        let mut attr = INITIATOR_2ATTR;
+        if clear_ia_bit22 {
+            attr &= !INITIATOR_IA_BIT22;
+        }
+        v |= attr;
+    } else if varying != 0 {
+        v |= INITIATOR_1ATTR_VARYING;
+    }
+    s.slots[SLOT_INITIATOR] = v;
+}
+
+/// Write the vertex count to slot 2. C: `lg1xx_state.c:106`
+/// `lg1xx_draw_state_set_vertex_count`.
+pub fn set_vertex_count(s: &mut DrawState, n: u32) {
+    s.slots[SLOT_VERTEX_COUNT] = n;
+}
+
+/// Convert a u32 slot index to the usize the slot array is indexed by. The C
+/// indexes its 128-slot array with `unsigned`, so every computed index reaching
+/// here is a u32 before this conversion.
+fn slot_idx(x: u32) -> usize {
+    // INFALLIBLE: every target this crate builds for has a 64-bit usize, so a
+    // u32 slot index always converts.
+    usize::try_from(x).unwrap_or(usize::MAX)
+}
+
+/// Write a 64-bit VA as a low and high dword pair at `lo_slot` and
+/// `lo_slot + 1`. C: `lg1xx_state.c:124` `lg1xx_draw_state_set_va`.
+pub fn set_va(s: &mut DrawState, lo_slot: usize, va: u64) {
+    // INFALLIBLE: both halves of a u64 fit in a u32.
+    s.slots[lo_slot] = u32::try_from(va & 0xffff_ffff).unwrap_or(u32::MAX);
+    s.slots[lo_slot + 1] = u32::try_from(va >> 32).unwrap_or(u32::MAX);
+}
+
+/// Write the VS and FS event VAs when each is non-zero. C: `lg1xx_state.c:149`
+/// `lg1xx_draw_state_set_event_va`. A zero VA leaves the slot at its captured
+/// default.
+pub fn set_event_va(s: &mut DrawState, va1: u64, va2: u64) {
+    if va1 != 0 {
+        set_va(s, SLOT_EVENT1_VA_LO, va1);
+    }
+    if va2 != 0 {
+        set_va(s, SLOT_EVENT2_VA_LO, va2);
+    }
+}
+
+/// Apply the §20-validated X11 surface patches for a bound render surface. C:
+/// `lg1xx_state.c:159` `lg1xx_draw_state_set_x11_patches`. It writes the CB
+/// SRD base and the fixed format, the slot 20 CB base 0x30800000, the
+/// misc 24/25/31 and the blend control base 0x78000000, the 256/128 viewport
+/// and the -1.0 / 0.0078125 guard band. It does not write slot 38 or 49, the
+/// caller re-derives those from the bound surface through `cb_surface`.
+pub fn set_x11_patches(s: &mut DrawState, cb_va: u64) {
+    set_va(s, SLOT_CB_SRD_LO, cb_va);
+    s.slots[SLOT_CB_SRD_HI] = 0x00c6_0001;
+    s.slots[SLOT_CB_BASE_LO] = 0x3080_0000;
+    s.slots[SLOT_MISC24] = 0x0100_0000;
+    s.slots[SLOT_MISC25] = 0x0100_0000;
+    s.slots[SLOT_MISC31] = 0xc300_0000;
+    s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+    s.slots[SLOT_VIEWPORT_0] = 0x4380_0000;
+    s.slots[SLOT_VIEWPORT_0 + 1] = 0x4380_0000;
+    s.slots[SLOT_VIEWPORT_0 + 2] = 0x4300_0000;
+    s.slots[SLOT_VIEWPORT_0 + 3] = 0x4300_0000;
+    s.slots[SLOT_GUARDBAND] = 0xbf80_0000;
+    s.slots[SLOT_GUARDBAND + 1] = 0xbf80_0000;
+    s.slots[SLOT_GUARDBAND + 2] = 0x3c00_0000;
+    s.slots[SLOT_GUARDBAND + 3] = 0x3c00_0000;
+}
+
+/// Write the seven descriptor-table VA pairs from the arena base. C:
+/// `lg1xx_state_map.c:838` `apply_desc_table`. The B, C and F offsets differ
+/// between the headless capture and the X11 layout (§70), so `x11` selects
+/// them. The C apply passes `x11 || in->textured`, so a textured draw uses the
+/// X11 B/C/F offsets even without the X11 flag.
+pub fn apply_desc_table(s: &mut DrawState, arena_va: u64, x11: bool) {
+    let off_b = if x11 {
+        ARENA_DESC_OFF_B_X11
+    } else {
+        ARENA_DESC_OFF_B_HL
+    };
+    let off_c = if x11 {
+        ARENA_DESC_OFF_C_X11
+    } else {
+        ARENA_DESC_OFF_C_HL
+    };
+    let off_f = if x11 {
+        ARENA_DESC_OFF_F_X11
+    } else {
+        ARENA_DESC_OFF_F_HL
+    };
+    set_va(
+        s,
+        SLOT_DESC_BASE_LO,
+        arena_va.wrapping_add(u64::from(ARENA_DESC_OFF_BASE)),
+    );
+    set_va(
+        s,
+        SLOT_DESC_A_LO,
+        arena_va.wrapping_add(u64::from(ARENA_DESC_OFF_A)),
+    );
+    set_va(s, SLOT_DESC_B_LO, arena_va.wrapping_add(u64::from(off_b)));
+    set_va(s, SLOT_DESC_C_LO, arena_va.wrapping_add(u64::from(off_c)));
+    set_va(
+        s,
+        SLOT_DESC_D_LO,
+        arena_va.wrapping_add(u64::from(ARENA_DESC_OFF_D)),
+    );
+    set_va(
+        s,
+        SLOT_DESC_E_LO,
+        arena_va.wrapping_add(u64::from(ARENA_DESC_OFF_E)),
+    );
+    set_va(s, SLOT_DESC_F_LO, arena_va.wrapping_add(u64::from(off_f)));
+}
+
+/// Write the attribute location table to slots 10/11 and 14..19, one byte per
+/// attribute, `attr[i] = i`. C: `lg1xx_state_map.c:903`
+/// `lg1xx_state_map_attr_table`. The C casts the slot array to bytes and writes
+/// each byte at the address the loop selects, so this writes the little-endian
+/// byte at the slot and byte position that address falls in.
+/// `attr_table_retired` (the C `LG1XX_ATTR_TABLE_RETIRED` gate) skips the whole
+/// writer, and `attr_table_on` (the C `LG1XX_ATTR_TABLE` gate) must be on.
+/// The `attr[i] = i` model is refuted by the closed evidence (T-ATTR-TABLE-
+/// RETIRED, C `lg1xx_state_map.c:860`): the closed producer walks the FS input
+/// list, and these eight slots carry the FS SPI PS-input control map shared
+/// with `spi_inputs`.
+pub fn attr_table(
+    out: &mut DrawState,
+    input: &MapInput,
+    attr_table_on: bool,
+    attr_table_retired: bool,
+) {
+    if attr_table_retired {
+        return;
+    }
+    if !attr_table_on {
+        return;
+    }
+    let mut n = input.num_attrs;
+    if n > 32 {
+        n = 32;
+    }
+    for i in 0..n {
+        let byte_addr = if i < 8 { 0x28 + i } else { 0x38 + (i - 8) };
+        let dword = slot_idx(byte_addr / 4);
+        let shift = (byte_addr % 4) * 8;
+        let mask = 0xff << shift;
+        out.slots[dword] = (out.slots[dword] & !mask) | (i << shift);
+    }
+}
+
+/// Pack the per-FS-input SPI map into slots 10/11 and 14..19, one byte per
+/// input. C: `lg1xx_state_map.c:942` `lg1xx_state_map_spi_inputs`. It clears
+/// the eight target slots then packs each control word from the offset, default
+/// and flag fields. The caller gates this on `LG1XX_SPI_INPUT_MAP`. A None or
+/// zero-count `fs_inputs` writes nothing and keeps the legacy wire bytes.
+pub fn spi_inputs(out: &mut DrawState, input: &MapInput) {
+    let Some(fs_inputs) = input.fs_inputs else {
+        return;
+    };
+    if input.num_fs_inputs == 0 {
+        return;
+    }
+    let n = slot_idx(input.num_fs_inputs).min(MAX_FS_INPUTS);
+    out.slots[10] = 0;
+    out.slots[11] = 0;
+    out.slots[14] = 0;
+    out.slots[15] = 0;
+    out.slots[16] = 0;
+    out.slots[17] = 0;
+    out.slots[18] = 0;
+    out.slots[19] = 0;
+    for (i, fi) in fs_inputs.iter().take(n).enumerate() {
+        let cntl = (u32::from(fi.param_offset) & 0x3f)
+            | ((u32::from(fi.default_val) & 0x3) << 8)
+            | (if (fi.flags & 0x1) != 0 { 0x400 } else { 0 })
+            | (if (fi.flags & 0x2) != 0 { 0x20000 } else { 0 });
+        let byte = (cntl & 0x3f) | ((cntl >> 8) & 0x3) | ((cntl >> 11) & 0xff);
+        let slot = if i < 8 { 10 + i / 4 } else { 14 + (i - 8) / 4 };
+        let shift = (i % 4) * 8;
+        out.slots[slot] |= byte << shift;
+    }
+}
+
+/// The four viewport transform floats for slots 116..119. C:
+/// `lg1xx_state_map.c:760` `lg1xx_state_map_viewport_floats`. UNVERIFIED: the
+/// layout is an inference pending a targeted capture, so the formula is not
+/// confirmed. The two validated outputs are 256x256 X11 `{256, 256, 128, 128}`
+/// and headless `{0, 0, 0, 0}`.
+#[must_use]
+pub fn viewport_floats(vp: &PipeViewport) -> [u32; 4] {
+    [
+        f32_bits(vp.scale[0] * 2.0_f32),
+        f32_bits(vp.scale[1] * 2.0_f32),
+        f32_bits(vp.translate[0]),
+        f32_bits(vp.translate[1]),
+    ]
+}
+
+/// Write a constant-buffer VA to the user-data SGPR slot. C:
+/// `lg1xx_state_map.c:779` `lg1xx_state_map_set_user_data`. Shader 0 is the VS
+/// at slot 76+i and shader 1 the FS at slot 100+i. The C `start_slot` is the
+/// user-data SGPR index in 0..15 (C `lg1xx_state_map.h:387`), which keeps both
+/// shader bases inside the 128-slot block.
+pub fn set_user_data(s: &mut DrawState, shader: u32, i: u32, va: u64) {
+    let lo = if shader == 0 {
+        SLOT_DESC_BASE_LO
+    } else {
+        SLOT_DESC_D_LO
+    };
+    set_va(s, lo + slot_idx(i), va);
+}
+
+/// Write the clear colour to the FS user-data slots 100..103. C:
+/// `lg1xx_state_map.c:2034` `lg1xx_state_map_set_clear_color`.
+pub fn set_clear_color(s: &mut DrawState, c: &PipeClear) {
+    s.slots[SLOT_CLEAR_R] = f32_bits(c.r);
+    s.slots[SLOT_CLEAR_G] = f32_bits(c.g);
+    s.slots[SLOT_CLEAR_B] = f32_bits(c.b);
+    s.slots[SLOT_CLEAR_A] = f32_bits(c.a);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FsInput;
 
     /// The capture 256x256 BGRA8 cbuf, base 0x1020d0000, on-screen. The CB
     /// capture anchor is `{0x020d0000, 0x00c60001}` with `base_hi` 1.
@@ -311,7 +598,7 @@ mod tests {
 
     /// `trunc_div2` steps one bit pattern down when the nearest f32 rounds up,
     /// the closed truncate-to-zero behaviour. C anchors: 600 nearest
-    /// 0x3b5a740e, closed 0x3b5a740d; 210 nearest 0x3c1c09c1, truncated
+    /// 0x3b5a740e, closed 0x3b5a740d. 210 nearest 0x3c1c09c1, truncated
     /// 0x3c1c09c0.
     #[test]
     fn trunc_div2_steps_down_when_the_nearest_f32_rounds_up() {
@@ -660,5 +947,351 @@ mod tests {
         assert_eq!(none.slots[SLOT_MISC25], 0);
         assert_eq!(none.slots[SLOT_MISC31], 0);
         assert_eq!(none.slots[SLOT_GUARDBAND + 2], 0);
+    }
+
+    /// The slot array `draw_state_init` writes: the captured draw-control, CB
+    /// surface, event and guard-band defaults over a zeroed block. Built from a
+    /// pre-filled garbage state so the zeroing is observable.
+    fn init_expectation() -> DrawState {
+        let mut want = DrawState::default();
+        want.slots[SLOT_INITIATOR] = 0x4000_0400;
+        want.slots[SLOT_VERTEX_COUNT] = 3;
+        want.slots[4] = 0x0000_0001;
+        want.slots[5] = 0x0000_0003;
+        want.slots[8] = 0x0000_0002;
+        want.slots[SLOT_CB_BASE_LO] = 0x2080_0000;
+        want.slots[SLOT_CB_BASE_HI] = 0;
+        want.slots[SLOT_CB_SLICE] = 0;
+        want.slots[SLOT_VIEWPORT] = 0x0400_ffff;
+        want.slots[SLOT_CB_SIZE] = 0x0004_0000;
+        want.slots[27] = 0x3f80_0000;
+        want.slots[30] = 0x3f80_0000;
+        want.slots[31] = 0x8000_0000;
+        want.slots[SLOT_EVENT1_HEAD] = 0x0000_0410;
+        want.slots[SLOT_EVENT1_PARAM] = 0x0048_0401;
+        want.slots[SLOT_EVENT1_VALUE] = 0x5a5a_5000;
+        want.slots[SLOT_EVENT2_HEAD] = 0x0000_1810;
+        want.slots[SLOT_EVENT2_PARAM] = 0x003c_0202;
+        want.slots[SLOT_EVENT2_EXTRA] = 0x0001_0001;
+        want.slots[SLOT_EVENT2_VALUE] = 0x5a5a_5000;
+        want.slots[SLOT_GUARDBAND] = 0xffc0_0000;
+        want.slots[SLOT_GUARDBAND + 1] = 0xffc0_0000;
+        want.slots[SLOT_GUARDBAND + 2] = 0x7f80_0000;
+        want.slots[SLOT_GUARDBAND + 3] = 0x7f80_0000;
+        want.slots[SLOT_GUARDBAND + 4] = 0x3f80_0000;
+        want.slots[SLOT_GUARDBAND + 5] = 0x3f80_0000;
+        want.slots[SLOT_GUARDBAND + 6] = 0x0000_0000;
+        want.slots[SLOT_GUARDBAND + 7] = 0x3f80_0000;
+        want
+    }
+
+    /// `draw_state_init` zeroes the block and writes the captured defaults.
+    #[test]
+    fn draw_state_init_writes_the_captured_defaults() {
+        let mut got = DrawState::default();
+        got.slots.fill(0xdead_beef);
+        draw_state_init(&mut got);
+        assert_eq!(got, init_expectation());
+    }
+
+    /// `set_initiator` packs bit30 and the prim, adds the two-attribute field for
+    /// `num_attrs >= 2`, and the one-attribute varying field otherwise. C anchors:
+    /// 1 attr 0 varying 0x40000400, 1 attr 1 varying and 2 attr both 0x41010400.
+    /// The 2 attr with 0 varying case separates the two-attribute branch from the
+    /// varying branch, which the shipped `LG1XX_INITIATOR_2ATTR` and
+    /// `LG1XX_INITIATOR_1ATTR_VARYING` (both 0x01010000) otherwise share. The
+    /// `LG1XX_TEST_CLEAR_IA_BIT22` arm clears bit22 from the two-attribute field,
+    /// which 0x01010000 (bits 24 and 16) does not set, so the arm is a no-op.
+    #[test]
+    fn set_initiator_packs_the_prim_and_attribute_bits() {
+        let mut s = DrawState::default();
+        set_initiator(&mut s, 4, 1, 0, false);
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4000_0400);
+        set_initiator(&mut s, 4, 1, 1, false);
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4101_0400);
+        set_initiator(&mut s, 4, 2, 0, false);
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4101_0400);
+        set_initiator(&mut s, 4, 2, 1, false);
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4101_0400);
+        set_initiator(&mut s, 4, 2, 1, true);
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4101_0400);
+    }
+
+    /// `set_vertex_count` writes the count to slot 2.
+    #[test]
+    fn set_vertex_count_writes_slot_two() {
+        let mut s = DrawState::default();
+        set_vertex_count(&mut s, 6);
+        assert_eq!(s.slots[SLOT_VERTEX_COUNT], 6);
+    }
+
+    /// `set_va` writes the low dword first then the high dword. C anchor:
+    /// `0x0000_0001_020d_0000` splits to 0x020d0000 then 0x00000001.
+    #[test]
+    fn set_va_writes_lo_then_hi() {
+        let mut s = DrawState::default();
+        set_va(&mut s, SLOT_EVENT1_VA_LO, 0x0001_020d_0000);
+        assert_eq!(s.slots[SLOT_EVENT1_VA_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_EVENT1_VA_LO + 1], 0x0000_0001);
+    }
+
+    /// `set_event_va` writes each event VA only when it is non-zero, leaving the
+    /// captured default otherwise. Sentinels on both VA low slots make the zero
+    /// arm observable: a zero VA must leave its sentinel untouched.
+    #[test]
+    fn set_event_va_writes_only_nonzero() {
+        // va1 zero leaves its sentinel, va2 non-zero writes.
+        let mut s = DrawState::default();
+        s.slots[SLOT_EVENT1_VA_LO] = 0x1111_1111;
+        s.slots[SLOT_EVENT2_VA_LO] = 0x2222_2222;
+        set_event_va(&mut s, 0, 0x0001_020d_0000);
+        assert_eq!(s.slots[SLOT_EVENT1_VA_LO], 0x1111_1111);
+        assert_eq!(s.slots[SLOT_EVENT2_VA_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_EVENT2_VA_LO + 1], 0x0000_0001);
+
+        // va1 non-zero writes, va2 zero leaves its sentinel.
+        let mut t = DrawState::default();
+        t.slots[SLOT_EVENT1_VA_LO] = 0x3333_3333;
+        t.slots[SLOT_EVENT2_VA_LO] = 0x4444_4444;
+        set_event_va(&mut t, 0x0000_0001_020d_0000, 0);
+        assert_eq!(t.slots[SLOT_EVENT1_VA_LO], 0x020d_0000);
+        assert_eq!(t.slots[SLOT_EVENT1_VA_LO + 1], 0x0000_0001);
+        assert_eq!(t.slots[SLOT_EVENT2_VA_LO], 0x4444_4444);
+    }
+
+    /// `set_x11_patches` writes the §20-validated surface patches: the CB SRD
+    /// base and format, slot 20 CB base, misc 24/25/31, blend control base,
+    /// the 256/128 viewport and the -1.0 / 0.0078125 guard band.
+    #[test]
+    fn set_x11_patches_writes_the_validated_surface() {
+        let mut s = DrawState::default();
+        set_x11_patches(&mut s, 0x0001_020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI], 0x00c6_0001);
+        assert_eq!(s.slots[SLOT_CB_BASE_LO], 0x3080_0000);
+        assert_eq!(s.slots[SLOT_MISC24], 0x0100_0000);
+        assert_eq!(s.slots[SLOT_MISC25], 0x0100_0000);
+        assert_eq!(s.slots[SLOT_MISC31], 0xc300_0000);
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7800_0000);
+        assert_eq!(s.slots[SLOT_VIEWPORT_0], 0x4380_0000);
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 1], 0x4380_0000);
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 2], 0x4300_0000);
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 3], 0x4300_0000);
+        assert_eq!(s.slots[SLOT_GUARDBAND], 0xbf80_0000);
+        assert_eq!(s.slots[SLOT_GUARDBAND + 2], 0x3c00_0000);
+    }
+
+    /// `apply_desc_table` writes the seven descriptor VAs from the arena base. The
+    /// headless B/C/F offsets are 0x1800/0x1700/0x2000 and the X11 offsets
+    /// 0x2c00/0x2b00/0x3400. C anchor: arena 0x10000000 headless slot 82
+    /// 0x10001800, X11 slot 82 0x10002c00.
+    #[test]
+    fn apply_desc_table_selects_the_x11_offsets() {
+        let mut s = DrawState::default();
+        apply_desc_table(&mut s, 0x1000_0000, false);
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO], 0x1000_0000);
+        assert_eq!(s.slots[SLOT_DESC_A_LO], 0x1000_0100);
+        assert_eq!(s.slots[SLOT_DESC_B_LO], 0x1000_1800);
+        assert_eq!(s.slots[SLOT_DESC_C_LO], 0x1000_1700);
+        assert_eq!(s.slots[SLOT_DESC_D_LO], 0x1000_0080);
+        assert_eq!(s.slots[SLOT_DESC_E_LO], 0x1000_0200);
+        assert_eq!(s.slots[SLOT_DESC_F_LO], 0x1000_2000);
+
+        let mut x = DrawState::default();
+        apply_desc_table(&mut x, 0x1000_0000, true);
+        assert_eq!(x.slots[SLOT_DESC_B_LO], 0x1000_2c00);
+        assert_eq!(x.slots[SLOT_DESC_C_LO], 0x1000_2b00);
+        assert_eq!(x.slots[SLOT_DESC_F_LO], 0x1000_3400);
+    }
+
+    /// `apply_desc_table` wraps the arena VA like the C `uint64_t` addition, so
+    /// an arena VA near `u64::MAX` wraps instead of panicking in a debug build.
+    /// C anchor: `u64::MAX` with the headless B offset 0x1800 wraps to slot 82
+    /// 0x000017FF and slot 83 0x00000000.
+    #[test]
+    fn apply_desc_table_wraps_the_arena_va() {
+        let mut s = DrawState::default();
+        apply_desc_table(&mut s, u64::MAX, false);
+        assert_eq!(s.slots[SLOT_DESC_B_LO], 0x0000_17ff);
+        assert_eq!(s.slots[SLOT_DESC_B_LO + 1], 0x0000_0000);
+    }
+
+    /// `attr_table` writes `attr[i] = i` as bytes at 0x28+i and 0x38+(i-8). C
+    /// anchor: 10 attributes give slot 10 0x03020100, slot 11 0x07060504 and
+    /// slot 14 0x0908.
+    #[test]
+    fn attr_table_writes_identity_bytes_when_on() {
+        let input = MapInput {
+            num_attrs: 10,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        attr_table(&mut s, &input, true, false);
+        assert_eq!(s.slots[10], 0x0302_0100);
+        assert_eq!(s.slots[11], 0x0706_0504);
+        assert_eq!(s.slots[14], 0x0000_0908);
+    }
+
+    /// `attr_table` writes nothing when the retired gate is on or the table gate
+    /// is off, keeping the legacy zero bytes.
+    #[test]
+    fn attr_table_respects_the_retired_and_off_gates() {
+        let input = MapInput {
+            num_attrs: 10,
+            ..MapInput::default()
+        };
+        let mut retired = DrawState::default();
+        attr_table(&mut retired, &input, true, true);
+        assert_eq!(retired.slots[10], 0);
+        assert_eq!(retired.slots[11], 0);
+        assert_eq!(retired.slots[14], 0);
+
+        let mut off = DrawState::default();
+        attr_table(&mut off, &input, false, false);
+        assert_eq!(off.slots[10], 0);
+        assert_eq!(off.slots[11], 0);
+        assert_eq!(off.slots[14], 0);
+    }
+
+    /// `spi_inputs` packs one byte per FS input from the offset, default and flag
+    /// fields. C anchor: offsets 1,2,4,8,16 pack to slot 10 0x08040201 and slot
+    /// 11 0x00000010.
+    #[test]
+    fn spi_inputs_packs_one_byte_per_input() {
+        let mut arr = [FsInput::default(); MAX_FS_INPUTS];
+        arr[0].param_offset = 1;
+        arr[1].param_offset = 2;
+        arr[2].param_offset = 4;
+        arr[3].param_offset = 8;
+        arr[4].param_offset = 16;
+        let input = MapInput {
+            fs_inputs: Some(arr),
+            num_fs_inputs: 5,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        spi_inputs(&mut s, &input);
+        assert_eq!(s.slots[10], 0x0804_0201);
+        assert_eq!(s.slots[11], 0x0000_0010);
+    }
+
+    /// `spi_inputs` packs the default-value and pt-sprite-texture fields into the
+    /// byte. C anchor: `default_val` 1 packs to byte bit 0, `pt_sprite_tex` packs
+    /// to byte bit 6.
+    #[test]
+    fn spi_inputs_packs_the_default_and_flag_fields() {
+        let mut arr = [FsInput::default(); MAX_FS_INPUTS];
+        arr[0].default_val = 1;
+        arr[1].flags = 0x2;
+        let input = MapInput {
+            fs_inputs: Some(arr),
+            num_fs_inputs: 2,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        spi_inputs(&mut s, &input);
+        assert_eq!(s.slots[10], 0x4001);
+    }
+
+    /// `spi_inputs` packs the inputs at index 8 and above into the second group
+    /// of slots 14..19. C anchor: inputs 8 to 13 with offsets 8 to 13 pack to
+    /// slot 14 0x0B0A0908 and slot 15 0x0D0C, so a `14 + i / 4` error, which
+    /// would put them in slots 16 and 17, fails here.
+    #[test]
+    fn spi_inputs_packs_the_second_slot_group() {
+        let mut arr = [FsInput::default(); MAX_FS_INPUTS];
+        arr[8].param_offset = 8;
+        arr[9].param_offset = 9;
+        arr[10].param_offset = 10;
+        arr[11].param_offset = 11;
+        arr[12].param_offset = 12;
+        arr[13].param_offset = 13;
+        let input = MapInput {
+            fs_inputs: Some(arr),
+            num_fs_inputs: 14,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        spi_inputs(&mut s, &input);
+        assert_eq!(s.slots[14], 0x0B0A_0908);
+        assert_eq!(s.slots[15], 0x0D0C);
+    }
+
+    /// `spi_inputs` writes nothing for a NULL array or a zero count, keeping the
+    /// legacy wire bytes.
+    #[test]
+    fn spi_inputs_writes_nothing_for_null_or_zero_count() {
+        let null = MapInput {
+            fs_inputs: None,
+            num_fs_inputs: 4,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        s.slots[10] = 0xaaaa_aaaa;
+        spi_inputs(&mut s, &null);
+        assert_eq!(s.slots[10], 0xaaaa_aaaa);
+
+        let mut arr = [FsInput::default(); MAX_FS_INPUTS];
+        arr[0].param_offset = 1;
+        let zero = MapInput {
+            fs_inputs: Some(arr),
+            num_fs_inputs: 0,
+            ..MapInput::default()
+        };
+        let mut s2 = DrawState::default();
+        s2.slots[10] = 0xaaaa_aaaa;
+        spi_inputs(&mut s2, &zero);
+        assert_eq!(s2.slots[10], 0xaaaa_aaaa);
+    }
+
+    /// `viewport_floats` returns the four viewport transform floats. The validated
+    /// 256x256 X11 anchor (scale 128/128, translate 128/128) gives {256,256,128,
+    /// 128}, and the headless zero viewport gives {0,0,0,0}.
+    #[test]
+    fn viewport_floats_matches_the_validated_anchor() {
+        let vp = PipeViewport {
+            translate: [128.0, 128.0, 0.0],
+            scale: [128.0, 128.0, 1.0],
+        };
+        assert_eq!(
+            viewport_floats(&vp),
+            [0x4380_0000, 0x4380_0000, 0x4300_0000, 0x4300_0000]
+        );
+        let headless = PipeViewport::default();
+        assert_eq!(viewport_floats(&headless), [0, 0, 0, 0]);
+    }
+
+    /// `set_user_data` writes the constant-buffer VA to the VS slot 76+i or the
+    /// FS slot 100+i. C anchor: VS i0 0x00000001020d0000 splits to slot 76
+    /// 0x020d0000 and slot 77 0x00000001. FS i2 0xaa writes slot 102 0xaa.
+    #[test]
+    fn set_user_data_writes_vs_and_fs_slots() {
+        let mut s = DrawState::default();
+        set_user_data(&mut s, 0, 0, 0x0001_020d_0000);
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO + 1], 0x0000_0001);
+        set_user_data(&mut s, 1, 2, 0xaa);
+        assert_eq!(s.slots[SLOT_DESC_D_LO + 2], 0xaa);
+        assert_eq!(s.slots[SLOT_DESC_D_LO + 3], 0);
+    }
+
+    /// `set_clear_color` writes the clear colour floats to slots 100..103 in
+    /// R,G,B,A order.
+    #[test]
+    fn set_clear_color_writes_the_rgba_floats() {
+        let mut s = DrawState::default();
+        set_clear_color(
+            &mut s,
+            &PipeClear {
+                r: 1.0,
+                g: 0.5,
+                b: 0.25,
+                a: 0.0,
+            },
+        );
+        assert_eq!(s.slots[SLOT_CLEAR_R], 0x3f80_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_G], 0x3f00_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_B], 0x3e80_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_A], 0x0000_0000);
     }
 }
