@@ -25,13 +25,19 @@
 //! Unlike the encoder harness these SRD functions are `void` and always succeed, so
 //! there is no error path to compare: one [`Case`] always produces its words on both
 //! sides, and a divergence is a real encoding difference, not a harness artifact.
+//!
+//! The two image SRD mutators, `image_srd_pow2pad` and `image_srd_level`, take an
+//! SRD and flags rather than state, so they sit outside this one-encoder-per-case
+//! harness. They are unit-tested in `lg1xx-hw/src/srd.rs` against the C masks, and
+//! a future C-side edit to either mask would need a differential case here.
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Command;
 
-use lg1xx_hw::srd::{cb_srd, sampler_srd, texbuf_srd, vbo_srd, zbuf_srd};
+use lg1xx_hw::pitch::SrdPitchGates;
+use lg1xx_hw::srd::{cb_srd, image_srd, image_srd_ex, sampler_srd, texbuf_srd, vbo_srd, zbuf_srd};
 use lg1xx_hw::types::{PipeFbCbuf, PipeFbZbuf, PipeVbo};
 
 /// The C state map source directory, relative to the repository root.
@@ -154,6 +160,36 @@ enum Case {
         max_lod: f32,
         mip_filter_bits: u32,
     },
+    /// The image SRD with the width-derived pitch, mirroring
+    /// `lg1xx_state_map_image_srd`. The `pitch` argument is discarded by the C
+    /// encoder and derived from the width, so it only exercises that path.
+    Image {
+        base_va: u64,
+        width: u32,
+        height: u32,
+        depth: u32,
+        pitch: u32,
+        data_format: u32,
+        num_format: u32,
+        last_level: u32,
+        gates: SrdPitchGates,
+    },
+    /// The explicit-pitch and explicit-layout image SRD, mirroring
+    /// `lg1xx_state_map_image_srd_ex`. `pitch_el`, `dst_sel` and `tiled` are
+    /// passed through, so this exercises the real-pitch arm and the layout flags.
+    ImageEx {
+        base_va: u64,
+        width: u32,
+        height: u32,
+        depth: u32,
+        pitch_el: u32,
+        data_format: u32,
+        num_format: u32,
+        last_level: u32,
+        dst_sel: u32,
+        tiled: u32,
+        gates: SrdPitchGates,
+    },
 }
 
 impl Case {
@@ -165,6 +201,8 @@ impl Case {
             Case::Zbuf { .. } => "zbuf",
             Case::Texbuf { .. } => "texbuf",
             Case::Sampler { .. } => "sampler",
+            Case::Image { .. } => "image",
+            Case::ImageEx { .. } => "image_ex",
         }
     }
 
@@ -199,12 +237,64 @@ impl Case {
                 *mip_filter_bits,
             )
             .to_vec(),
+            Case::Image {
+                base_va,
+                width,
+                height,
+                depth,
+                pitch,
+                data_format,
+                num_format,
+                last_level,
+                gates,
+            } => image_srd(
+                *base_va,
+                *width,
+                *height,
+                *depth,
+                *pitch,
+                *data_format,
+                *num_format,
+                *last_level,
+                *gates,
+            )
+            .to_vec(),
+            Case::ImageEx {
+                base_va,
+                width,
+                height,
+                depth,
+                pitch_el,
+                data_format,
+                num_format,
+                last_level,
+                dst_sel,
+                tiled,
+                gates,
+            } => image_srd_ex(
+                *base_va,
+                *width,
+                *height,
+                *depth,
+                *pitch_el,
+                *data_format,
+                *num_format,
+                *last_level,
+                *dst_sel,
+                *tiled,
+                *gates,
+            )
+            .to_vec(),
         }
     }
 
     /// The generated C block for this case, calling the C SRD encoder with the
     /// arguments baked in and the environment gates set from the same values the Rust
     /// side takes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match arm per C SRD encoder signature, seven in total, each with its own argument list and environment gates, so the function is long by construction"
+    )]
     fn c_call(&self, idx: usize) -> String {
         match self {
             Case::Vbo { vbo, mask } => {
@@ -292,6 +382,62 @@ impl Case {
                 max_lod.to_bits(),
                 u32_arg(*mip_filter_bits),
             ),
+            Case::Image {
+                base_va,
+                width,
+                height,
+                depth,
+                pitch,
+                data_format,
+                num_format,
+                last_level,
+                gates,
+            } => {
+                let gates_c = pitch_gate_stmts(*gates);
+                format!(
+                    "    {{ {gates_c}uint32_t out[8];\n     \
+                     lg1xx_state_map_image_srd({}, {}, {}, {}, {}, {}, {}, {}, out);\n     \
+                     emit({idx}, 8, out); }}\n",
+                    u64_arg(*base_va),
+                    u32_arg(*width),
+                    u32_arg(*height),
+                    u32_arg(*depth),
+                    u32_arg(*pitch),
+                    u32_arg(*data_format),
+                    u32_arg(*num_format),
+                    u32_arg(*last_level),
+                )
+            }
+            Case::ImageEx {
+                base_va,
+                width,
+                height,
+                depth,
+                pitch_el,
+                data_format,
+                num_format,
+                last_level,
+                dst_sel,
+                tiled,
+                gates,
+            } => {
+                let gates_c = pitch_gate_stmts(*gates);
+                format!(
+                    "    {{ {gates_c}uint32_t out[8];\n     \
+                     lg1xx_state_map_image_srd_ex({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, out);\n     \
+                     emit({idx}, 8, out); }}\n",
+                    u64_arg(*base_va),
+                    u32_arg(*width),
+                    u32_arg(*height),
+                    u32_arg(*depth),
+                    u32_arg(*pitch_el),
+                    u32_arg(*data_format),
+                    u32_arg(*num_format),
+                    u32_arg(*last_level),
+                    u32_arg(*dst_sel),
+                    u32_arg(*tiled),
+                )
+            }
         }
     }
 }
@@ -303,9 +449,26 @@ fn setenv_stmt(name: &str, value: &str) -> String {
 }
 
 /// A `setenv` statement driving one boolean environment gate from the same value the
-/// Rust side takes as its `mask` parameter.
+/// Rust side takes as its boolean gate parameter (`mask` or a [`SrdPitchGates`] field).
 fn gate_stmt(name: &str, on: bool) -> String {
     setenv_stmt(name, if on { "1" } else { "0" })
+}
+
+/// The five `setenv` statements driving the image SRD pitch gates from the same
+/// values the Rust side takes in [`SrdPitchGates`]. Every image case sets all five,
+/// so no case inherits a stale gate left by a previous one. The C parses each gate
+/// differently (`LG1XX_PITCH_UNIFY` on unless the value starts with `0`, the rest
+/// `lg1xx_env_truthy` or on only when the value starts with `1`), but `1` and `0`
+/// read identically under every parse, which is what the harness drives.
+fn pitch_gate_stmts(gates: SrdPitchGates) -> String {
+    format!(
+        "{}{}{}{}{}",
+        gate_stmt("LG1XX_SRD_PITCH_POW2", gates.srd_pitch_pow2),
+        gate_stmt("LG1XX_PITCH_UNIFY", gates.pitch_unify),
+        gate_stmt("LG1XX_PITCH_MIN64", gates.pitch_min64),
+        gate_stmt("LG1XX_SRD_PITCH_ALIGN", gates.srd_pitch_align),
+        gate_stmt("LG1XX_PAD_256", gates.pad_256),
+    )
 }
 
 /// A C `uint64_t` argument in decimal, the value the Rust side passes unchanged.
@@ -496,6 +659,154 @@ fn base_cases() -> Vec<Case> {
             max_lod: 0.0,
             mip_filter_bits: 0x0400_0000,
         },
+        // The byte-verified image capture: 256x256 RGBA8, base 0x1020d0000,
+        // default gates (unify on) => {0x020d0000, 0x80a00001, 0x40400100,
+        // 0x92080fac, 0x00200001, 0, 0, 0}. The pitch argument is discarded.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 256,
+            height: 256,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 8,
+            gates: SrdPitchGates {
+                pitch_unify: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // SRD-ALIGN P2 gate on: the closed max(64, next_pow2) anchor, width 4
+        // floors at 64, so word4 = 64 << 13 | 1 = 0x00080001.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 0,
+            gates: SrdPitchGates {
+                srd_pitch_pow2: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // Unify off, no align: the masked width, 210, the old un-padded path.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 210,
+            height: 210,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 0,
+            gates: SrdPitchGates {
+                pitch_unify: false,
+                ..SrdPitchGates::default()
+            },
+        },
+        // Unify off, align on: round 210 up to 256.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 210,
+            height: 210,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 0,
+            gates: SrdPitchGates {
+                pitch_unify: false,
+                srd_pitch_align: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // Unify off, pad256 on: the same round-up to 256.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 210,
+            height: 210,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 0,
+            gates: SrdPitchGates {
+                pitch_unify: false,
+                pad_256: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // Unify on with min64 on: width 4 floors at 64, so word4 = 0x00080001.
+        Case::Image {
+            base_va: 0x0001_020d_0000,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 0,
+            gates: SrdPitchGates {
+                pitch_unify: true,
+                pitch_min64: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // SRD-ALIGN real-pitch arm: pitch_el 0x400 is used, not the width, so
+        // word4 = 0x400 << 13 | 1 = 0x00800001.
+        Case::ImageEx {
+            base_va: 0x0001_020d_0000,
+            width: 256,
+            height: 256,
+            depth: 1,
+            pitch_el: 0x400,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 8,
+            dst_sel: 0x0fac,
+            tiled: 1,
+            gates: SrdPitchGates {
+                pitch_unify: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // Tiled off: word1 bit31 clears, the staging-copy layout.
+        Case::ImageEx {
+            base_va: 0x0001_020d_0000,
+            width: 256,
+            height: 256,
+            depth: 1,
+            pitch_el: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 8,
+            dst_sel: 0x0fac,
+            tiled: 0,
+            gates: SrdPitchGates {
+                pitch_unify: true,
+                ..SrdPitchGates::default()
+            },
+        },
+        // T-FMT: the closed depth-texture swizzle 0x324 reaches word3[11:0].
+        Case::ImageEx {
+            base_va: 0x0001_020d_0000,
+            width: 256,
+            height: 256,
+            depth: 1,
+            pitch_el: 0,
+            data_format: 0x0a,
+            num_format: 0,
+            last_level: 8,
+            dst_sel: 0x324,
+            tiled: 1,
+            gates: SrdPitchGates {
+                pitch_unify: true,
+                ..SrdPitchGates::default()
+            },
+        },
     ]
 }
 
@@ -534,9 +845,9 @@ fn rand_u32(rng: &mut Rng, bound: u64) -> u32 {
     u32::try_from(rng.below(bound)).unwrap_or(u32::MAX)
 }
 
-/// One random case across the five SRD families.
+/// One random case across the seven SRD families.
 fn random_case(rng: &mut Rng) -> Case {
-    match rng.below(5) {
+    match rng.below(7) {
         0 => Case::Vbo {
             vbo: PipeVbo {
                 base_va: rng.next_u64(),
@@ -570,7 +881,7 @@ fn random_case(rng: &mut Rng) -> Case {
             srd_format: rand_u32(rng, u64::from(u32::MAX) + 1),
             mask: rng.below(2) == 0,
         },
-        _ => Case::Sampler {
+        4 => Case::Sampler {
             wrap_s: rand_u32(rng, u64::from(u32::MAX) + 1),
             wrap_t: rand_u32(rng, u64::from(u32::MAX) + 1),
             wrap_r: rand_u32(rng, u64::from(u32::MAX) + 1),
@@ -578,6 +889,42 @@ fn random_case(rng: &mut Rng) -> Case {
             min_lod: f32::from_bits(rand_u32(rng, u64::from(u32::MAX) + 1)),
             max_lod: f32::from_bits(rand_u32(rng, u64::from(u32::MAX) + 1)),
             mip_filter_bits: rand_u32(rng, u64::from(u32::MAX) + 1),
+        },
+        5 => Case::Image {
+            base_va: rng.next_u64(),
+            width: rand_u32(rng, 0x0002_0000),
+            height: rand_u32(rng, 0x0002_0000),
+            depth: rand_u32(rng, u64::from(u32::MAX) + 1),
+            pitch: rand_u32(rng, u64::from(u32::MAX) + 1),
+            data_format: rand_u32(rng, u64::from(u32::MAX) + 1),
+            num_format: rand_u32(rng, u64::from(u32::MAX) + 1),
+            last_level: rand_u32(rng, u64::from(u32::MAX) + 1),
+            gates: SrdPitchGates {
+                srd_pitch_pow2: rng.below(2) == 0,
+                pitch_unify: rng.below(2) == 0,
+                pitch_min64: rng.below(2) == 0,
+                srd_pitch_align: rng.below(2) == 0,
+                pad_256: rng.below(2) == 0,
+            },
+        },
+        _ => Case::ImageEx {
+            base_va: rng.next_u64(),
+            width: rand_u32(rng, 0x0002_0000),
+            height: rand_u32(rng, 0x0002_0000),
+            depth: rand_u32(rng, u64::from(u32::MAX) + 1),
+            pitch_el: rand_u32(rng, u64::from(u32::MAX) + 1),
+            data_format: rand_u32(rng, u64::from(u32::MAX) + 1),
+            num_format: rand_u32(rng, u64::from(u32::MAX) + 1),
+            last_level: rand_u32(rng, u64::from(u32::MAX) + 1),
+            dst_sel: rand_u32(rng, u64::from(u32::MAX) + 1),
+            tiled: rand_u32(rng, 2),
+            gates: SrdPitchGates {
+                srd_pitch_pow2: rng.below(2) == 0,
+                pitch_unify: rng.below(2) == 0,
+                pitch_min64: rng.below(2) == 0,
+                srd_pitch_align: rng.below(2) == 0,
+                pad_256: rng.below(2) == 0,
+            },
         },
     }
 }
@@ -883,14 +1230,14 @@ mod tests {
 
     #[test]
     fn each_case_set_covers_every_family() {
-        // base_cases alone reaches all 5 families, so a union test would pass even
+        // base_cases alone reaches all 7 families, so a union test would pass even
         // if random_cases regressed to nothing. Assert each set on its own so every
         // one is load-bearing.
         for cases in [base_cases(), random_cases()] {
             let mut families: Vec<&str> = cases.iter().map(Case::family).collect();
             families.sort_unstable();
             families.dedup();
-            assert_eq!(families.len(), 5, "a case set does not reach all families");
+            assert_eq!(families.len(), 7, "a case set does not reach all families");
         }
     }
 }

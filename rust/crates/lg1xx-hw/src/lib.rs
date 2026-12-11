@@ -15,6 +15,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod pitch;
 pub mod slots;
 pub mod srd;
 pub mod types;

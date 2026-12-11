@@ -8,10 +8,10 @@
 //! value. The u64 to u32 truncations follow the C `(uint32_t)` casts through
 //! infallible `try_from` helpers, because the workspace denies `as` casts.
 //!
-//! The image SRD encoders and the pitch helpers they share land with the next
-//! slice, and the closed SRD constructors land with the helpers they use
-//! (`RUST_PORT.md` 6.3).
+//! The image SRD encoders and the pitch helpers they share land here, and the
+//! closed SRD constructors land with the helpers they use (`RUST_PORT.md` 6.3).
 
+use crate::pitch::{SrdPitchGates, closed_pitch_el_arg, image_srd_pitch};
 use crate::types::{PipeFbCbuf, PipeFbZbuf, PipeVbo};
 
 /// The offscreen CB format code, the channel order switched for an FBO
@@ -26,6 +26,16 @@ pub const CB_SRD_BASEHI_MASK: u32 = 0x0000_ffff;
 /// The Z SRD `base_hi` mask, the low 16 bits of the high VA word. C:
 /// `lg1xx_state.h:251` `LG1XX_ZBUF_SRD_BASEHI_MASK 0x0000ffffu`.
 pub const ZBUF_SRD_BASEHI_MASK: u32 = 0x0000_ffff;
+
+/// The 2D image resource type, the image SRD word3 type field. C:
+/// `lg1xx_state_map.h:693` `LG1XX_IMG_TYPE_2D 0x09`, the
+/// `V_008F1C_SQ_RSRC_IMG_2D` value.
+pub const IMG_TYPE_2D: u32 = 0x09;
+
+/// The identity RGBA `dst_sel` swizzle for a colour texture, the image SRD
+/// word3 swizzle field. C: `lg1xx_state_map.h:694`
+/// `LG1XX_IMG_DST_SEL_XYZW 0xFAC`.
+pub const IMG_DST_SEL_XYZW: u32 = 0x0fac;
 
 /// The low 32 bits of a GPU VA, the C `(uint32_t)(va & 0xffffffff)` truncation.
 #[inline]
@@ -149,6 +159,164 @@ pub fn sampler_srd(
     ]
 }
 
+/// Encode the 8-dword image resource descriptor, the explicit-pitch and
+/// explicit-layout version. C: `lg1xx_state_map.c:385`
+/// `lg1xx_state_map_image_srd_ex`. The byte-verified 256x256 RGBA8 capture
+/// (base 0x1020d0000) is {0x020d0000, 0x80a00001, 0x40400100, 0x92080fac,
+/// 0x00200001, 0, 0, 0} (`lg1xx_state_map.c:395`). SRD-ALIGN: `pitch_el` is the
+/// BO real row pitch in elements, 0 falls back to the width-derived
+/// [`image_srd_pitch`]. `gates.srd_pitch_pow2` selects the closed
+/// `max(64, next_pow2(width))` anchor instead (P-SRD-FIELDS P2, default off).
+/// `tiled` sets word1 bit31. QST-0304/QST-0307: the old encoders discarded the
+/// caller pitch and derived it from the width, so an imported short-pitch BO
+/// declared a pitch it did not have. This version takes the real pitch.
+/// UNVERIFIED: word1 bit31 (`tiled`) is pending multi-size comparison (C
+/// `lg1xx_state_map.c:400`), and the word2 width and height layout is a
+/// single-size 256x256 hypothesis pending multi-size capture (C
+/// `lg1xx_state_map.c:409`).
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the C encoder argument list plus the gate bundle"
+)]
+pub fn image_srd_ex(
+    base_va: u64,
+    width: u32,
+    height: u32,
+    _depth: u32,
+    pitch_el: u32,
+    data_format: u32,
+    num_format: u32,
+    last_level: u32,
+    dst_sel: u32,
+    tiled: u32,
+    gates: SrdPitchGates,
+) -> [u32; 8] {
+    let pitch = if gates.srd_pitch_pow2 {
+        closed_pitch_el_arg(width) & 0x3fff
+    } else if pitch_el != 0 {
+        pitch_el & 0x3fff
+    } else {
+        image_srd_pitch(width, gates)
+    };
+    [
+        va_lo(base_va),
+        (if tiled != 0 { 0x8000_0000 } else { 0 })
+            | (va_hi(base_va) & 0x00ff)
+            | ((data_format & 0x3f) << 20)
+            | ((num_format & 0xf) << 26),
+        0x4000_0000 | (width & 0x3fff) | ((height & 0x3fff) << 14),
+        (IMG_TYPE_2D << 28) | 0x0200_0000 | ((last_level & 0xf) << 16) | (dst_sel & 0x0fff),
+        (pitch << 13) | 1,
+        0,
+        0,
+        0,
+    ]
+}
+
+/// Encode the image SRD with an explicit `dst_sel` swizzle, the old semantics
+/// where the pitch argument is discarded and word1 bit31 is always set. C:
+/// `lg1xx_state_map.c:446` `lg1xx_state_map_image_srd_swz`. T-FMT: the swizzle
+/// is `LG1XX_IMG_DST_SEL_XYZW` (colour) or `LG1XX_IMG_DST_SEL_DEPTH` (the
+/// closed depth texture), so a unit test can compare the closed depth SRD
+/// dword for dword. It forwards to [`image_srd_ex`] with `pitch_el` 0 and
+/// `tiled` 1.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the C encoder argument list plus the gate bundle"
+)]
+pub fn image_srd_swz(
+    base_va: u64,
+    width: u32,
+    height: u32,
+    depth: u32,
+    _pitch: u32,
+    data_format: u32,
+    num_format: u32,
+    last_level: u32,
+    dst_sel: u32,
+    gates: SrdPitchGates,
+) -> [u32; 8] {
+    image_srd_ex(
+        base_va,
+        width,
+        height,
+        depth,
+        0,
+        data_format,
+        num_format,
+        last_level,
+        dst_sel,
+        1,
+        gates,
+    )
+}
+
+/// Encode the image SRD for a colour texture with the identity swizzle. C:
+/// `lg1xx_state_map.c:459` `lg1xx_state_map_image_srd`. The `pitch` argument is
+/// discarded and the pitch is derived from the width through
+/// [`image_srd_pitch`], the QST-0304/QST-0307 behaviour. It forwards to
+/// [`image_srd_swz`] with [`IMG_DST_SEL_XYZW`].
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the C encoder argument list plus the gate bundle"
+)]
+pub fn image_srd(
+    base_va: u64,
+    width: u32,
+    height: u32,
+    depth: u32,
+    _pitch: u32,
+    data_format: u32,
+    num_format: u32,
+    last_level: u32,
+    gates: SrdPitchGates,
+) -> [u32; 8] {
+    image_srd_swz(
+        base_va,
+        width,
+        height,
+        depth,
+        0,
+        data_format,
+        num_format,
+        last_level,
+        IMG_DST_SEL_XYZW,
+        gates,
+    )
+}
+
+/// Set the image SRD word3 bit25 `POW2_PAD` flag, which marks a resource with a
+/// mip chain. C: `lg1xx_state_map.c:470` `lg1xx_state_map_image_srd_pow2pad`.
+/// T-MIP: the closed samples with a full mip chain carry the bit (word3
+/// 0x92080fac) and the single-level samples do not. `lg1xx_state_map_image_srd`
+/// sets the bit itself through [`image_srd_ex`]. This rewrites it from a
+/// caller-supplied flag.
+pub fn image_srd_pow2pad(srd: &mut [u32; 8], pad: u32) {
+    srd[3] = (srd[3] & !0x0200_0000) | if pad != 0 { 0x0200_0000 } else { 0 };
+}
+
+/// Set the image SRD word3 `BASE_LEVEL` and `LAST_LEVEL` to absolute values. C:
+/// `lg1xx_state_map.c:486` `lg1xx_state_map_image_srd_level`. P-SRD-LEVEL
+/// (env gate `LG1XX_SRD_BASE_LEVEL`, default off, on only when the value starts
+/// with `1`): with the gate off the SRD is untouched, byte-identical. With it
+/// on, `LAST_LEVEL[19:16]` becomes the absolute value and `BASE_LEVEL[15:12]`
+/// becomes `first_level`. The closed corpus keeps `BASE_LEVEL` 0, so this is a
+/// self-consistency fix modelled on radeonsi, not a claimed closed alignment.
+pub fn image_srd_level(
+    srd: &mut [u32; 8],
+    first_level: u32,
+    last_level_abs: u32,
+    base_level: bool,
+) {
+    if !base_level {
+        return;
+    }
+    srd[3] = (srd[3] & !0x000f_f000) | ((last_level_abs & 0xf) << 16) | ((first_level & 0xf) << 12);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +383,8 @@ mod tests {
         assert_eq!(CB_SRD_FORMAT_OFFSCREEN, 0x00e4_0000);
         assert_eq!(CB_SRD_BASEHI_MASK, 0x0000_ffff);
         assert_eq!(ZBUF_SRD_BASEHI_MASK, 0x0000_ffff);
+        assert_eq!(IMG_TYPE_2D, 0x09);
+        assert_eq!(IMG_DST_SEL_XYZW, 0x0fac);
     }
 
     /// The CB SRD offscreen arm switches the format code when `rb_swap_fix` is 0.
@@ -261,5 +431,84 @@ mod tests {
             texbuf_srd(0x0001_020d_0000, 8, 24, 0x0005_f22c, false),
             [0x020d_0000, 0x0008_0001, 0x0000_0018, 0x0005_f22c]
         );
+    }
+
+    /// The image SRD reproduces the byte-verified 256x256 RGBA8 capture.
+    #[test]
+    fn image_srd_matches_the_capture() {
+        let gates = SrdPitchGates {
+            pitch_unify: true,
+            ..SrdPitchGates::default()
+        };
+        assert_eq!(
+            image_srd(0x0001_020d_0000, 256, 256, 1, 0, 0x0a, 0, 8, gates),
+            [
+                0x020d_0000,
+                0x80a0_0001,
+                0x4040_0100,
+                0x9208_0fac,
+                0x0020_0001,
+                0,
+                0,
+                0,
+            ]
+        );
+    }
+
+    /// The explicit-pitch arm of the image SRD uses `pitch_el`, not the width.
+    #[test]
+    fn image_srd_ex_uses_the_explicit_pitch_el() {
+        let gates = SrdPitchGates {
+            pitch_unify: true,
+            ..SrdPitchGates::default()
+        };
+        let srd = image_srd_ex(
+            0x0001_020d_0000,
+            256,
+            256,
+            1,
+            0x400,
+            0x0a,
+            0,
+            8,
+            0x0fac,
+            1,
+            gates,
+        );
+        assert_eq!(srd[4], 0x0080_0001);
+    }
+
+    /// The `srd_pitch_pow2` gate selects the closed `max(64, next_pow2)` anchor.
+    #[test]
+    fn image_srd_ex_pow2_gate_uses_the_closed_anchor() {
+        let gates = SrdPitchGates {
+            srd_pitch_pow2: true,
+            ..SrdPitchGates::default()
+        };
+        // width 4: the closed anchor floors at 64, so word4 = 64 << 13 | 1.
+        let srd = image_srd_ex(0x0001_020d_0000, 4, 4, 1, 0, 0x0a, 0, 0, 0x0fac, 0, gates);
+        assert_eq!(srd[4], 0x0008_0001);
+    }
+
+    /// The `POW2_PAD` helper sets and clears word3 bit25.
+    #[test]
+    fn image_srd_pow2pad_sets_and_clears_the_bit() {
+        let mut srd = [0, 0, 0, 0x9208_0fac, 0, 0, 0, 0];
+        image_srd_pow2pad(&mut srd, 0);
+        assert_eq!(srd[3], 0x9008_0fac);
+        image_srd_pow2pad(&mut srd, 1);
+        assert_eq!(srd[3], 0x9208_0fac);
+    }
+
+    /// The level gate leaves the SRD untouched when off and writes absolute
+    /// levels when on. The on-write uses `last_level_abs` 2 against a stored
+    /// `LAST_LEVEL[19:16]` of 8, so the clear mask must drop the old 8.
+    #[test]
+    fn image_srd_level_gate_writes_absolute_levels() {
+        let mut srd = [0, 0, 0, 0x9208_0fac, 0, 0, 0, 0];
+        image_srd_level(&mut srd, 3, 8, false);
+        assert_eq!(srd[3], 0x9208_0fac);
+        image_srd_level(&mut srd, 3, 2, true);
+        assert_eq!(srd[3], 0x9202_3fac);
     }
 }
