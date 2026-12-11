@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cb_surface_difftest;
 mod ci;
 mod detile_difftest;
 mod difftest;
@@ -107,6 +108,7 @@ fn main() -> ExitCode {
         Some("srd-difftest") => srd_difftest::run(&paths),
         Some("tile-difftest") => tile_difftest::run(&paths),
         Some("detile-difftest") => detile_difftest::run(&paths),
+        Some("cb-surface-difftest") => cb_surface_difftest::run(&paths),
         Some("parity-corpus") => parity::run(&paths),
         Some("corpus-capture") => parity::capture(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
@@ -115,8 +117,9 @@ fn main() -> ExitCode {
         Some("gen-nir") => gen_nir::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         _ => Err(
             "usage: cargo xtask <ci | encoder-difftest | srd-difftest | tile-difftest | \
-             detile-difftest | parity-corpus | corpus-capture | uapi-layout | gen-isa [--check] | \
-             gen-nir [--check]> (uapi-facts is internal to uapi-layout)"
+             detile-difftest | cb-surface-difftest | parity-corpus | corpus-capture | \
+             uapi-layout | gen-isa [--check] | gen-nir [--check]> (uapi-facts is \
+             internal to uapi-layout)"
                 .into(),
         ),
     });
