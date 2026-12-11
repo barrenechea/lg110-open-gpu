@@ -25,6 +25,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lg1xx-hw"
+version = "0.1.0"
+
+[[package]]
 name = "lg1xx-isa"
 version = "0.1.0"
 
