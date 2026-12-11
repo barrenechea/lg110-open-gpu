@@ -383,6 +383,100 @@ pub const ARENA_DESC_OFF_F_X11: u32 = 0x3400;
 /// so a capture with delta 0x2880 is our own sample.
 pub const ARENA_DESC_OFF_S45: u32 = 0x2880;
 
+// ---------------------------------------------------------------------------
+// Gallium enum values the C header reproduces standalone, plus the slot 20,
+// 34 and 40 field bits. C: `lg1xx_state_map.h:94` to `:148` and
+// `lg1xx_state.h:180` to `:246`.
+// ---------------------------------------------------------------------------
+
+/// Cull no face, `LG1XX_FACE_NONE`. C: `lg1xx_state_map.h:95`.
+pub const FACE_NONE: u32 = 0;
+/// Cull the front face only, `LG1XX_FACE_FRONT`. C: `lg1xx_state_map.h:96`.
+pub const FACE_FRONT: u32 = 1;
+/// Cull the back face only, `LG1XX_FACE_BACK`. C: `lg1xx_state_map.h:97`.
+pub const FACE_BACK: u32 = 2;
+/// Cull both faces, `LG1XX_FACE_FRONT_AND_BACK`. C: `lg1xx_state_map.h:98`.
+pub const FACE_FRONT_AND_BACK: u32 = 3;
+
+/// The blend function ADD, the only captured comb. C: `lg1xx_state_map.h:112`.
+pub const BLEND_ADD: u32 = 0;
+
+/// The invert bit the inverse blend factors share. C: `lg1xx_state_map.h:119`.
+pub const BLENDFACTOR_INVERT_BIT: u32 = 0x10;
+/// `LG1XX_BLENDFACTOR_ONE`. C: `lg1xx_state_map.h:121`.
+pub const BLENDFACTOR_ONE: u32 = 1;
+/// `LG1XX_BLENDFACTOR_SRC_ALPHA`. C: `lg1xx_state_map.h:123`.
+pub const BLENDFACTOR_SRC_ALPHA: u32 = 3;
+/// `LG1XX_BLENDFACTOR_DST_ALPHA`, not in the captured factor set. C:
+/// `lg1xx_state_map.h:124`.
+pub const BLENDFACTOR_DST_ALPHA: u32 = 4;
+/// `LG1XX_BLENDFACTOR_ZERO`, the invert bit OR one. C: `lg1xx_state_map.h:131`.
+pub const BLENDFACTOR_ZERO: u32 = BLENDFACTOR_INVERT_BIT | BLENDFACTOR_ONE;
+/// `LG1XX_BLENDFACTOR_INV_SRC_ALPHA`, the invert bit OR src alpha. C:
+/// `lg1xx_state_map.h:133`.
+pub const BLENDFACTOR_INV_SRC_ALPHA: u32 = BLENDFACTOR_INVERT_BIT | BLENDFACTOR_SRC_ALPHA;
+
+/// The colour-write-mask bits, mirroring the gallium `PIPE_MASK_*` values. C:
+/// `lg1xx_state_map.h:145` to `:148`.
+pub const COLORMASK_R: u32 = 0x1;
+/// `LG1XX_COLORMASK_G`. C: `lg1xx_state_map.h:146`.
+pub const COLORMASK_G: u32 = 0x2;
+/// `LG1XX_COLORMASK_B`. C: `lg1xx_state_map.h:147`.
+pub const COLORMASK_B: u32 = 0x4;
+/// `LG1XX_COLORMASK_A`. C: `lg1xx_state_map.h:148`.
+pub const COLORMASK_A: u32 = 0x8;
+
+/// The slot 20 back-face cull bit, bit 8. C: `lg1xx_state.h:180`.
+pub const SLOT20_CULL_BACK: u32 = 1u32 << 8;
+/// The slot 20 front-face cull bit, bit 7. C: `lg1xx_state.h:181`.
+pub const SLOT20_CULL_FRONT: u32 = 1u32 << 7;
+
+/// The slot 40 blend-enable bit, bit 0. C: `lg1xx_state.h:205`.
+pub const SLOT40_BLEND_ENABLE: u32 = 1u32 << 0;
+/// The slot 40 blue colour-write-mask bit, bit 27. C: `lg1xx_state.h:212`.
+pub const SLOT40_MASK_B: u32 = 1u32 << 27;
+/// The slot 40 green colour-write-mask bit, bit 28. C: `lg1xx_state.h:213`.
+pub const SLOT40_MASK_G: u32 = 1u32 << 28;
+/// The slot 40 red colour-write-mask bit, bit 29. C: `lg1xx_state.h:214`.
+pub const SLOT40_MASK_R: u32 = 1u32 << 29;
+/// The slot 40 alpha colour-write-mask bit, bit 30. C: `lg1xx_state.h:215`.
+pub const SLOT40_MASK_A: u32 = 1u32 << 30;
+/// The slot 40 all four colour-write-mask bits, 0x78000000. C:
+/// `lg1xx_state.h:217`.
+pub const SLOT40_MASK_ALL: u32 = 0xfu32 << 27;
+/// The slot 40 comb field width, 3 bits, the mask inside `LG1XX_SLOT40_COMB`
+/// and `LG1XX_SLOT40_ACOMB`. C: `lg1xx_state.h:206`, `:209`.
+pub const SLOT40_COMB_MASK: u32 = 0x7;
+/// The slot 40 factor field width, 5 bits, the mask inside `LG1XX_SLOT40_CSRC`,
+/// `CDST`, `ASRC` and `ADST`. C: `lg1xx_state.h:207` to `:211`.
+pub const SLOT40_FACTOR_MASK: u32 = 0x1f;
+/// The slot 40 blend control field mask, bits 0 to 26, the OR of the enable,
+/// comb, src, dst and alpha fields. C: `lg1xx_state.h:218` to `:220`.
+pub const SLOT40_BLEND_ALL: u32 = SLOT40_BLEND_ENABLE
+    | (SLOT40_COMB_MASK << 1)
+    | (SLOT40_FACTOR_MASK << 4)
+    | (SLOT40_FACTOR_MASK << 9)
+    | (SLOT40_COMB_MASK << 14)
+    | (SLOT40_FACTOR_MASK << 17)
+    | (SLOT40_FACTOR_MASK << 22);
+
+/// The slot 40 hardware factor code ZERO, 0x11, not 0. C: `lg1xx_state.h:228`.
+pub const SLOT40_FACTOR_ZERO: u32 = 0x11;
+/// The slot 40 hardware factor code ONE. C: `lg1xx_state.h:229`.
+pub const SLOT40_FACTOR_ONE: u32 = 1;
+/// The slot 40 hardware factor code `SRC_ALPHA`. C: `lg1xx_state.h:230`.
+pub const SLOT40_FACTOR_SRC_ALPHA: u32 = 3;
+/// The slot 40 one-minus flag bit inside the five-bit factor field. C:
+/// `lg1xx_state.h:231`.
+pub const SLOT40_FACTOR_ONE_MINUS_BIT: u32 = 0x10;
+/// The slot 40 comb code ADD. C: `lg1xx_state.h:232`.
+pub const SLOT40_COMB_ADD: u32 = 0;
+
+/// The slot 34 depth-test enable bit, bit 0. C: `lg1xx_state.h:244`.
+pub const DB_CTRL_Z_ENABLE: u32 = 1u32 << 0;
+/// The slot 34 depth-write enable bit, bit 1. C: `lg1xx_state.h:245`.
+pub const DB_CTRL_Z_WRITE: u32 = 1u32 << 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,5 +710,45 @@ mod tests {
         assert_eq!(ARENA_DESC_OFF_C_X11, 0x2b00);
         assert_eq!(ARENA_DESC_OFF_F_X11, 0x3400);
         assert_eq!(ARENA_DESC_OFF_S45, 0x2880);
+    }
+
+    /// The gallium enum values and the slot 20, 34 and 40 field bits must match
+    /// the C macros, so a transcription error fails here at the definition site.
+    /// C: `lg1xx_state_map.h:94` to `:148` and `lg1xx_state.h:180` to `:246`.
+    #[test]
+    fn blend_rast_depth_constants_match_the_c_macros() {
+        assert_eq!(FACE_NONE, 0);
+        assert_eq!(FACE_FRONT, 1);
+        assert_eq!(FACE_BACK, 2);
+        assert_eq!(FACE_FRONT_AND_BACK, 3);
+        assert_eq!(BLEND_ADD, 0);
+        assert_eq!(BLENDFACTOR_INVERT_BIT, 0x10);
+        assert_eq!(BLENDFACTOR_ONE, 1);
+        assert_eq!(BLENDFACTOR_SRC_ALPHA, 3);
+        assert_eq!(BLENDFACTOR_DST_ALPHA, 4);
+        assert_eq!(BLENDFACTOR_ZERO, 0x11);
+        assert_eq!(BLENDFACTOR_INV_SRC_ALPHA, 0x13);
+        assert_eq!(COLORMASK_R, 0x1);
+        assert_eq!(COLORMASK_G, 0x2);
+        assert_eq!(COLORMASK_B, 0x4);
+        assert_eq!(COLORMASK_A, 0x8);
+        assert_eq!(SLOT20_CULL_BACK, 0x100);
+        assert_eq!(SLOT20_CULL_FRONT, 0x80);
+        assert_eq!(SLOT40_BLEND_ENABLE, 0x1);
+        assert_eq!(SLOT40_MASK_B, 0x0800_0000);
+        assert_eq!(SLOT40_MASK_G, 0x1000_0000);
+        assert_eq!(SLOT40_MASK_R, 0x2000_0000);
+        assert_eq!(SLOT40_MASK_A, 0x4000_0000);
+        assert_eq!(SLOT40_MASK_ALL, 0x7800_0000);
+        assert_eq!(SLOT40_COMB_MASK, 0x7);
+        assert_eq!(SLOT40_FACTOR_MASK, 0x1f);
+        assert_eq!(SLOT40_BLEND_ALL, 0x07ff_ffff);
+        assert_eq!(SLOT40_FACTOR_ZERO, 0x11);
+        assert_eq!(SLOT40_FACTOR_ONE, 1);
+        assert_eq!(SLOT40_FACTOR_SRC_ALPHA, 3);
+        assert_eq!(SLOT40_FACTOR_ONE_MINUS_BIT, 0x10);
+        assert_eq!(SLOT40_COMB_ADD, 0);
+        assert_eq!(DB_CTRL_Z_ENABLE, 0x1);
+        assert_eq!(DB_CTRL_Z_WRITE, 0x2);
     }
 }

@@ -21,19 +21,28 @@ use crate::pitch::{next_pow2_16, pitch_uni_el};
 use crate::slots::{
     ARENA_DESC_OFF_A, ARENA_DESC_OFF_B_HL, ARENA_DESC_OFF_B_X11, ARENA_DESC_OFF_BASE,
     ARENA_DESC_OFF_C_HL, ARENA_DESC_OFF_C_X11, ARENA_DESC_OFF_D, ARENA_DESC_OFF_E,
-    ARENA_DESC_OFF_F_HL, ARENA_DESC_OFF_F_X11, CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE,
-    INITIATOR_1ATTR_VARYING, INITIATOR_2ATTR, INITIATOR_BIT30, INITIATOR_IA_BIT22,
-    INITIATOR_PRIM_SHIFT, SLOT_CB_BASE_HI, SLOT_CB_BASE_LO, SLOT_CB_BLEND_ALT32,
-    SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI, SLOT_CB_SRD_LO, SLOT_CLEAR_A,
-    SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R, SLOT_DESC_A_LO, SLOT_DESC_B_LO, SLOT_DESC_BASE_LO,
+    ARENA_DESC_OFF_F_HL, ARENA_DESC_OFF_F_X11, BLEND_ADD, BLENDFACTOR_INV_SRC_ALPHA,
+    BLENDFACTOR_ONE, BLENDFACTOR_SRC_ALPHA, BLENDFACTOR_ZERO, CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE,
+    COLORMASK_A, COLORMASK_B, COLORMASK_G, COLORMASK_R, DB_CTRL_Z_ENABLE, DB_CTRL_Z_WRITE,
+    FACE_BACK, FACE_FRONT, FACE_NONE, INITIATOR_1ATTR_VARYING, INITIATOR_2ATTR, INITIATOR_BIT30,
+    INITIATOR_IA_BIT22, INITIATOR_PRIM_SHIFT, SLOT_CB_BASE_HI, SLOT_CB_BASE_LO,
+    SLOT_CB_BLEND_ALT32, SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI,
+    SLOT_CB_SRD_LO, SLOT_CLEAR_A, SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R, SLOT_DB_CONTROL,
+    SLOT_DB_DEPTH_VA_HI, SLOT_DB_DEPTH_VA_LO, SLOT_DESC_A_LO, SLOT_DESC_B_LO, SLOT_DESC_BASE_LO,
     SLOT_DESC_C_LO, SLOT_DESC_D_LO, SLOT_DESC_E_LO, SLOT_DESC_F_LO, SLOT_EVENT1_HEAD,
     SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA, SLOT_EVENT2_HEAD,
     SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND, SLOT_INITIATOR,
-    SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49, SLOT_VERTEX_COUNT,
-    SLOT_VIEWPORT, SLOT_VIEWPORT_0, STATE_SLOTS,
+    SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49, SLOT_RAST_CULL_BITS,
+    SLOT_VERTEX_COUNT, SLOT_VIEWPORT, SLOT_VIEWPORT_0, SLOT20_CULL_BACK, SLOT20_CULL_FRONT,
+    SLOT40_BLEND_ALL, SLOT40_BLEND_ENABLE, SLOT40_COMB_ADD, SLOT40_COMB_MASK, SLOT40_FACTOR_MASK,
+    SLOT40_FACTOR_ONE, SLOT40_FACTOR_ONE_MINUS_BIT, SLOT40_FACTOR_SRC_ALPHA, SLOT40_FACTOR_ZERO,
+    SLOT40_MASK_A, SLOT40_MASK_ALL, SLOT40_MASK_B, SLOT40_MASK_G, SLOT40_MASK_R, STATE_SLOTS,
 };
-use crate::srd::cb_srd;
-use crate::types::{DrawState, MAX_FS_INPUTS, MapInput, PipeClear, PipeFbCbuf, PipeViewport};
+use crate::srd::{cb_srd, zbuf_srd};
+use crate::types::{
+    DrawState, MAX_FS_INPUTS, MAX_RT, MapInput, PipeBlend, PipeClear, PipeDepthStencil, PipeFbCbuf,
+    PipeFbZbuf, PipeRasterizer, PipeRtBlend, PipeViewport,
+};
 
 /// float bits to u32, bit-preserving, for the viewport and guardband floats.
 /// C: `lg1xx_state_map.c:62` `f32_bits`.
@@ -541,9 +550,312 @@ pub fn set_clear_color(s: &mut DrawState, c: &PipeClear) {
     s.slots[SLOT_CLEAR_A] = f32_bits(c.a);
 }
 
+// ---------------------------------------------------------------------------
+// Blend encoders, the blend predicates, and the dsa, rast, blend and per-RT
+// writers. C: `lg1xx_state_map.c:1483` to `:1778`.
+// ---------------------------------------------------------------------------
+
+/// Shift a blend comb function into the slot 40 comb field, bits 1 to 3. C:
+/// `lg1xx_state.h:206` `LG1XX_SLOT40_COMB`.
+#[must_use]
+fn slot40_comb(f: u32) -> u32 {
+    (f & SLOT40_COMB_MASK) << 1
+}
+
+/// Shift an rgb blend source factor into the slot 40 csrc field, bits 4 to 8.
+/// C: `lg1xx_state.h:207` `LG1XX_SLOT40_CSRC`.
+#[must_use]
+fn slot40_csrc(f: u32) -> u32 {
+    (f & SLOT40_FACTOR_MASK) << 4
+}
+
+/// Shift an rgb blend destination factor into the slot 40 cdst field, bits 9 to
+/// 13. C: `lg1xx_state.h:208` `LG1XX_SLOT40_CDST`.
+#[must_use]
+fn slot40_cdst(f: u32) -> u32 {
+    (f & SLOT40_FACTOR_MASK) << 9
+}
+
+/// Shift an alpha blend comb function into the slot 40 acomb field, bits 14 to
+/// 16. C: `lg1xx_state.h:209` `LG1XX_SLOT40_ACOMB`.
+#[must_use]
+fn slot40_acomb(f: u32) -> u32 {
+    (f & SLOT40_COMB_MASK) << 14
+}
+
+/// Shift an alpha blend source factor into the slot 40 asrc field, bits 17 to
+/// 21. C: `lg1xx_state.h:210` `LG1XX_SLOT40_ASRC`.
+#[must_use]
+fn slot40_asrc(f: u32) -> u32 {
+    (f & SLOT40_FACTOR_MASK) << 17
+}
+
+/// Shift an alpha blend destination factor into the slot 40 adst field, bits 22
+/// to 26. C: `lg1xx_state.h:211` `LG1XX_SLOT40_ADST`.
+#[must_use]
+fn slot40_adst(f: u32) -> u32 {
+    (f & SLOT40_FACTOR_MASK) << 22
+}
+
+/// Build the slot 40 colour write mask bits from a gallium `PIPE_MASK_*`
+/// colormask. The rgb order inside bits 27 to 29 is pending capture. C:
+/// `lg1xx_state_map.c:1630` and `:1706`.
+#[must_use]
+fn colormask_bits(colormask: u32) -> u32 {
+    (if colormask & COLORMASK_A != 0 {
+        SLOT40_MASK_A
+    } else {
+        0
+    }) | (if colormask & COLORMASK_R != 0 {
+        SLOT40_MASK_R
+    } else {
+        0
+    }) | (if colormask & COLORMASK_G != 0 {
+        SLOT40_MASK_G
+    } else {
+        0
+    }) | (if colormask & COLORMASK_B != 0 {
+        SLOT40_MASK_B
+    } else {
+        0
+    })
+}
+
+/// The blend is a logical identity when the hardware result equals a direct src
+/// write: rgb and alpha both (ADD, ONE, ZERO) and the logicop is off. C:
+/// `lg1xx_state_map.c:1549` `lg1xx_blend_is_identity`. The C NULL pointer arm
+/// returns true. The only caller `apply_blend` holds a `&PipeBlend`, gated by
+/// the C `apply` caller's `if (in->blend)` check, so a reference is always
+/// present here.
+#[must_use]
+pub fn blend_is_identity(blend: &PipeBlend) -> bool {
+    if blend.logicop_enable != 0 {
+        return false;
+    }
+    blend.rgb_func == BLEND_ADD
+        && blend.rgb_src_factor == BLENDFACTOR_ONE
+        && blend.rgb_dst_factor == BLENDFACTOR_ZERO
+        && blend.alpha_func == BLEND_ADD
+        && blend.alpha_src_factor == BLENDFACTOR_ONE
+        && blend.alpha_dst_factor == BLENDFACTOR_ZERO
+}
+
+/// The per-RT blend is a logical identity when rgb and alpha both
+/// (ADD, ONE, ZERO). `PipeRtBlend` carries no logicop, so there is no logicop
+/// term. C: `lg1xx_state_map.c:1712` the inline identity check in
+/// `lg1xx_state_map_apply_rt_blend`.
+#[must_use]
+fn rt_blend_is_identity(rt: &PipeRtBlend) -> bool {
+    rt.rgb_func == BLEND_ADD
+        && rt.rgb_src_factor == BLENDFACTOR_ONE
+        && rt.rgb_dst_factor == BLENDFACTOR_ZERO
+        && rt.alpha_func == BLEND_ADD
+        && rt.alpha_src_factor == BLENDFACTOR_ONE
+        && rt.alpha_dst_factor == BLENDFACTOR_ZERO
+}
+
+/// Encode a gallium blend factor to the slot 40 hardware factor code. Only
+/// `ZERO`, `ONE`, `SRC_ALPHA` and `INV_SRC_ALPHA` are captured. The rest return
+/// `None` and the caller falls the group back to the identity. C:
+/// `lg1xx_state_map.c:1571` `lg1xx_blend_factor_encode`.
+#[must_use]
+fn blend_factor_encode(factor: u32) -> Option<u32> {
+    match factor {
+        BLENDFACTOR_ZERO => Some(SLOT40_FACTOR_ZERO),
+        BLENDFACTOR_ONE => Some(SLOT40_FACTOR_ONE),
+        BLENDFACTOR_SRC_ALPHA => Some(SLOT40_FACTOR_SRC_ALPHA),
+        BLENDFACTOR_INV_SRC_ALPHA => Some(SLOT40_FACTOR_ONE_MINUS_BIT | SLOT40_FACTOR_SRC_ALPHA),
+        _ => None,
+    }
+}
+
+/// Encode a gallium blend function to the slot 40 comb code. Only ADD is
+/// captured. The rest return `None` and the caller falls the group back to the
+/// identity. C: `lg1xx_state_map.c:1595` `lg1xx_blend_comb_encode`.
+#[must_use]
+fn blend_comb_encode(func: u32) -> Option<u32> {
+    if func == BLEND_ADD {
+        Some(SLOT40_COMB_ADD)
+    } else {
+        None
+    }
+}
+
+/// Encode one blend group (comb, src, dst). If any of the three is uncaptured,
+/// the whole group falls back to the identity (ADD, ONE, ZERO), matching the C
+/// all-or-nothing `&` of the three encode results. C: `lg1xx_state_map.c:1645`
+/// and `:1722`.
+#[must_use]
+fn blend_group_fields(func: u32, src: u32, dst: u32) -> (u32, u32, u32) {
+    match (
+        blend_comb_encode(func),
+        blend_factor_encode(src),
+        blend_factor_encode(dst),
+    ) {
+        (Some(comb), Some(csrc), Some(cdst)) => (comb, csrc, cdst),
+        _ => (SLOT40_COMB_ADD, SLOT40_FACTOR_ONE, SLOT40_FACTOR_ZERO),
+    }
+}
+
+/// OR the blend fields of one group into `v`. C: `lg1xx_state_map.c:1664` and
+/// `:1736`.
+#[must_use]
+fn slot40_group_fields(
+    v: u32,
+    comb: u32,
+    csrc: u32,
+    cdst: u32,
+    acomb: u32,
+    asrc: u32,
+    adst: u32,
+) -> u32 {
+    v | SLOT40_BLEND_ENABLE
+        | slot40_comb(comb)
+        | slot40_csrc(csrc)
+        | slot40_cdst(cdst)
+        | slot40_acomb(acomb)
+        | slot40_asrc(asrc)
+        | slot40_adst(adst)
+}
+
+/// Write the depth-stencil control word (slot 34) and the depth-surface inline
+/// SRD (slots 66/67). C: `lg1xx_state_map.c:1483`
+/// `lg1xx_state_map_apply_dsa`. The two gates are independent: slot 34 is
+/// written only when `depth_enabled`, and the Z SRD only when `zbuf` is present
+/// with a non-zero `base_va`, regardless of `depth_enabled`. `zbuf` mirrors the
+/// C NULL pointer as `None`. The caller gates `dsa` on `None`, so the reference
+/// is always present.
+pub fn apply_dsa(s: &mut DrawState, dsa: &PipeDepthStencil, zbuf: Option<&PipeFbZbuf>) {
+    if dsa.depth_enabled != 0 {
+        // LG1XX_DB_CTRL_ZFUNC, `lg1xx_state.h:246`, the 3-bit depth func field.
+        s.slots[SLOT_DB_CONTROL] = DB_CTRL_Z_ENABLE
+            | if dsa.depth_writemask != 0 {
+                DB_CTRL_Z_WRITE
+            } else {
+                0
+            }
+            | (dsa.depth_func & 0x7) << 2;
+    }
+
+    if let Some(zb) = zbuf {
+        if zb.base_va != 0 {
+            let zsrd = zbuf_srd(zb);
+            s.slots[SLOT_DB_DEPTH_VA_LO] = zsrd[0];
+            s.slots[SLOT_DB_DEPTH_VA_HI] = zsrd[1];
+        }
+    }
+}
+
+/// OR the cull bits into slot 20. C: `lg1xx_state_map.c:1520`
+/// `lg1xx_state_map_apply_rast`. Slot 20 also carries the CB base, set earlier,
+/// so this ORs the cull bits and never overwrites. `cull_face` NONE writes
+/// nothing. The C NULL arm returns. The caller checks for `None` first. The
+/// `front_ccw` winding is not consumed, the face is encoded directly.
+pub fn apply_rast(s: &mut DrawState, rast: &PipeRasterizer) {
+    if rast.cull_face == FACE_NONE {
+        return;
+    }
+    if rast.cull_face & FACE_BACK != 0 {
+        s.slots[SLOT_RAST_CULL_BITS] |= SLOT20_CULL_BACK;
+    }
+    if rast.cull_face & FACE_FRONT != 0 {
+        s.slots[SLOT_RAST_CULL_BITS] |= SLOT20_CULL_FRONT;
+    }
+}
+
+/// Rebuild the slot 40 blend control word and colour write mask. C:
+/// `lg1xx_state_map.c:1606` `lg1xx_state_map_apply_blend`. The mask bits are
+/// always reconstructed. The enable, comb and factor fields are filled only
+/// when `blend_enable` is set and the blend is not a logical identity. An
+/// uncaptured factor or comb falls the group back to the identity (ADD, ONE,
+/// ZERO). The slot 40 base is set earlier by `set_x11_patches`, so this is a
+/// read-modify-write that clears only this function's fields. The C NULL arm
+/// returns. The caller checks for `None` first. The C marks `logicop_func`,
+/// `independent_blend_enable`, `max_rt`, `alpha_to_coverage` and
+/// `alpha_to_one` known-unconsumed with `(void)` at `lg1xx_state_map.c:1675`
+/// to `:1679`, so the port leaves them unread.
+pub fn apply_blend(s: &mut DrawState, blend: &PipeBlend) {
+    let enable = blend.blend_enable != 0 && !blend_is_identity(blend);
+
+    let mut v = s.slots[SLOT_CB_BLEND_CTRL];
+    v &= !(SLOT40_MASK_ALL | SLOT40_BLEND_ALL);
+    v |= colormask_bits(blend.colormask);
+
+    if enable {
+        let (comb, csrc, cdst) =
+            blend_group_fields(blend.rgb_func, blend.rgb_src_factor, blend.rgb_dst_factor);
+        let (acomb, asrc, adst) = blend_group_fields(
+            blend.alpha_func,
+            blend.alpha_src_factor,
+            blend.alpha_dst_factor,
+        );
+        v = slot40_group_fields(v, comb, csrc, cdst, acomb, asrc, adst);
+    }
+
+    s.slots[SLOT_CB_BLEND_CTRL] = v;
+}
+
+/// Write the per-RT blend control words into slots 41..47. C:
+/// `lg1xx_state_map.c:1691` `lg1xx_state_map_apply_rt_blend`, GOV-0363. The
+/// `rt_blend_slots` parameter mirrors the C `LG1XX_RT_BLEND_SLOTS` env gate,
+/// off by default. RT0 (slot 40) is written by `apply_blend`, so this writes
+/// indices 1..n-1 only. `n` clamps to `MAX_RT`. The caller gates on
+/// `num_rts > 1` as well.
+pub fn apply_rt_blend(s: &mut DrawState, blend: &PipeBlend, rt_blend_slots: bool) {
+    if !rt_blend_slots {
+        return;
+    }
+    let n = slot_idx(blend.num_rts).min(MAX_RT);
+    for i in 1..n {
+        let rt = &blend.rt[i];
+        let mut v = colormask_bits(rt.colormask);
+        if rt.blend_enable != 0 && !rt_blend_is_identity(rt) {
+            let (comb, csrc, cdst) =
+                blend_group_fields(rt.rgb_func, rt.rgb_src_factor, rt.rgb_dst_factor);
+            let (acomb, asrc, adst) =
+                blend_group_fields(rt.alpha_func, rt.alpha_src_factor, rt.alpha_dst_factor);
+            v = slot40_group_fields(v, comb, csrc, cdst, acomb, asrc, adst);
+        }
+        s.slots[SLOT_CB_BLEND_CTRL + i] = v;
+    }
+}
+
+/// Write the per-RT CB SRD pairs into slots 52..65. C:
+/// `lg1xx_state_map.c:1758` `lg1xx_state_map_apply_rt_cb_srd`, GOV-0364. The
+/// `rt_cb_srd_slots` parameter mirrors the C `LG1XX_RT_CB_SRD_SLOTS` env gate,
+/// off by default. RT0 (slots 50/51) is written by `cb_surface`, so this writes
+/// indices 1..n-1 only, skipping an unbound RT with a zero `base_va`.
+/// `rb_swap_fix` is the resolved `lg1xx_rb_swap_fix` value passed to `cb_srd`.
+/// The caller gates on `rt_num > 1` as well. The caller passes a slice of at
+/// least `MAX_RT` entries, matching the C fixed `rt_cbuf[LG1XX_MAX_RT]` array
+/// at `lg1xx_context.c:3581`, so the `n` clamp to `MAX_RT` keeps `rt[i]` in
+/// bounds.
+pub fn apply_rt_cb_srd(
+    s: &mut DrawState,
+    rt: &[PipeFbCbuf],
+    n: u32,
+    rt_cb_srd_slots: bool,
+    rb_swap_fix: u32,
+) {
+    if !rt_cb_srd_slots {
+        return;
+    }
+    debug_assert!(rt.len() >= MAX_RT);
+    let n = slot_idx(n).min(MAX_RT);
+    for i in 1..n {
+        if rt[i].base_va == 0 {
+            continue;
+        }
+        let srd = cb_srd(&rt[i], rb_swap_fix);
+        s.slots[SLOT_CB_SRD_LO + 2 * i] = srd[0];
+        s.slots[SLOT_CB_SRD_HI + 2 * i] = srd[1];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slots::{BLENDFACTOR_DST_ALPHA, FACE_FRONT_AND_BACK};
     use crate::types::FsInput;
 
     /// The capture 256x256 BGRA8 cbuf, base 0x1020d0000, on-screen. The CB
@@ -1293,5 +1605,628 @@ mod tests {
         assert_eq!(s.slots[SLOT_CLEAR_G], 0x3f00_0000);
         assert_eq!(s.slots[SLOT_CLEAR_B], 0x3e80_0000);
         assert_eq!(s.slots[SLOT_CLEAR_A], 0x0000_0000);
+    }
+
+    /// `apply_dsa` writes the depth control word only when `depth_enabled`, and
+    /// the Z SRD only when the zbuf has a non-zero `base_va`, independently. The
+    /// LEQUAL plus write case reproduces the closed capture slot34 0x0000000f.
+    /// C: `lg1xx_state_map.c:1483`, capture `depth_AB`.
+    #[test]
+    fn apply_dsa_writes_the_depth_control_word_and_srd() {
+        let mut s = DrawState::default();
+        apply_dsa(
+            &mut s,
+            &PipeDepthStencil {
+                depth_enabled: 1,
+                depth_writemask: 1,
+                depth_func: 3,
+                ..PipeDepthStencil::default()
+            },
+            Some(&PipeFbZbuf {
+                base_va: 0x0001_020d_0000,
+                srd_format: 0x2500_0000,
+                ..PipeFbZbuf::default()
+            }),
+        );
+        // Z_ENABLE | Z_WRITE | ZFUNC(LEQUAL=3)<<2 = 0x1 | 0x2 | 0xc = 0x0f.
+        assert_eq!(s.slots[SLOT_DB_CONTROL], 0x0000_000f);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_HI], 0x2500_0001);
+    }
+
+    /// `apply_dsa` with `depth_writemask` 0 drops `Z_WRITE`, giving the
+    /// depthnowrite capture slot34 0x0000000d. C: `lg1xx_state_map.c:1507`.
+    #[test]
+    fn apply_dsa_depthnowrite_drops_z_write() {
+        let mut s = DrawState::default();
+        apply_dsa(
+            &mut s,
+            &PipeDepthStencil {
+                depth_enabled: 1,
+                depth_writemask: 0,
+                depth_func: 3,
+                ..PipeDepthStencil::default()
+            },
+            None,
+        );
+        // Z_ENABLE | ZFUNC(3)<<2 = 0x1 | 0xc = 0x0d.
+        assert_eq!(s.slots[SLOT_DB_CONTROL], 0x0000_000d);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_LO], 0);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_HI], 0);
+    }
+
+    /// `apply_dsa` with `depth_enabled` 0 writes no control word, and a zbuf
+    /// with a zero `base_va` writes no Z SRD, so the depth slots stay zero.
+    /// C: `lg1xx_state_map.c:1504` and `:1511`.
+    #[test]
+    fn apply_dsa_disabled_and_zero_base_write_nothing() {
+        let mut s = DrawState::default();
+        apply_dsa(
+            &mut s,
+            &PipeDepthStencil {
+                depth_enabled: 0,
+                depth_writemask: 1,
+                depth_func: 3,
+                ..PipeDepthStencil::default()
+            },
+            Some(&PipeFbZbuf {
+                base_va: 0,
+                srd_format: 0x2500_0000,
+                ..PipeFbZbuf::default()
+            }),
+        );
+        assert_eq!(s.slots[SLOT_DB_CONTROL], 0);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_LO], 0);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_HI], 0);
+    }
+
+    /// `apply_dsa` gate independence: the Z SRD (slots 66/67) is written whenever
+    /// the zbuf has a non-zero `base_va`, even when `depth_enabled` is 0, and the
+    /// control word (slot 34) stays 0. The old wrong arm tied the SRD to
+    /// `depth_enabled`. C: `lg1xx_state_map.c:1495` to `:1498`.
+    #[test]
+    fn apply_dsa_srd_gate_is_independent_of_depth_enabled() {
+        let mut s = DrawState::default();
+        apply_dsa(
+            &mut s,
+            &PipeDepthStencil {
+                depth_enabled: 0,
+                depth_writemask: 1,
+                depth_func: 3,
+                ..PipeDepthStencil::default()
+            },
+            Some(&PipeFbZbuf {
+                base_va: 0x0001_020d_0000,
+                srd_format: 0x2500_0000,
+                ..PipeFbZbuf::default()
+            }),
+        );
+        assert_eq!(s.slots[SLOT_DB_CONTROL], 0);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_HI], 0x2500_0001);
+    }
+
+    /// `apply_rast` ORs the cull bits into slot 20 without overwriting the CB
+    /// base already there. C: `lg1xx_state_map.c:1520`, W2 three-tier capture.
+    #[test]
+    fn apply_rast_or_back_and_front_cull_bits() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_RAST_CULL_BITS] = 0x3080_0000;
+        apply_rast(
+            &mut s,
+            &PipeRasterizer {
+                cull_face: FACE_BACK,
+                ..PipeRasterizer::default()
+            },
+        );
+        assert_eq!(s.slots[SLOT_RAST_CULL_BITS], 0x3080_0100);
+
+        let mut s2 = DrawState::default();
+        s2.slots[SLOT_RAST_CULL_BITS] = 0x3080_0000;
+        apply_rast(
+            &mut s2,
+            &PipeRasterizer {
+                cull_face: FACE_FRONT,
+                ..PipeRasterizer::default()
+            },
+        );
+        assert_eq!(s2.slots[SLOT_RAST_CULL_BITS], 0x3080_0080);
+    }
+
+    /// `apply_rast` with `cull_face` NONE writes nothing, so slot 20 keeps its
+    /// base. The C NONE guard at `lg1xx_state_map.c:1537` is behaviorally
+    /// redundant (`cull_face` 0 sets neither cull bit), so this test pins the
+    /// output, not the guard, and mirrors the C.
+    #[test]
+    fn apply_rast_none_writes_nothing() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_RAST_CULL_BITS] = 0x3080_0000;
+        apply_rast(
+            &mut s,
+            &PipeRasterizer {
+                cull_face: FACE_NONE,
+                ..PipeRasterizer::default()
+            },
+        );
+        assert_eq!(s.slots[SLOT_RAST_CULL_BITS], 0x3080_0000);
+    }
+
+    /// `apply_rast` with `cull_face` set to `FACE_FRONT_AND_BACK` sets both cull
+    /// bits, the one input where both `&` tests fire. C: `lg1xx_state_map.c:1540`.
+    #[test]
+    fn apply_rast_front_and_back_sets_both_cull_bits() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_RAST_CULL_BITS] = 0x3080_0000;
+        apply_rast(
+            &mut s,
+            &PipeRasterizer {
+                cull_face: FACE_FRONT_AND_BACK,
+                ..PipeRasterizer::default()
+            },
+        );
+        // Both cull bits OR into the CB base: 0x30800000 | 0x100 | 0x80 = 0x30800180.
+        assert_eq!(s.slots[SLOT_RAST_CULL_BITS], 0x3080_0180);
+    }
+
+    /// `blend_is_identity` is true only for the (ADD, ONE, ZERO) pair on both
+    /// channels with the logicop off. C: `lg1xx_state_map.c:1549`.
+    #[test]
+    fn blend_is_identity_detects_the_one_zero_pair() {
+        let identity = PipeBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_ONE,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_ONE,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            ..PipeBlend::default()
+        };
+        assert!(blend_is_identity(&identity));
+
+        let logicop = PipeBlend {
+            logicop_enable: 1,
+            ..identity
+        };
+        assert!(!blend_is_identity(&logicop));
+
+        let src_alpha = PipeBlend {
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            ..identity
+        };
+        assert!(!blend_is_identity(&src_alpha));
+    }
+
+    /// `blend_is_identity` is false when any one of the six factor terms is off
+    /// the identity, so a dropped term in the C six-term `&&` chain is caught.
+    /// Each case sets one term to a non-identity value with the other five at
+    /// identity and the logicop off. C: `lg1xx_state_map.c:1558` to `:1563`.
+    #[test]
+    fn blend_is_identity_is_false_for_each_non_identity_term() {
+        let identity = PipeBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_ONE,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_ONE,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            ..PipeBlend::default()
+        };
+        // rgb_func off ADD (1 is SUBTRACT).
+        assert!(!blend_is_identity(&PipeBlend {
+            rgb_func: 1,
+            ..identity
+        }));
+        // rgb_src_factor off ONE.
+        assert!(!blend_is_identity(&PipeBlend {
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            ..identity
+        }));
+        // rgb_dst_factor off ZERO.
+        assert!(!blend_is_identity(&PipeBlend {
+            rgb_dst_factor: BLENDFACTOR_SRC_ALPHA,
+            ..identity
+        }));
+        // alpha_func off ADD (1 is SUBTRACT).
+        assert!(!blend_is_identity(&PipeBlend {
+            alpha_func: 1,
+            ..identity
+        }));
+        // alpha_src_factor off ONE.
+        assert!(!blend_is_identity(&PipeBlend {
+            alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+            ..identity
+        }));
+        // alpha_dst_factor off ZERO.
+        assert!(!blend_is_identity(&PipeBlend {
+            alpha_dst_factor: BLENDFACTOR_SRC_ALPHA,
+            ..identity
+        }));
+    }
+
+    /// `blend_factor_encode` captures `ZERO`, `ONE`, `SRC_ALPHA` and
+    /// `INV_SRC_ALPHA` and returns `None` for the rest. C: `lg1xx_state_map.c:1571`.
+    #[test]
+    fn blend_factor_encodes_the_captured_set() {
+        assert_eq!(
+            blend_factor_encode(BLENDFACTOR_ZERO),
+            Some(SLOT40_FACTOR_ZERO)
+        );
+        assert_eq!(
+            blend_factor_encode(BLENDFACTOR_ONE),
+            Some(SLOT40_FACTOR_ONE)
+        );
+        assert_eq!(
+            blend_factor_encode(BLENDFACTOR_SRC_ALPHA),
+            Some(SLOT40_FACTOR_SRC_ALPHA)
+        );
+        assert_eq!(
+            blend_factor_encode(BLENDFACTOR_INV_SRC_ALPHA),
+            Some(SLOT40_FACTOR_ONE_MINUS_BIT | SLOT40_FACTOR_SRC_ALPHA)
+        );
+        // SRC_COLOR (2) is not captured.
+        assert_eq!(blend_factor_encode(2), None);
+    }
+
+    /// `blend_comb_encode` captures only ADD. C: `lg1xx_state_map.c:1595`.
+    #[test]
+    fn blend_comb_encodes_only_add() {
+        assert_eq!(blend_comb_encode(BLEND_ADD), Some(SLOT40_COMB_ADD));
+        assert_eq!(blend_comb_encode(1), None);
+    }
+
+    /// `apply_blend` with blend off and the default colormask 0xf reconstructs
+    /// the mask bits to the pre-set 0x78000000 base byte for byte. C:
+    /// `lg1xx_state_map.c:1606`, capture noblend.
+    #[test]
+    fn apply_blend_default_colormask_reproduces_the_base() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 0,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7800_0000);
+    }
+
+    /// `apply_blend` with blend on and captured factors fills the enable, comb
+    /// and factor fields over the reconstructed mask. C: `lg1xx_state_map.c:1641`.
+    #[test]
+    fn apply_blend_blend_on_encodes_the_fields() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 1,
+                rgb_func: BLEND_ADD,
+                rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+                rgb_dst_factor: BLENDFACTOR_INV_SRC_ALPHA,
+                alpha_func: BLEND_ADD,
+                alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+                alpha_dst_factor: BLENDFACTOR_INV_SRC_ALPHA,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        // mask 0x78000000 | enable | csrc(3)<<4 | cdst(0x13)<<9 |
+        // asrc(3)<<17 | adst(0x13)<<22 = 0x7cc62631, the blendalpha capture.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7cc6_2631);
+    }
+
+    /// `apply_blend` with `blend_enable` 1 and an identity blend (ADD, ONE, ZERO
+    /// on both channels) fills no enable, comb or factor bits, only the
+    /// reconstructed mask. C: `lg1xx_state_map.c:1621` and `:1635`.
+    #[test]
+    fn apply_blend_identity_with_enable_writes_only_the_mask() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 1,
+                rgb_func: BLEND_ADD,
+                rgb_src_factor: BLENDFACTOR_ONE,
+                rgb_dst_factor: BLENDFACTOR_ZERO,
+                alpha_func: BLEND_ADD,
+                alpha_src_factor: BLENDFACTOR_ONE,
+                alpha_dst_factor: BLENDFACTOR_ZERO,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        // Identity, so enable is false: slot 40 keeps the reconstructed mask.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7800_0000);
+    }
+
+    /// `apply_blend` reconstructs the colour write mask from each single
+    /// channel, pinning the name-matched `COLORMASK_X` to `SLOT40_MASK_X`
+    /// mapping the C builds at `lg1xx_state_map.c:1630` to `:1633` against a G
+    /// or B swap in either the condition or the output. The C RGB order inside
+    /// bits 29 to 27 is pending capture, so this pins the mapping the C uses,
+    /// not a proven order. C: `lg1xx_state.h:195` to `:196`.
+    #[test]
+    fn apply_blend_partial_colormask_pins_the_mask_order() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        // Each single channel with blend off. The clear step in apply_blend
+        // drops the previous mask bit, so the four calls are independent.
+        for (cm, mask) in [
+            (COLORMASK_A, SLOT40_MASK_A),
+            (COLORMASK_R, SLOT40_MASK_R),
+            (COLORMASK_G, SLOT40_MASK_G),
+            (COLORMASK_B, SLOT40_MASK_B),
+        ] {
+            apply_blend(
+                &mut s,
+                &PipeBlend {
+                    blend_enable: 0,
+                    colormask: cm,
+                    ..PipeBlend::default()
+                },
+            );
+            assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], mask);
+        }
+    }
+
+    /// `apply_blend` clears the old blend-control bits before rebuilding, so a
+    /// repeated call with blend off does not keep a previous call's enable, comb
+    /// or factor fields. The clear drops `SLOT40_BLEND_ALL` as well as
+    /// `SLOT40_MASK_ALL`. C: `lg1xx_state_map.c:1638`.
+    #[test]
+    fn apply_blend_clear_drops_old_blend_bits() {
+        let mut s = DrawState::default();
+        // Pre-set every blend-control bit, then rebuild with blend off.
+        s.slots[SLOT_CB_BLEND_CTRL] = SLOT40_BLEND_ALL;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 0,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        // The clear drops bits 0 to 26, the mask rebuilds to 0x78000000.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7800_0000);
+    }
+
+    /// `apply_blend` reproduces the blendone capture, an (ADD, ONE, ONE) blend
+    /// on both channels with the full mask, exercising the `ONE` factor code end
+    /// to end. C: `lg1xx_state.h:186`.
+    #[test]
+    fn apply_blend_reproduces_the_blendone_capture() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 1,
+                rgb_func: BLEND_ADD,
+                rgb_src_factor: BLENDFACTOR_ONE,
+                rgb_dst_factor: BLENDFACTOR_ONE,
+                alpha_func: BLEND_ADD,
+                alpha_src_factor: BLENDFACTOR_ONE,
+                alpha_dst_factor: BLENDFACTOR_ONE,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        // mask 0x78000000 | enable | csrc(1)<<4 | cdst(1)<<9 | asrc(1)<<17 |
+        // adst(1)<<22 = 0x78420211, the blendone capture.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7842_0211);
+    }
+
+    /// `apply_blend` reproduces the blendmask capture, the blendalpha state with
+    /// an A-only colormask, pinning a partial mask with blend on. C:
+    /// `lg1xx_state.h:187`.
+    #[test]
+    fn apply_blend_reproduces_the_blendmask_capture() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 1,
+                rgb_func: BLEND_ADD,
+                rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+                rgb_dst_factor: BLENDFACTOR_INV_SRC_ALPHA,
+                alpha_func: BLEND_ADD,
+                alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+                alpha_dst_factor: BLENDFACTOR_INV_SRC_ALPHA,
+                colormask: COLORMASK_A,
+                ..PipeBlend::default()
+            },
+        );
+        // mask A only 0x40000000 | enable | csrc(3)<<4 | cdst(0x13)<<9 |
+        // asrc(3)<<17 | adst(0x13)<<22 = 0x44c62631, the blendmask capture.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x44c6_2631);
+    }
+
+    /// `apply_blend` with an uncaptured rgb src factor `BLENDFACTOR_DST_ALPHA`
+    /// falls the whole rgb group back to (ADD, ONE, ZERO), the C all-or-nothing
+    /// arm, while the captured alpha group keeps its fields. C:
+    /// `lg1xx_state_map.c:1648`.
+    #[test]
+    fn apply_blend_uncaptured_factor_falls_the_group_back() {
+        let mut s = DrawState::default();
+        s.slots[SLOT_CB_BLEND_CTRL] = 0x7800_0000;
+        apply_blend(
+            &mut s,
+            &PipeBlend {
+                blend_enable: 1,
+                rgb_func: BLEND_ADD,
+                rgb_src_factor: BLENDFACTOR_DST_ALPHA,
+                rgb_dst_factor: BLENDFACTOR_SRC_ALPHA,
+                alpha_func: BLEND_ADD,
+                alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+                alpha_dst_factor: BLENDFACTOR_INV_SRC_ALPHA,
+                colormask: 0xf,
+                ..PipeBlend::default()
+            },
+        );
+        // rgb falls back to (ADD, ONE, ZERO): enable | csrc(0x1)<<4 |
+        // cdst(0x11)<<9 = 0x2211. alpha keeps (SRC_ALPHA, INV_SRC_ALPHA):
+        // asrc(3)<<17 | adst(0x13)<<22 = 0x4C60000. mask 0x78000000 |
+        // 0x4C60000 | 0x2211 = 0x7CC62211. A partial fallback keeping cdst =
+        // SRC_ALPHA would give 0x7CC60611, so this pins the all-or-nothing arm.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7CC6_2211);
+    }
+
+    /// `apply_rt_blend` writes nothing when the gate is off, so slots 41..47
+    /// keep their zero init. C: `lg1xx_state_map.c:1696`.
+    #[test]
+    fn apply_rt_blend_gate_off_writes_nothing() {
+        let mut s = DrawState::default();
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            colormask: 0xf,
+            ..PipeRtBlend::default()
+        };
+        apply_rt_blend(&mut s, &blend, false);
+        assert!((1..8).all(|i| s.slots[SLOT_CB_BLEND_CTRL + i] == 0));
+    }
+
+    /// `apply_rt_blend` with the gate on writes the per-RT control word to slot
+    /// 41, reusing the slot 40 field macros. C: `lg1xx_state_map.c:1742`.
+    #[test]
+    fn apply_rt_blend_gate_on_writes_slot_41() {
+        let mut s = DrawState::default();
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            colormask: 0xf,
+        };
+        apply_rt_blend(&mut s, &blend, true);
+        // mask 0x78000000 | enable | csrc(3)<<4 | cdst(0x11)<<9 |
+        // asrc(3)<<17 | adst(0x11)<<22 = 0x7c462231.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL + 1], 0x7c46_2231);
+    }
+
+    /// `apply_rt_blend` with an identity RT (`blend_enable` 1, `ADD`, `ONE`,
+    /// `ZERO`) writes only the mask bits, no enable, comb or factor fields. C:
+    /// `lg1xx_state_map.c:1711` to `:1717`.
+    #[test]
+    fn apply_rt_blend_identity_rt_writes_only_the_mask() {
+        let mut s = DrawState::default();
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_ONE,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_ONE,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            colormask: 0xf,
+        };
+        apply_rt_blend(&mut s, &blend, true);
+        // Identity, so only the mask bits: colormask 0xf gives 0x78000000.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL + 1], 0x7800_0000);
+    }
+
+    /// `apply_rt_blend` starts its loop at index 1, so slot 40 stays owned by
+    /// `apply_blend`. The pre-set sentinel proves the loop start: with `0..n`
+    /// the writer would overwrite slot 40 from `rt[0]`. C:
+    /// `lg1xx_state_map.c:1702`.
+    #[test]
+    fn apply_rt_blend_leaves_slot_40_to_apply_blend() {
+        let mut s = DrawState::default();
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[0] = PipeRtBlend {
+            colormask: 0xf,
+            ..PipeRtBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            colormask: 0xf,
+        };
+        s.slots[SLOT_CB_BLEND_CTRL] = 0xdead_beef;
+        apply_rt_blend(&mut s, &blend, true);
+        // Slot 40 keeps the sentinel, slot 41 gets the rt[1] word 0x7c462231.
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0xdead_beef);
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL + 1], 0x7c46_2231);
+    }
+
+    /// `apply_rt_cb_srd` writes nothing when the gate is off. C:
+    /// `lg1xx_state_map.c:1764`.
+    #[test]
+    fn apply_rt_cb_srd_gate_off_writes_nothing() {
+        let mut s = DrawState::default();
+        let rt = [capture_cbuf(); MAX_RT];
+        apply_rt_cb_srd(&mut s, &rt, 2, false, 1);
+        assert!((1..8).all(|i| s.slots[SLOT_CB_SRD_LO + 2 * i] == 0));
+    }
+
+    /// `apply_rt_cb_srd` with the gate on writes the RT1 SRD to slots 52/53 and
+    /// skips an unbound RT with a zero `base_va`. C: `lg1xx_state_map.c:1772`.
+    #[test]
+    fn apply_rt_cb_srd_gate_on_writes_and_skips_zero_base() {
+        let mut s = DrawState::default();
+        let mut rt = [PipeFbCbuf::default(); MAX_RT];
+        rt[1] = capture_cbuf();
+        apply_rt_cb_srd(&mut s, &rt, 2, true, 1);
+        assert_eq!(s.slots[SLOT_CB_SRD_LO + 2], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI + 2], 0x00c6_0001);
+
+        // RT2 unbound (base_va 0) is skipped. A non-zero srd_format makes the
+        // skip observable: without it cb_srd would write the format bits.
+        let mut s2 = DrawState::default();
+        let mut rt2 = [PipeFbCbuf::default(); MAX_RT];
+        rt2[2].srd_format = 0x2500_0000;
+        apply_rt_cb_srd(&mut s2, &rt2, 3, true, 1);
+        assert_eq!(s2.slots[SLOT_CB_SRD_LO + 4], 0);
+        assert_eq!(s2.slots[SLOT_CB_SRD_HI + 4], 0);
+    }
+
+    /// `apply_rt_cb_srd` starts its loop at index 1, so slots 50 and 51 stay
+    /// owned by the earlier `cb_surface` writer. The pre-set sentinels prove the
+    /// loop start: with `0..n` the writer would overwrite them from `rt[0]`. C:
+    /// `lg1xx_state_map.c:1769`.
+    #[test]
+    fn apply_rt_cb_srd_leaves_slots_50_51_to_cb_surface() {
+        let mut s = DrawState::default();
+        let mut rt = [PipeFbCbuf::default(); MAX_RT];
+        rt[0].base_va = 0x0001_2340_0000;
+        rt[1] = capture_cbuf();
+        s.slots[SLOT_CB_SRD_LO] = 0xdead_beef;
+        s.slots[SLOT_CB_SRD_HI] = 0xcafe_babe;
+        apply_rt_cb_srd(&mut s, &rt, 2, true, 1);
+        // Slots 50 and 51 keep the sentinels, slots 52 and 53 get the rt[1]
+        // SRD {0x020d0000, 0x00c60001}.
+        assert_eq!(s.slots[SLOT_CB_SRD_LO], 0xdead_beef);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI], 0xcafe_babe);
+        assert_eq!(s.slots[SLOT_CB_SRD_LO + 2], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI + 2], 0x00c6_0001);
     }
 }
