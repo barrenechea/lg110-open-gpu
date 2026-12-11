@@ -6,6 +6,7 @@ mod gen_isa;
 mod gen_nir;
 mod header_scan;
 mod parity;
+mod srd_difftest;
 mod uapi_layout;
 
 use std::env;
@@ -101,6 +102,7 @@ fn main() -> ExitCode {
     let result = Paths::locate().and_then(|paths| match env::args().nth(1).as_deref() {
         Some("ci") => ci::run(&paths),
         Some("encoder-difftest") => difftest::run(&paths),
+        Some("srd-difftest") => srd_difftest::run(&paths),
         Some("parity-corpus") => parity::run(&paths),
         Some("corpus-capture") => parity::capture(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
@@ -108,8 +110,8 @@ fn main() -> ExitCode {
         Some("gen-isa") => gen_isa::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         Some("gen-nir") => gen_nir::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         _ => Err(
-            "usage: cargo xtask <ci | encoder-difftest | parity-corpus | corpus-capture | \
-             uapi-layout | gen-isa [--check] | gen-nir [--check]> \
+            "usage: cargo xtask <ci | encoder-difftest | srd-difftest | parity-corpus | \
+             corpus-capture | uapi-layout | gen-isa [--check] | gen-nir [--check]> \
              (uapi-facts is internal to uapi-layout)"
                 .into(),
         ),

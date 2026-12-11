@@ -13,7 +13,8 @@
 //! Two types are deferred to later slices because they need the Mesa base or
 //! the differential harness design, recorded in `RUST_PORT.md`:
 //! `lg1xx_map_input` (the apply input, slice 14d) and `lg1xx_sampler_state`
-//! (which wraps the Gallium `pipe_sampler_state`, slice 14b).
+//! (which wraps the Gallium `pipe_sampler_state`, past slice 14b: the 14b-i
+//! `sampler_srd` encoder takes raw `u32` inputs and does not need it).
 
 /// The per-RT blend array bound. C: `lg1xx_state_map.h:267`
 /// `LG1XX_MAX_RT 8`. It is a `usize` because it sizes an array.

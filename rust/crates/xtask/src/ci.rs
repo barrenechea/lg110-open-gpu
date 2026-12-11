@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::{Paths, cargo, difftest, gen_isa, parity, run_command, uapi_layout};
+use crate::{Paths, cargo, difftest, gen_isa, parity, run_command, srd_difftest, uapi_layout};
 
 const PROFILE_EDITION: &str = "2024";
 const MESA_RUST_VERSION: &str = "1.85";
@@ -77,6 +77,7 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
     gen_isa::check(paths)?;
     uapi_layout::run(paths)?;
     difftest::run(paths)?;
+    srd_difftest::run(paths)?;
     parity::run(paths)
 }
 
