@@ -119,6 +119,22 @@ pub fn image_srd_pitch(width: u32, gates: SrdPitchGates) -> u32 {
     pe
 }
 
+/// The unified pitch in elements, preferring the real stride. C:
+/// `lg1xx_state_map.c:215` `lg1xx_pitch_uni_el`. T-PITCH-UNIFY: with a non-zero
+/// `stride_bytes` the result is `stride_bytes / 4` masked to 14 bits, the real
+/// BO or resource stride in elements, so the GPU, CPU and BO strides cannot
+/// decouple. With a zero stride it falls back to `pitch_pow2_el`, the
+/// width-derived pitch, taking the resolved `min64` gate because the C reads
+/// `LG1XX_PITCH_MIN64` inside `lg1xx_pitch_pow2_el` rather than taking it as a
+/// parameter.
+#[must_use]
+pub fn pitch_uni_el(width: u32, stride_bytes: u32, min64: bool) -> u32 {
+    if stride_bytes != 0 {
+        return (stride_bytes / 4) & 0x3fff;
+    }
+    pitch_pow2_el(width, min64)
+}
+
 /// The closed-anchor pitch in elements, `max(64, next_pow2(width))` masked to
 /// 14 bits. C: `lg1xx_state_map.c:374` `lg1xx_closed_pitch_el_arg`. This is the
 /// P-SRD-FIELDS P2 anchor behind the `LG1XX_SRD_PITCH_POW2` gate (default off):
@@ -197,6 +213,32 @@ mod tests {
         assert_eq!(closed_pitch_el_arg(210), 256);
         // width 640 -> 1024.
         assert_eq!(closed_pitch_el_arg(640), 1024);
+    }
+
+    /// `pitch_uni_el` prefers the real stride and falls back to the width-derived
+    /// pitch when the stride is zero. C: `lg1xx_state_map.c:215`.
+    #[test]
+    fn pitch_uni_el_prefers_the_stride_and_falls_back() {
+        // Non-zero stride: stride_bytes / 4 masked to 14 bits. stride 512 -> 128,
+        // which differs from the width-210 fallback 256, so the stride arm is pinned.
+        assert_eq!(pitch_uni_el(210, 512, false), 128);
+        // A stride that is not a multiple of 4 truncates, matching the C division.
+        // stride 1026 -> 1026 / 4 = 256 truncated, masked 256.
+        assert_eq!(pitch_uni_el(210, 1026, false), 256);
+        // The stride mask is 14 bits. stride 0x10000 -> pitch 0x4000, bit 14,
+        // masked to 0 by 0x3fff but not by 0x7fff, so the mask width is pinned.
+        assert_eq!(pitch_uni_el(210, 0x10000, false), 0);
+        // A stride above bit 16 also masks to 0. stride 0x40000 -> 0x10000, masked 0.
+        assert_eq!(pitch_uni_el(210, 0x40000, false), 0);
+        // Zero stride: fall back to pitch_pow2_el. width 210 -> 256 with min64 off.
+        assert_eq!(pitch_uni_el(210, 0, false), 256);
+        // The fallback mask is 14 bits. width 0x4000 -> pitch 0x4000, bit 14,
+        // masked to 0 by 0x3fff but not by 0x7fff, so the fallback mask is pinned.
+        assert_eq!(pitch_uni_el(0x4000, 0, false), 0);
+        // Zero stride with min64 floors width 4 up to 64.
+        assert_eq!(pitch_uni_el(4, 0, true), 64);
+        // Zero stride with min64 off floors width 4 up to 16.
+        assert_eq!(pitch_uni_el(4, 0, false), 16);
     }
 
     /// `Default` mirrors the C shipped default: unify on, the rest off, so a

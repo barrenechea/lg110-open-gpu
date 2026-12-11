@@ -18,4 +18,5 @@
 pub mod pitch;
 pub mod slots;
 pub mod srd;
+pub mod tile;
 pub mod types;
