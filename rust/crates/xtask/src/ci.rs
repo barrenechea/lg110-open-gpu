@@ -5,7 +5,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::{
-    Paths, cargo, difftest, gen_isa, parity, run_command, srd_difftest, tile_difftest, uapi_layout,
+    Paths, cargo, detile_difftest, difftest, gen_isa, parity, run_command, srd_difftest,
+    tile_difftest, uapi_layout,
 };
 
 const PROFILE_EDITION: &str = "2024";
@@ -47,6 +48,26 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
             "--locked",
         ],
     ))?;
+    // The fuzz crate is a standalone workspace root too, so --all and --workspace
+    // do not reach it. Its fmt and clippy run separately on the host, and a build
+    // step keeps the targets compiling against the lg1xx-hw API. The cargo fuzz
+    // loop needs cargo-fuzz installed, which the build host does not have, so this
+    // build is the gate that owns the targets (RUST_PORT.md watch item).
+    run_command(cargo(
+        ws,
+        None,
+        &["fmt", "--manifest-path", "fuzz/Cargo.toml", "--check"],
+    ))?;
+    run_command(cargo(
+        ws,
+        None,
+        &clippy_args(&["--manifest-path", "fuzz/Cargo.toml", "--all-targets"]),
+    ))?;
+    run_command(cargo(
+        ws,
+        None,
+        &["build", "--manifest-path", "fuzz/Cargo.toml", "--locked"],
+    ))?;
     let mut doc = cargo(ws, None, &["doc", "--workspace", "--no-deps", "--locked"]);
     doc.env("RUSTDOCFLAGS", "-D warnings");
     run_command(doc)?;
@@ -81,6 +102,7 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
     difftest::run(paths)?;
     srd_difftest::run(paths)?;
     tile_difftest::run(paths)?;
+    detile_difftest::run(paths)?;
     parity::run(paths)
 }
 

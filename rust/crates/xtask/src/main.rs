@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod ci;
+mod detile_difftest;
 mod difftest;
 mod gen_isa;
 mod gen_nir;
@@ -105,6 +106,7 @@ fn main() -> ExitCode {
         Some("encoder-difftest") => difftest::run(&paths),
         Some("srd-difftest") => srd_difftest::run(&paths),
         Some("tile-difftest") => tile_difftest::run(&paths),
+        Some("detile-difftest") => detile_difftest::run(&paths),
         Some("parity-corpus") => parity::run(&paths),
         Some("corpus-capture") => parity::capture(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
@@ -113,7 +115,7 @@ fn main() -> ExitCode {
         Some("gen-nir") => gen_nir::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         _ => Err(
             "usage: cargo xtask <ci | encoder-difftest | srd-difftest | tile-difftest | \
-             parity-corpus | corpus-capture | uapi-layout | gen-isa [--check] | \
+             detile-difftest | parity-corpus | corpus-capture | uapi-layout | gen-isa [--check] | \
              gen-nir [--check]> (uapi-facts is internal to uapi-layout)"
                 .into(),
         ),
@@ -136,6 +138,7 @@ mod tests {
     const RUST_TOOLCHAIN: &str = include_str!("../../../rust-toolchain.toml");
     const WORKSPACE_TOML: &str = include_str!("../../../Cargo.toml");
     const PARITY_TOML: &str = include_str!("../../../parity/Cargo.toml");
+    const FUZZ_TOML: &str = include_str!("../../../fuzz/Cargo.toml");
 
     #[test]
     fn dev_env_paths_match_setup_sh() {
@@ -259,6 +262,25 @@ mod tests {
             assert_eq!(
                 parity, workspace,
                 "parity/Cargo.toml {field} {parity:?} differs from the workspace {workspace:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fuzz_cargo_toml_matches_workspace_package_metadata() {
+        // fuzz is a standalone workspace root like parity, so it cannot inherit
+        // [workspace.package] and copies the metadata instead. This pins the copies
+        // to the workspace so a bump here fails until fuzz follows.
+        for field in ["edition", "rust-version", "license", "repository"] {
+            let workspace = cargo_toml_field(WORKSPACE_TOML, "[workspace.package]", field);
+            let fuzz = cargo_toml_field(FUZZ_TOML, "[package]", field);
+            assert!(
+                workspace.is_some(),
+                "rust/Cargo.toml [workspace.package] lacks {field}, the pin cannot compare"
+            );
+            assert_eq!(
+                fuzz, workspace,
+                "fuzz/Cargo.toml {field} {fuzz:?} differs from the workspace {workspace:?}"
             );
         }
     }

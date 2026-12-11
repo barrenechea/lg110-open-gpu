@@ -9,9 +9,10 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 | `lg1xx-uapi` | The gsgpu kernel uAPI (`gsgpu_drm.h`): ioctl numbers, argument structs and constants, `no_std` | `mesa` (see Rules) |
 | `lg1xx-nir-bindings` | Generated Rust bindings for the Mesa NIR C surface (bindgen over the NIR headers), checked in, not hand-edited | `mesa` (see Rules) |
 | `lg1xx-compiler-nir` | LG110 NIR instruction selection and the NIR compile pipeline (`compile_nir`) over the bindings crate, the `.LoongGPU.config` fill that encodes the register-allocation peaks, plus the `extern "C"` `lg1xx_aco_compile_nir` bridge the Gallium driver calls. In progress: unit 13d walks NIR into LG110 instructions. The isel foundation, the register-file bounds, the virtual temp allocation, constant materialization, the VS vertex fetch and the FS barycentric interpolation have landed. The texture, export and control-flow routes, the regular ALU single-op mappings and the lowering sequences for fmax, fmin, fsat, fabs, fdiv, flrp, fsign, isign, fdot3, fpow, fmod and frem have landed. The C reference B2 stub and the B3 non-ACO legacy walker, emitting dwords directly through lg1xx-isa, have landed | `mesa` (see Rules) |
-| `lg1xx-hw` | The LG110 hardware state layer: the Gallium pipe state to slot map, the SRD encoders, the tiling and detiling and the readback scan, `no_std`. In progress: unit 14a lands the slot index constants and the state type mirrors, and unit 14b-i lands the buffer, surface and sampler SRD encoders with a differential harness against the C reference | `mesa` (see Rules) |
+| `lg1xx-hw` | The LG110 hardware state layer: the Gallium pipe state to slot map, the SRD encoders, the tiling and detiling and the readback scan, `no_std`. In progress: unit 14a lands the slot index constants and the state type mirrors, 14b lands the buffer, surface, sampler and image SRD encoders, and 14c lands the tiling permutation family and the detile buffer functions, each with a differential harness against the C reference | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |
 | `lg1xx-parity` | The Rust half of the parity corpus gate: deserializes a serialized NIR blob and compiles it through the `lg1xx-compiler-nir` pipeline, printing the dwords and register counts the xtask diffs against the C++ replay. A standalone workspace root, so the workspace build does not link it | out of tree: Rust 1.100 |
+| `lg1xx-hw-fuzz` | cargo-fuzz targets for the `lg1xx-hw` tiling and detile functions: arbitrary geometry and gates exercised against the C contract. A standalone workspace root outside `crates/*`, so the workspace build does not link it. `ci` runs a fmt, clippy and build step on it on the host | out of tree: Rust 1.100 |
 
 ## Prerequisites
 
@@ -26,10 +27,12 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 Run them on the build host from this directory:
 
 ```bash
-cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test, SRD differential test, parity corpus
+cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test, SRD differential test, tile differential test, detile differential test, fuzz crate fmt clippy and build, parity corpus
 cargo xtask uapi-layout        # check the Rust uAPI against both C copies of gsgpu_drm.h
 cargo xtask encoder-difftest   # compare the Rust lg1xx-isa family encoders against the C lg1xx_encoder.c, word for word, on the host
 cargo xtask srd-difftest       # compare the Rust SRD encoders against the C lg1xx_state_map.c SRD encoders, word for word, on the host
+cargo xtask tile-difftest      # compare the Rust tiling permutation family against the C lg1xx_state_map.c tiling functions, word for word, on the host
+cargo xtask detile-difftest    # compare the Rust detile buffer functions against the C lg1xx_state_map.c detile functions, return value and dst bytes, on the host
 cargo xtask parity-corpus      # compile the Rust and C++ compilers over the same serialized NIR blobs and compare the dwords and register counts
 cargo xtask corpus-capture     # regenerate rust/corpus/ blobs and manifest.json from the seed fixtures
 cargo xtask gen-isa            # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing

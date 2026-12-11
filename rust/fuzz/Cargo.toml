@@ -1,0 +1,43 @@
+[package]
+name = "lg1xx-hw-fuzz"
+version = "0.1.0"
+description = "cargo-fuzz targets for the lg1xx-hw tiling and detile functions: arbitrary geometry and gates exercised against the C contract"
+publish = false
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/barrenechea/lg110-open-gpu"
+
+# The cargo-fuzz marker. It tells cargo-fuzz this package holds fuzz targets and
+# that each [[bin]] below is a target.
+[package.metadata]
+cargo-fuzz = true
+
+# A standalone workspace root so this package stays outside rust/crates/* and the
+# workspace cargo test --workspace and cargo clippy --workspace do not build it.
+# It depends on arbitrary and libfuzzer-sys, external crates the strict workspace
+# lints and the mesa profile do not allow. The empty [workspace] table is cargo's
+# marker for a deliberate standalone root, the same shape the parity crate uses.
+# cargo-fuzz is not installed on the build host, so ci validates the targets with
+# a fmt, clippy and build step on this manifest, and the cargo fuzz loop needs
+# cargo-fuzz installed (RUST_PORT.md watch item).
+[workspace]
+
+[dependencies]
+lg1xx-hw = { path = "../crates/lg1xx-hw" }
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "detile"
+path = "fuzz_targets/detile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tile_addr"
+path = "fuzz_targets/tile_addr.rs"
+test = false
+doc = false
+bench = false
