@@ -1,0 +1,19 @@
+{
+  "entries": [
+    {
+      "attr_src_formats": [],
+      "blob": "p4-trivial-vs.nirbin",
+      "knobs": [],
+      "name": "p4-trivial-vs",
+      "sha256": "0efe121944a96e3bcf541ef295cb11929bffa442ab6892637b0c2da8c3753a01"
+    },
+    {
+      "attr_src_formats": [],
+      "blob": "p4-trivial-fs.nirbin",
+      "knobs": [],
+      "name": "p4-trivial-fs",
+      "sha256": "afb9c49e509b0330d56bbe73a02dc04e442e8a884764ee781a10d1820fd42302"
+    }
+  ],
+  "version": 1
+}

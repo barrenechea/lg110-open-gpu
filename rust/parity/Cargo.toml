@@ -1,0 +1,24 @@
+[package]
+name = "lg1xx-parity"
+version = "0.1.0"
+description = "The Rust half of the parity corpus gate: deserializes a checked-in serialized NIR blob with the C NIR library and compiles it with the lg1xx-compiler-nir pipeline, printing the dwords for the xtask to diff against the C++ ACO compiler"
+publish = false
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/barrenechea/lg110-open-gpu"
+
+# A standalone workspace root so this crate stays outside `rust/crates/*` and
+# the workspace `cargo test --workspace` and `cargo clippy --workspace` do not
+# build it. The bin links the C NIR library, which only the dev env cross build
+# provides, so a workspace member would fail the host link. The empty
+# [workspace] table is cargo's marker for a deliberate standalone root, the
+# same shape the slice 13z-ii probe used.
+[workspace]
+
+# Cargo.lock here mirrors the workspace crates below. Regenerate it when a
+# dependency changes. The --locked flags in ci and the gate fail on a stale
+# lock, so it fails loudly rather than silently.
+[dependencies]
+lg1xx-compiler-nir = { path = "../crates/lg1xx-compiler-nir" }
+lg1xx-nir-bindings = { path = "../crates/lg1xx-nir-bindings" }

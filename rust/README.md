@@ -10,6 +10,7 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 | `lg1xx-nir-bindings` | Generated Rust bindings for the Mesa NIR C surface (bindgen over the NIR headers), checked in, not hand-edited | `mesa` (see Rules) |
 | `lg1xx-compiler-nir` | LG110 NIR instruction selection and the NIR compile pipeline (`compile_nir`) over the bindings crate, the `.LoongGPU.config` fill that encodes the register-allocation peaks, plus the `extern "C"` `lg1xx_aco_compile_nir` bridge the Gallium driver calls. In progress: unit 13d walks NIR into LG110 instructions. The isel foundation, the register-file bounds, the virtual temp allocation, constant materialization, the VS vertex fetch and the FS barycentric interpolation have landed. The texture, export and control-flow routes, the regular ALU single-op mappings and the lowering sequences for fmax, fmin, fsat, fabs, fdiv, flrp, fsign, isign, fdot3, fpow, fmod and frem have landed. The C reference B2 stub and the B3 non-ACO legacy walker, emitting dwords directly through lg1xx-isa, have landed | `mesa` (see Rules) |
 | `xtask` | Build, lint and ABI checks | out of tree: Rust 1.100 |
+| `lg1xx-parity` | The Rust half of the parity corpus gate: deserializes a serialized NIR blob and compiles it through the `lg1xx-compiler-nir` pipeline, printing the dwords and register counts the xtask diffs against the C++ replay. A standalone workspace root, so the workspace build does not link it | out of tree: Rust 1.100 |
 
 ## Prerequisites
 
@@ -24,9 +25,11 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 Run them on the build host from this directory:
 
 ```bash
-cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test
+cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test, parity corpus
 cargo xtask uapi-layout        # check the Rust uAPI against both C copies of gsgpu_drm.h
 cargo xtask encoder-difftest   # compare the Rust lg1xx-isa family encoders against the C lg1xx_encoder.c, word for word, on the host
+cargo xtask parity-corpus      # compile the Rust and C++ compilers over the same serialized NIR blobs and compare the dwords and register counts
+cargo xtask corpus-capture     # regenerate rust/corpus/ blobs and manifest.json from the seed fixtures
 cargo xtask gen-isa            # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
 ```
 
@@ -56,3 +59,4 @@ Any difference not on these lists fails. Mesa's `loonggpu_drm.h` is another copy
 - Crates in the `mesa` profile set the `rust-version` that `MESA_RUST_VERSION` in `crates/xtask/src/ci.rs` names. They must build and pass their tests on that toolchain for the host, and type-check on it for LoongArch. They use edition 2024 for the package and every target, and have no build script, no normal dependency outside the workspace and no `[features]`. `ci` enforces each of those four rules. Whether Mesa's meson can build them later is checked by hand through `build/recipes/mesa-rust-probe/probe.sh`, not by `ci`.
 - No `#[allow]`. Use `#[expect(lint, reason = "...")]` on the smallest item.
 - The one exception is a generated-bindings crate. `lg1xx-nir-bindings` holds bindgen output, so it does not inherit the workspace lints and carries a crate-level `#![allow]` for the lints bindgen output trips, listed in `src/lib.rs`. Its `Cargo.toml` carries an empty `[lints]` table, cargo's marker for a deliberate opt-out, and no ci gate decides which crates may opt out, so that stays a convention: keep generated crates out of the strict set and hand-written crates in it.
+- `lg1xx-parity` is a standalone workspace root outside `crates/*` with an empty `[workspace]`, so it cannot inherit the workspace lints at all. `ci` runs a default clippy and fmt step on it on the host. The workspace restriction lints (unwrap_used, expect_used, print_stdout) do not apply, and its replay bin prints to stdout by design.

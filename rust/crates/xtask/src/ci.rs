@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::{Paths, cargo, difftest, gen_isa, run_command, uapi_layout};
+use crate::{Paths, cargo, difftest, gen_isa, parity, run_command, uapi_layout};
 
 const PROFILE_EDITION: &str = "2024";
 const MESA_RUST_VERSION: &str = "1.85";
@@ -18,7 +18,33 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
         None,
         &clippy_args(&["--workspace", "--all-targets"]),
     ))?;
+    // The parity crate is a standalone workspace root, so --all and --workspace
+    // do not reach it. Its fmt and clippy run separately on the host. Neither
+    // needs the C link, which only the dev env build provides.
+    run_command(cargo(
+        ws,
+        None,
+        &["fmt", "--manifest-path", "parity/Cargo.toml", "--check"],
+    ))?;
+    run_command(cargo(
+        ws,
+        None,
+        &clippy_args(&["--manifest-path", "parity/Cargo.toml", "--all-targets"]),
+    ))?;
     run_command(cargo(ws, None, &["test", "--workspace", "--locked"]))?;
+    // The parity crate is a standalone workspace root outside --workspace, so
+    // its pure lib tests run here on the host without the C link.
+    run_command(cargo(
+        ws,
+        None,
+        &[
+            "test",
+            "--lib",
+            "--manifest-path",
+            "parity/Cargo.toml",
+            "--locked",
+        ],
+    ))?;
     let mut doc = cargo(ws, None, &["doc", "--workspace", "--no-deps", "--locked"]);
     doc.env("RUSTDOCFLAGS", "-D warnings");
     run_command(doc)?;
@@ -50,7 +76,8 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
     ]))?;
     gen_isa::check(paths)?;
     uapi_layout::run(paths)?;
-    difftest::run(paths)
+    difftest::run(paths)?;
+    parity::run(paths)
 }
 
 fn clippy_args<'a>(scope: &[&'a str]) -> Vec<&'a str> {

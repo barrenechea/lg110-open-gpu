@@ -983,12 +983,13 @@ fn hex_grouped(value: u64) -> String {
 }
 
 /// SHA-256 (FIPS 180-4) as lowercase hex, with the `H` and `K` constants derived from
-/// the first primes so nothing is hand-copied.
+/// the first primes so nothing is hand-copied. Shared with the parity corpus
+/// manifest, which pins each blob's bytes.
 #[expect(
     clippy::as_conversions,
     reason = "a usize slice length always fits the u64 SHA-256 bit count"
 )]
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     let primes = first_primes(64);
     let mut state = [0u32; 8];
     for (slot, prime) in state.iter_mut().zip(primes.iter()) {

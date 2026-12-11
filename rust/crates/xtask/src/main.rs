@@ -5,6 +5,7 @@ mod difftest;
 mod gen_isa;
 mod gen_nir;
 mod header_scan;
+mod parity;
 mod uapi_layout;
 
 use std::env;
@@ -100,13 +101,16 @@ fn main() -> ExitCode {
     let result = Paths::locate().and_then(|paths| match env::args().nth(1).as_deref() {
         Some("ci") => ci::run(&paths),
         Some("encoder-difftest") => difftest::run(&paths),
+        Some("parity-corpus") => parity::run(&paths),
+        Some("corpus-capture") => parity::capture(&paths),
         Some("uapi-layout") => uapi_layout::run(&paths),
         Some("uapi-facts") => uapi_layout::print_facts(),
         Some("gen-isa") => gen_isa::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         Some("gen-nir") => gen_nir::run(&paths, env::args().nth(2).as_deref() == Some("--check")),
         _ => Err(
-            "usage: cargo xtask <ci | encoder-difftest | uapi-layout | gen-isa [--check] | \
-             gen-nir [--check]> (uapi-facts is internal to uapi-layout)"
+            "usage: cargo xtask <ci | encoder-difftest | parity-corpus | corpus-capture | \
+             uapi-layout | gen-isa [--check] | gen-nir [--check]> \
+             (uapi-facts is internal to uapi-layout)"
                 .into(),
         ),
     });
@@ -122,10 +126,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{Paths, target_env};
+    use crate::parity::{MESA_BUILD, MESA_SRC};
 
     const SETUP_SH: &str = include_str!("../../../../build/recipes/dev-env/setup.sh");
     const RUST_TOOLCHAIN: &str = include_str!("../../../rust-toolchain.toml");
     const WORKSPACE_TOML: &str = include_str!("../../../Cargo.toml");
+    const PARITY_TOML: &str = include_str!("../../../parity/Cargo.toml");
 
     #[test]
     fn dev_env_paths_match_setup_sh() {
@@ -136,6 +142,15 @@ mod tests {
                 "cross_prefix=\"$env_dir/{}/{}\"",
                 Paths::DEV_ENV_BIN,
                 Paths::CROSS_PREFIX
+            ),
+            "trees=\"$repo/build/trees\"".to_string(),
+            format!(
+                "mesa_src=\"$trees/{}\"",
+                MESA_SRC.strip_prefix("build/trees/").unwrap()
+            ),
+            format!(
+                "mesa_build=\"$trees/{}\"",
+                MESA_BUILD.strip_prefix("build/trees/").unwrap()
             ),
         ];
 
@@ -192,28 +207,56 @@ mod tests {
     #[test]
     fn xtask_rust_version_matches_workspace_rust_version() {
         let expected = env!("CARGO_PKG_RUST_VERSION");
-
-        let mut workspace_rust_version = None;
-        let mut in_workspace_package = false;
-        for line in WORKSPACE_TOML.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('[') {
-                in_workspace_package = trimmed == "[workspace.package]";
-                continue;
-            }
-            if !in_workspace_package {
-                continue;
-            }
-            if let Some(value) = trimmed.strip_prefix("rust-version = ") {
-                workspace_rust_version = Some(value.trim_matches('"'));
-            }
-        }
+        let workspace_rust_version =
+            cargo_toml_field(WORKSPACE_TOML, "[workspace.package]", "rust-version");
 
         assert_eq!(
-            workspace_rust_version,
+            workspace_rust_version.as_deref(),
             Some(expected),
             "rust/Cargo.toml [workspace.package] rust-version {workspace_rust_version:?} differs from xtask's {expected:?}"
         );
+    }
+
+    /// Reads the value of one `field` key inside the given `[section]` of a
+    /// Cargo.toml, ignoring the spacing around `=`, or `None` when the section
+    /// or field is absent.
+    fn cargo_toml_field(toml: &str, section: &str, field: &str) -> Option<String> {
+        let mut in_section = false;
+        for line in toml.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_section = trimmed == section;
+                continue;
+            }
+            if !in_section {
+                continue;
+            }
+            if let Some((key, value)) = trimmed.split_once('=')
+                && key.trim() == field
+            {
+                return Some(value.trim().trim_matches('"').to_string());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn parity_cargo_toml_matches_workspace_package_metadata() {
+        // parity is a standalone workspace root, so it cannot inherit
+        // [workspace.package] and copies the metadata instead. This pins the
+        // copies to the workspace so a bump here fails until parity follows.
+        for field in ["edition", "rust-version", "license", "repository"] {
+            let workspace = cargo_toml_field(WORKSPACE_TOML, "[workspace.package]", field);
+            let parity = cargo_toml_field(PARITY_TOML, "[package]", field);
+            assert!(
+                workspace.is_some(),
+                "rust/Cargo.toml [workspace.package] lacks {field}, the pin cannot compare"
+            );
+            assert_eq!(
+                parity, workspace,
+                "parity/Cargo.toml {field} {parity:?} differs from the workspace {workspace:?}"
+            );
+        }
     }
 
     #[test]
