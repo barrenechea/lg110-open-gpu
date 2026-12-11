@@ -239,6 +239,8 @@ pub(crate) fn def_instr(def: &nir_def) -> &nir_instr {
 /// `index_map`, the body shared by the `nir_intrinsic_*` accessors
 /// (`nir_intrinsics_indices.h`). `row[flag]` is the 1-based slot, `0` when the
 /// intrinsic does not map the flag, which the C asserts away and this rejects.
+/// The C accessors return an `int`, so a mapped slot may hold a negative value.
+/// This carries the bits as a `u32` pattern rather than dropping them to `None`.
 pub(crate) fn intrinsic_index(
     intr: &nir_intrinsic_instr,
     flag: nir_intrinsic_index_flag,
@@ -249,8 +251,14 @@ pub(crate) fn intrinsic_index(
         return None;
     }
     // INFALLIBLE: slot is nonzero here, so slot - 1 is a valid const_index
-    // position below the 9-entry array bound.
-    u32::try_from(intr.const_index[usize::from(slot - 1)]).ok()
+    // position below the 9-entry array bound. The C accessors return an `int`,
+    // so a mapped slot may be negative. Carry the bits as a `u32` pattern. The
+    // B3 legacy walker byte-casts it (`(uint8_t)`, lg1xx_compiler.c:474) and
+    // the C++ isel assigns it to a `uint32_t` (lg1xx_aco_isel.cpp:968), both
+    // wrapping conversions, so the pattern reproduces each consumer's C read.
+    Some(u32::from_ne_bytes(
+        intr.const_index[usize::from(slot - 1)].to_ne_bytes(),
+    ))
 }
 
 /// The `write_mask` `const_index` value, the `nir_intrinsic_write_mask` accessor
@@ -1135,8 +1143,8 @@ mod tests {
         // negative. The accessor masks to the low 7 bits before the u32
         // conversion, so it returns the location instead of rejecting the
         // negative word. i32::MIN | 5 is the word 0x8000_0005, the no_validate
-        // bit 31 with location 5 in the low bits. Converting first, the way
-        // intrinsic_index does, would reject the negative word and give None.
+        // bit 31 with location 5 in the low bits. A convert-first read (a
+        // try_from before the mask) would reject the negative word and give None.
         let intr = store_output_fixture_with_location(0b1111, 0, std::ptr::null_mut(), 0);
         intr.const_index[5] = i32::MIN | 5;
         assert_eq!(intrinsic_io_semantics_location(intr), Some(5));

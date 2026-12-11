@@ -1,7 +1,7 @@
 [package]
 name = "lg1xx-compiler-nir"
 version = "0.1.0"
-description = "LG110 NIR instruction selection and the NIR compile pipeline, lowering a nir_shader to the lg1xx-compiler-core semantic IR, plus the C bridge the Gallium driver calls, over the lg1xx-nir-bindings crate"
+description = "LG110 NIR instruction selection and the NIR compile pipeline, lowering a nir_shader to the lg1xx-compiler-core semantic IR, with the C reference B2 stub and B3 non-ACO walker emitting dwords directly through lg1xx-isa, plus the C bridge the Gallium driver calls, over the lg1xx-nir-bindings crate"
 publish = false
 edition.workspace = true
 rust-version = "1.85"
@@ -13,6 +13,7 @@ categories.workspace = true
 
 [dependencies]
 lg1xx-compiler-core = { path = "../lg1xx-compiler-core" }
+lg1xx-isa = { path = "../lg1xx-isa" }
 lg1xx-nir-bindings = { path = "../lg1xx-nir-bindings" }
 
 [lints]

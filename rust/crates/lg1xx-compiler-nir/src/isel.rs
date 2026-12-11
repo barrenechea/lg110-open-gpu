@@ -213,7 +213,10 @@ const FS_MIMG_QUAD_MASKS: [u32; 4] = [0xf000_f000, 0x0f00_0f00, 0x00f0_00f0, 0x0
 /// them against the `io_semantics` location. Ported from `lg1xx_aco_isel.cpp:2266`
 /// to `:2274`, the values at `shader_enums.h:1019` and `:1028`.
 const FRAG_RESULT_COLOR: u32 = 2;
-const FRAG_RESULT_DATA0: u32 = 4;
+/// `pub(crate)` so the B3 legacy walker port in `legacy` shares this one owner
+/// of the C `FRAG_RESULT_DATA0` value (`shader_enums.h:1028`) instead of
+/// carrying a second copy.
+pub(crate) const FRAG_RESULT_DATA0: u32 = 4;
 
 /// Why instruction selection rejected a shader. The C++ `select_nir` returns a
 /// bare false. The reasons are a Rust addition so a failure names the
@@ -509,8 +512,9 @@ impl Default for Isel {
 /// `±0.5`, `±1.0`, `±2.0`, `±4.0`. The C++ reinterprets the bits as a float and
 /// compares against these values, but the workspace lints deny strict float
 /// comparison, and each value has a unique bit pattern, so comparing the
-/// patterns directly is equivalent.
-const INLINE_FLOAT_BITS: [u32; 8] = [
+/// patterns directly is equivalent. `pub(crate)` so the B3 legacy walker port in
+/// `legacy` shares this one owner of the eight inline-float bit patterns.
+pub(crate) const INLINE_FLOAT_BITS: [u32; 8] = [
     0x3F00_0000, // 0.5
     0xBF00_0000, // -0.5
     0x3F80_0000, // 1.0
@@ -524,18 +528,20 @@ const INLINE_FLOAT_BITS: [u32; 8] = [
 /// Reinterpret raw constant bits as a signed 32-bit integer, the C++
 /// `static_cast<int32_t>(bits)`. The workspace lints deny `as` conversions, so
 /// this routes through the native-endian byte representation, the same
-/// bit-preserving two's-complement reinterpretation.
+/// bit-preserving two's-complement reinterpretation. `pub(crate)` so the B3
+/// legacy walker port in `legacy` shares this one owner of the bit cast.
 #[must_use]
-fn const_bits_to_i32(bits: u32) -> i32 {
+pub(crate) fn const_bits_to_i32(bits: u32) -> i32 {
     i32::from_ne_bytes(bits.to_ne_bytes())
 }
 
 /// The signed value of `bits` when it lies in the inline integer immediate
 /// range `[-16, 64]`, else `None`. `lg1xx_aco_isel.cpp` writes the range
 /// `s >= -16 && s <= 64` in both `is_inline_const` (`:370`) and
-/// `const_operand` (`:384`), so this port gives the range one owner.
+/// `const_operand` (`:384`), so this port gives the range one owner. `pub(crate)`
+/// so the B3 legacy walker port in `legacy` shares this one owner of the range.
 #[must_use]
-fn inline_int_value(bits: u32) -> Option<i32> {
+pub(crate) fn inline_int_value(bits: u32) -> Option<i32> {
     let signed = const_bits_to_i32(bits);
     (-16..=64).contains(&signed).then_some(signed)
 }
@@ -584,8 +590,11 @@ pub fn const_operand(bits: u32) -> Operand {
 /// `None`. The flexible `value` and `src` arrays bound themselves by the def's
 /// `num_components`, so a component outside that count is `None`, where the C
 /// reads garbage out of bounds. The recursion follows the SSA def chain, which
-/// is acyclic, so it terminates.
-fn def_const_bits(def: &nir_def, c: u32) -> Option<u32> {
+/// is acyclic, so it terminates. `pub(crate)` so the B3 legacy walker port in
+/// `legacy` shares this one owner of the constant fold (the C reference carries
+/// the same fold twice, `lg1xx_compiler.c:415` and `lg1xx_aco_isel.cpp:343`,
+/// byte-identical).
+pub(crate) fn def_const_bits(def: &nir_def, c: u32) -> Option<u32> {
     let instr = nir::def_instr(def);
     if instr.type_ == nir_instr_type_nir_instr_type_load_const {
         let lc = nir::as_load_const(instr)?;
@@ -1150,15 +1159,17 @@ impl Isel {
                     continue;
                 }
                 let Some(write_mask) = nir::intrinsic_write_mask(intr) else {
-                    // The store_output row maps WRITE_MASK to a nonzero slot and
-                    // a valid NIR write_mask is non-negative, so this reads Some.
-                    // The continue rejects a negative const_index value defensively.
+                    // The store_output row maps WRITE_MASK to a nonzero slot, so
+                    // this reads Some. The accessor carries the u32 bit pattern,
+                    // so a negative value reads as its pattern. The continue is
+                    // defensive for an unmapped flag.
                     continue;
                 };
                 let Some(component) = nir::intrinsic_component(intr) else {
-                    // The store_output row maps COMPONENT to a nonzero slot and
-                    // a valid NIR component is non-negative, so this reads Some.
-                    // The continue rejects a negative const_index value defensively.
+                    // The store_output row maps COMPONENT to a nonzero slot, so
+                    // this reads Some. The accessor carries the u32 bit pattern,
+                    // so a negative value reads as its pattern. The continue is
+                    // defensive for an unmapped flag.
                     continue;
                 };
                 let Some(value_def) = nir::intrinsic_src0_def(intr) else {
@@ -1277,10 +1288,10 @@ impl Isel {
                 if intr.intrinsic != nir_intrinsic_op_nir_intrinsic_load_input {
                     continue;
                 }
-                // The C++ reads base and component unchecked. A load_input maps
-                // both flags, so a read fails only on a negative const_index,
-                // invalid NIR, which this skips defensively the way
-                // count_constants does instead of wrapping like the C++.
+                // The C++ reads base and component unchecked and assigns them to
+                // uint32_t, a wrapping conversion. The accessor carries the u32
+                // bit pattern, so a negative const_index reads as its pattern.
+                // The continue is defensive for an unmapped flag.
                 let (Some(ibase), Some(icomp)) =
                     (nir::intrinsic_base(intr), nir::intrinsic_component(intr))
                 else {
@@ -1459,8 +1470,10 @@ impl Isel {
         // A textured-FS interpolation that is not a texture coordinate is a
         // diffuse, fully deferred past the WQM epilogue and the MIMG.
         let deferred = self.fs_has_tex && !is_tex_coord(self, &intr.def) && !is_flat_load;
-        // The C++ reads base and component unchecked, this port falls back to 0
-        // on a negative const_index the way emit_buffer_load does.
+        // The C++ reads base and component unchecked and assigns them to
+        // uint32_t, a wrapping conversion (lg1xx_aco_isel.cpp:968). The accessor
+        // carries the u32 bit pattern, so a negative const_index reads as its
+        // pattern and this wraps like the C++.
         let attr = nir::intrinsic_base(intr).unwrap_or(0);
         let chan = nir::intrinsic_component(intr).unwrap_or(0);
         self.emit_m0_setup();
@@ -1552,9 +1565,10 @@ impl Isel {
     /// unconditionally, so this returns `()` like the other infallible emit
     /// helpers.
     fn emit_uniform_load(&mut self, intr: &nir_intrinsic_instr) {
-        // The C++ reads base unchecked. A load_uniform maps BASE, so a read fails
-        // only on a negative const_index, invalid NIR, which this falls back to 0
-        // defensively the way emit_buffer_load does.
+        // The C++ reads base unchecked and assigns it to uint32_t, a wrapping
+        // conversion (lg1xx_aco_isel.cpp:1372). The accessor carries the u32 bit
+        // pattern, so a negative const_index reads as its pattern and this wraps
+        // like the C++.
         let base = nir::intrinsic_base(intr).unwrap_or(0);
         // The byte-offset math wraps like the C++ uint32_t multiply, so a huge
         // base from invalid NIR wraps instead of tripping the debug overflow check.
@@ -3224,8 +3238,10 @@ impl Isel {
             // rejects it before appending the EXP.
             return Err(Select::UnsupportedIntrinsic(intr.intrinsic));
         };
-        // The C++ reads these unchecked, this port falls back to 0 on a negative
-        // const_index the way emit_interp does (lg1xx_aco_isel.cpp:2257).
+        // The C++ reads these unchecked and assigns them to unsigned, a wrapping
+        // conversion (lg1xx_aco_isel.cpp:2257). The accessor carries the u32 bit
+        // pattern, so a negative const_index reads as its pattern and this wraps
+        // like the C++.
         let wrmask = nir::intrinsic_write_mask(intr).unwrap_or(0);
         let comp = nir::intrinsic_component(intr).unwrap_or(0);
         // The target reads the io_semantics location, not nir_intrinsic_base:
@@ -3489,10 +3505,10 @@ impl Isel {
         reason = "the C++ emit_buffer_load returns a bool success flag (lg1xx_aco_isel.cpp:1134) that emit_load_input forwards to the walk, and the deferred T-V0-PROBE block returns false at :1158, so the Result stays until that slice lands"
     )]
     fn emit_buffer_load(&mut self, intr: &nir_intrinsic_instr) -> Result<(), Select> {
-        // The C++ reads base and component unchecked. A load_input maps both, so
-        // a read fails only on a negative const_index, invalid NIR, which this
-        // falls back to 0 defensively the way the pre-scan skips it instead of
-        // wrapping like the C++.
+        // The C++ reads base and component unchecked and assigns them to uint32_t,
+        // a wrapping conversion (lg1xx_aco_isel.cpp:1136). The accessor carries
+        // the u32 bit pattern, so a negative const_index reads as its pattern and
+        // this wraps like the C++.
         let base = nir::intrinsic_base(intr).unwrap_or(0);
         let comp = nir::intrinsic_component(intr).unwrap_or(0);
 
@@ -3796,10 +3812,10 @@ fn fs_last_color_output(func_impl: &nir_function_impl) -> i32 {
                 continue;
             }
             let Some(write_mask) = nir::intrinsic_write_mask(intr) else {
-                // The store_output row maps WRITE_MASK to a nonzero slot and a
-                // valid NIR write_mask is non-negative, so this reads Some. The
-                // continue rejects a negative const_index value defensively, the
-                // same shape count_constants uses.
+                // The store_output row maps WRITE_MASK to a nonzero slot, so
+                // this reads Some. The accessor carries the u32 bit pattern, so
+                // a negative value reads as its pattern. The continue is defensive
+                // for an unmapped flag.
                 continue;
             };
             if write_mask == 0 {
@@ -5266,9 +5282,10 @@ fn try_alias_fetch_mov(c: &mut Isel, alu: &nir_alu_instr) -> bool {
         // def, so instr is always an intrinsic. Reject defensively, no panic.
         return false;
     };
-    // The C++ reads base unchecked. A load_input maps the base flag, so a read
-    // fails only on a negative const_index, invalid NIR, which this rejects
-    // defensively instead of wrapping like the C++.
+    // The C++ reads base unchecked and assigns it to uint32_t, a wrapping
+    // conversion. The accessor carries the u32 bit pattern, so a negative
+    // const_index reads as its pattern. The else is defensive for an unmapped
+    // flag, which cannot happen for load_input.
     let Some(ibase) = nir::intrinsic_base(lintr) else {
         return false;
     };
@@ -5472,18 +5489,25 @@ fn vs_psiz_drop() -> bool {
 /// strcmp(v, "0") != 0`, the default-off whole-value shape, so unset, empty and
 /// "0" are off and any other value is on. When on, the FS export done and vm land
 /// only on the highest enabled color output. Bytes mirror the C++ `getenv`
-/// raw-byte read.
+/// raw-byte read. `pub(crate)` so the legacy backend's read shares this one owner
+/// of the value parse.
 #[must_use]
-fn exp_done_last_mrt_from_value(raw: Option<&[u8]>) -> bool {
+pub(crate) fn exp_done_last_mrt_from_value(raw: Option<&[u8]>) -> bool {
     raw.is_some_and(|v| !v.is_empty() && v != b"0")
 }
+
+/// The `LG1XX_EXP_DONE_LAST_MRT` env var name. One owner shared with the legacy
+/// backend's read (`crate::legacy::exp_done_last_mrt_on`) so the two Rust copies
+/// cannot drift. The C reference keeps its own copies (`lg1xx_compiler.c:556`,
+/// `lg1xx_aco_isel.cpp:2213`).
+pub(crate) const EXP_DONE_LAST_MRT_ENV: &str = "LG1XX_EXP_DONE_LAST_MRT";
 
 /// The FS export done/vm last-MRT policy, the C++
 /// `lg1xx_exp_done_last_mrt_on` (`:2213`). Default off. The `var_os` read hands
 /// the parse the raw bytes the C++ `getenv` sees, and the value semantics live in
 /// [`exp_done_last_mrt_from_value`].
 fn exp_done_last_mrt() -> bool {
-    let raw = std::env::var_os("LG1XX_EXP_DONE_LAST_MRT");
+    let raw = std::env::var_os(EXP_DONE_LAST_MRT_ENV);
     exp_done_last_mrt_from_value(raw.as_deref().map(std::ffi::OsStr::as_encoded_bytes))
 }
 
@@ -12843,7 +12867,7 @@ mod tests {
         // this mutation against the other knob tests, and this pure-Rust test
         // process reaches the environment only through std::env.
         unsafe {
-            std::env::set_var("LG1XX_EXP_DONE_LAST_MRT", "1");
+            std::env::set_var(EXP_DONE_LAST_MRT_ENV, "1");
         }
         let (shader, impl_) = entrypoint_shader_fs();
         let b = block();
@@ -12889,7 +12913,7 @@ mod tests {
         // SAFETY: the key is a 'static str, the lock still guards the window,
         // and the std::env-only reasoning of the set_var above applies.
         unsafe {
-            std::env::remove_var("LG1XX_EXP_DONE_LAST_MRT");
+            std::env::remove_var(EXP_DONE_LAST_MRT_ENV);
         }
     }
 }

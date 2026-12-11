@@ -19,12 +19,19 @@
 //! (`RUST_PORT.md` 6.2, unit 13d). The `extern "C"` bridge
 //! `pipeline::lg1xx_aco_compile_nir` is the entry the Gallium driver calls.
 //!
+//! The `legacy` module is the C `lg1xx_compiler.c` reference path: the B2 stub
+//! [`legacy::compile_stub`] and the B3 non-ACO walker [`legacy::compile_nir`],
+//! the backends the driver reaches under `LG1XX_NO_ACO` or when the ACO path
+//! fails. They emit dwords directly through the `lg1xx-isa` encoder rather than
+//! the semantic IR.
+//!
 //! `config` encodes the `.LoongGPU.config` state words from the RA peaks. Its
 //! module docs record the `lg1xx_nir_prepare` boundary.
 
 pub mod config;
 pub(crate) mod divergence;
 pub mod isel;
+pub mod legacy;
 mod nir;
 pub mod pipeline;
 #[cfg(test)]
