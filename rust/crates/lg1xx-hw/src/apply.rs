@@ -25,18 +25,19 @@ use crate::slots::{
     BLENDFACTOR_ONE, BLENDFACTOR_SRC_ALPHA, BLENDFACTOR_ZERO, CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE,
     COLORMASK_A, COLORMASK_B, COLORMASK_G, COLORMASK_R, DB_CTRL_Z_ENABLE, DB_CTRL_Z_WRITE,
     FACE_BACK, FACE_FRONT, FACE_NONE, INITIATOR_1ATTR_VARYING, INITIATOR_2ATTR, INITIATOR_BIT30,
-    INITIATOR_IA_BIT22, INITIATOR_PRIM_SHIFT, SLOT_CB_BASE_HI, SLOT_CB_BASE_LO,
-    SLOT_CB_BLEND_ALT32, SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI,
-    SLOT_CB_SRD_LO, SLOT_CLEAR_A, SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R, SLOT_DB_CONTROL,
-    SLOT_DB_DEPTH_VA_HI, SLOT_DB_DEPTH_VA_LO, SLOT_DESC_A_LO, SLOT_DESC_B_LO, SLOT_DESC_BASE_LO,
-    SLOT_DESC_C_LO, SLOT_DESC_D_LO, SLOT_DESC_E_LO, SLOT_DESC_F_LO, SLOT_EVENT1_HEAD,
-    SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA, SLOT_EVENT2_HEAD,
-    SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND, SLOT_INITIATOR,
-    SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49, SLOT_RAST_CULL_BITS,
-    SLOT_VERTEX_COUNT, SLOT_VIEWPORT, SLOT_VIEWPORT_0, SLOT20_CULL_BACK, SLOT20_CULL_FRONT,
-    SLOT40_BLEND_ALL, SLOT40_BLEND_ENABLE, SLOT40_COMB_ADD, SLOT40_COMB_MASK, SLOT40_FACTOR_MASK,
-    SLOT40_FACTOR_ONE, SLOT40_FACTOR_ONE_MINUS_BIT, SLOT40_FACTOR_SRC_ALPHA, SLOT40_FACTOR_ZERO,
-    SLOT40_MASK_A, SLOT40_MASK_ALL, SLOT40_MASK_B, SLOT40_MASK_G, SLOT40_MASK_R, STATE_SLOTS,
+    INITIATOR_IA_BIT22, INITIATOR_PRIM_SHIFT, MAP_X11, PRIM_TRIANGLES, SLOT_CB_BASE_HI,
+    SLOT_CB_BASE_LO, SLOT_CB_BLEND_ALT32, SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE,
+    SLOT_CB_SRD_HI, SLOT_CB_SRD_LO, SLOT_CLEAR_A, SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R,
+    SLOT_DB_CONTROL, SLOT_DB_DEPTH_VA_HI, SLOT_DB_DEPTH_VA_LO, SLOT_DESC_A_LO, SLOT_DESC_B_LO,
+    SLOT_DESC_BASE_LO, SLOT_DESC_C_LO, SLOT_DESC_D_LO, SLOT_DESC_E_LO, SLOT_DESC_F_LO,
+    SLOT_EVENT1_HEAD, SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA,
+    SLOT_EVENT2_HEAD, SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND,
+    SLOT_INITIATOR, SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49,
+    SLOT_RAST_CULL_BITS, SLOT_VERTEX_COUNT, SLOT_VIEWPORT, SLOT_VIEWPORT_0, SLOT20_CULL_BACK,
+    SLOT20_CULL_FRONT, SLOT40_BLEND_ALL, SLOT40_BLEND_ENABLE, SLOT40_COMB_ADD, SLOT40_COMB_MASK,
+    SLOT40_FACTOR_MASK, SLOT40_FACTOR_ONE, SLOT40_FACTOR_ONE_MINUS_BIT, SLOT40_FACTOR_SRC_ALPHA,
+    SLOT40_FACTOR_ZERO, SLOT40_MASK_A, SLOT40_MASK_ALL, SLOT40_MASK_B, SLOT40_MASK_G,
+    SLOT40_MASK_R, STATE_SLOTS,
 };
 use crate::srd::{cb_srd, zbuf_srd};
 use crate::types::{
@@ -849,6 +850,95 @@ pub fn apply_rt_cb_srd(
         let srd = cb_srd(&rt[i], rb_swap_fix);
         s.slots[SLOT_CB_SRD_LO + 2 * i] = srd[0];
         s.slots[SLOT_CB_SRD_HI + 2 * i] = srd[1];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The clear path and the multidraw segmentation helpers. C:
+// `lg1xx_state_map.c:2240` to `:2301`.
+// ---------------------------------------------------------------------------
+
+/// Fill the draw state for the fullscreen clear path. C:
+/// `lg1xx_state_map.c:2240` `lg1xx_state_map_apply_clear`. The clear path
+/// re-inits the state, writes the initiator and vertex count with the clear
+/// fallbacks, then applies the descriptor table, the event VAs, the bound
+/// surface patches and the clear colour. The `cb_gates` parameter feeds
+/// `cb_surface`, and its `size_derive` field also drives the clear-path slot
+/// 23/39 rewrite, mirroring the C reading the same `LG1XX_SIZE_DERIVE` env
+/// value at both sites. The `clear_ia_bit22` parameter feeds `set_initiator`,
+/// mirroring the C `LG1XX_TEST_CLEAR_IA_BIT22` env read inside it.
+pub fn apply_clear(
+    s: &mut DrawState,
+    input: &MapInput,
+    cb_gates: CbSurfaceGates,
+    clear_ia_bit22: bool,
+) {
+    let x11 = (input.flags & MAP_X11) != 0;
+    let prim = if input.prim != 0 {
+        input.prim
+    } else {
+        PRIM_TRIANGLES
+    };
+    let num_attrs = if input.num_attrs != 0 {
+        input.num_attrs
+    } else {
+        1
+    };
+    let vertex_count = if input.vertex_count != 0 {
+        input.vertex_count
+    } else {
+        3
+    };
+
+    draw_state_init(s);
+    set_initiator(s, prim, num_attrs, 0, clear_ia_bit22);
+    set_vertex_count(s, vertex_count);
+
+    if input.arena_va != 0 {
+        apply_desc_table(s, input.arena_va, x11);
+    }
+    set_event_va(s, input.vs_va, input.fs_va);
+
+    if x11 {
+        if let Some(cbuf) = input.cbuf.as_ref() {
+            if cbuf.base_va != 0 {
+                set_x11_patches(s, cbuf.base_va);
+                cb_surface(s, cbuf, cb_gates);
+                if cb_gates.size_derive {
+                    s.slots[SLOT_VIEWPORT] = 0x0000_0000;
+                    s.slots[SLOT_CB_SIZE] = 0x0000_0001;
+                }
+            }
+        }
+    }
+
+    if input.vbo_srd_va != 0 {
+        set_va(s, SLOT_DESC_C_LO, input.vbo_srd_va);
+    }
+    if let Some(clear) = input.clear.as_ref() {
+        set_clear_color(s, clear);
+    }
+}
+
+/// Resolve the multidraw option to a bool. C: `lg1xx_state_map.c:2288`
+/// `lg1xx_multidraw_enabled`, which runs the single-source `lg1xx_env_truthy`
+/// parse (C `:47`): true when the option is non-empty and does not start with
+/// `0`. `None` mirrors the C NULL that `os_get_option` returns when unset.
+#[must_use]
+pub fn multidraw_enabled(opt: Option<&str>) -> bool {
+    opt.is_some_and(|v| !v.is_empty() && !v.starts_with('0'))
+}
+
+/// The number of draw segments. C: `lg1xx_state_map.c:2294`
+/// `lg1xx_draw_segment_count`. With the gate off, a single draw, or an
+/// invalid count the result is 1, so the caller takes the historical
+/// single-segment path byte for byte.
+#[must_use]
+pub fn draw_segment_count(num_draws: u32, enabled: bool) -> u32 {
+    if !enabled || num_draws <= 1 {
+        1
+    } else {
+        num_draws
     }
 }
 
@@ -2228,5 +2318,258 @@ mod tests {
         assert_eq!(s.slots[SLOT_CB_SRD_HI], 0xcafe_babe);
         assert_eq!(s.slots[SLOT_CB_SRD_LO + 2], 0x020d_0000);
         assert_eq!(s.slots[SLOT_CB_SRD_HI + 2], 0x00c6_0001);
+    }
+
+    /// `multidraw_enabled` mirrors the single-source `lg1xx_env_truthy` parse:
+    /// true when the option is non-empty and does not start with `0`. C:
+    /// `lg1xx_state_map.c:2288` `lg1xx_multidraw_enabled` and `:47`
+    /// `lg1xx_env_truthy`.
+    #[test]
+    fn multidraw_enabled_mirrors_the_env_truthy_parse() {
+        assert!(!multidraw_enabled(None));
+        assert!(!multidraw_enabled(Some("")));
+        assert!(!multidraw_enabled(Some("0")));
+        assert!(!multidraw_enabled(Some("00")));
+        assert!(!multidraw_enabled(Some("0x0")));
+        assert!(!multidraw_enabled(Some("0abc")));
+        assert!(multidraw_enabled(Some("1")));
+        assert!(multidraw_enabled(Some("2")));
+        assert!(multidraw_enabled(Some("abc")));
+    }
+
+    /// `draw_segment_count` returns 1 with the gate off, for a single draw, or
+    /// for an invalid count, so the caller takes the historical single-segment
+    /// path byte for byte. C: `lg1xx_state_map.c:2294`
+    /// `lg1xx_draw_segment_count`.
+    #[test]
+    fn draw_segment_count_falls_back_to_one() {
+        assert_eq!(draw_segment_count(0, true), 1);
+        assert_eq!(draw_segment_count(1, true), 1);
+        assert_eq!(draw_segment_count(5, true), 5);
+        assert_eq!(draw_segment_count(5, false), 1);
+        assert_eq!(draw_segment_count(0, false), 1);
+        assert_eq!(draw_segment_count(1, false), 1);
+    }
+
+    /// The clear path with every input set: the clear fallbacks (prim 0 to
+    /// TRIANGLES, `num_attrs` 0 to 1, `vertex_count` 0 to 3), the descriptor table
+    /// with the X11 offsets, the event VAs, the bound surface patches and
+    /// `cb_surface` with the shipped `size_derive` overwrite of slots 23 and 39,
+    /// the VBO SRD pointer and the clear colour. C: `lg1xx_state_map.c:2240`
+    /// `lg1xx_state_map_apply_clear`.
+    #[test]
+    fn apply_clear_clear_path_writes_the_defaults() {
+        let input = MapInput {
+            prim: 0,
+            num_attrs: 0,
+            vertex_count: 0,
+            flags: MAP_X11,
+            arena_va: 0x0000_1000_0000,
+            vs_va: 0x0000_2000_0000,
+            fs_va: 0x0000_3000_0000,
+            cbuf: Some(capture_cbuf()),
+            vbo_srd_va: 0x0000_4000_0000,
+            clear: Some(PipeClear {
+                r: 1.0,
+                g: 0.5,
+                b: 0.25,
+                a: 1.0,
+            }),
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        s.slots[SLOT_INITIATOR] = 0xdead_beef;
+        apply_clear(&mut s, &input, CbSurfaceGates::default(), false);
+
+        // The clear fallbacks: prim 0 becomes TRIANGLES (4), num_attrs 0
+        // becomes 1 and vertex_count 0 becomes 3, so the initiator is BIT30 |
+        // (4 << 8) with no attribute field (one attribute, no varying).
+        assert_eq!(s.slots[SLOT_INITIATOR], 0x4000_0400);
+        assert_eq!(s.slots[SLOT_VERTEX_COUNT], 3);
+
+        // The descriptor table with the X11 B, C and F offsets.
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO], 0x1000_0000);
+        assert_eq!(s.slots[SLOT_DESC_A_LO], 0x1000_0100);
+        assert_eq!(s.slots[SLOT_DESC_B_LO], 0x1000_2c00);
+        assert_eq!(s.slots[SLOT_DESC_F_LO], 0x1000_3400);
+
+        // The event VAs.
+        assert_eq!(s.slots[SLOT_EVENT1_VA_LO], 0x2000_0000);
+        assert_eq!(s.slots[SLOT_EVENT2_VA_LO], 0x3000_0000);
+
+        // The bound surface: the cb_surface SRD, the X11 slot 20 and blend
+        // base, and the derived slot 38 and slot 49.
+        assert_eq!(s.slots[SLOT_CB_SRD_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI], 0x00c6_0001);
+        assert_eq!(s.slots[SLOT_CB_BASE_LO], 0x3080_0000);
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL], 0x7800_0000);
+        assert_eq!(s.slots[SLOT_MISC38], 0x0100_0000);
+        assert_eq!(s.slots[SLOT_MISC49], 0x0100_0100);
+
+        // The shipped size_derive overwrite of the clear path: slot 23 is 0 and
+        // slot 39 is 1, replacing the cb_surface values 0x0400ffff and
+        // 0x00040000.
+        assert_eq!(s.slots[SLOT_VIEWPORT], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_CB_SIZE], 0x0000_0001);
+
+        // The VBO SRD pointer overrides the descriptor C offset at slot 84.
+        assert_eq!(s.slots[SLOT_DESC_C_LO], 0x4000_0000);
+        assert_eq!(s.slots[SLOT_DESC_C_LO + 1], 0x0000_0000);
+
+        // The clear colour overwrites the descriptor D and E VAs at slots
+        // 100..103.
+        assert_eq!(s.slots[SLOT_CLEAR_R], 0x3f80_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_G], 0x3f00_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_B], 0x3e80_0000);
+        assert_eq!(s.slots[SLOT_CLEAR_A], 0x3f80_0000);
+    }
+
+    /// Without the X11 flag the bound surface block is skipped even when a
+    /// cbuf is present: no x11 patches, no `cb_surface`, and slots 23 and 39 keep
+    /// the init values. The descriptor table and the event VAs still run. C:
+    /// `lg1xx_state_map.c:2259` the `if (x11 && ...)` gate.
+    #[test]
+    fn apply_clear_non_x11_skips_the_surface_block() {
+        let input = MapInput {
+            flags: 0,
+            arena_va: 0x0000_1000_0000,
+            vs_va: 0x0000_2000_0000,
+            cbuf: Some(capture_cbuf()),
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        apply_clear(&mut s, &input, CbSurfaceGates::default(), false);
+
+        // The init values survive: no cb_surface overwrite.
+        assert_eq!(s.slots[SLOT_VIEWPORT], CB_PITCH_FORMAT);
+        assert_eq!(s.slots[SLOT_CB_SIZE], CB_SIZE);
+        // The CB SRD slots stay zero, the init does not write them and there
+        // are no x11 patches.
+        assert_eq!(s.slots[SLOT_CB_SRD_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI], 0x0000_0000);
+        // The slot 20 keeps the init headless base.
+        assert_eq!(s.slots[SLOT_CB_BASE_LO], CB_BASE_VA);
+        // The descriptor table and the event VAs still run.
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO], 0x1000_0000);
+        assert_eq!(s.slots[SLOT_EVENT1_VA_LO], 0x2000_0000);
+    }
+
+    /// With the `size_derive` gate off the clear path keeps the `cb_surface` slot
+    /// 23 and slot 39 values instead of the 0 and 1 overwrite. C:
+    /// `lg1xx_state_map.c:2262` the `lg1xx_size_derive_enabled()` gate.
+    #[test]
+    fn apply_clear_size_derive_off_keeps_the_cb_surface_values() {
+        let input = MapInput {
+            flags: MAP_X11,
+            cbuf: Some(capture_cbuf()),
+            ..MapInput::default()
+        };
+        let gates = CbSurfaceGates {
+            size_derive: false,
+            ..CbSurfaceGates::default()
+        };
+        let mut s = DrawState::default();
+        apply_clear(&mut s, &input, gates, false);
+
+        // cb_surface wrote these and the size_derive overwrite did not run.
+        assert_eq!(s.slots[SLOT_VIEWPORT], 0x0400_ffff);
+        assert_eq!(s.slots[SLOT_CB_SIZE], 0x0004_0000);
+    }
+
+    /// The VBO SRD pointer is written after the descriptor table, so it
+    /// overrides the C-offset VA at slot 84, and a zero pointer leaves the
+    /// descriptor C offset in place. C: `lg1xx_state_map.c:2270` the
+    /// `if (in->vbo_srd_va)` write after `apply_desc_table`.
+    #[test]
+    fn apply_clear_vbo_srd_overrides_the_desc_table_c_offset() {
+        let input = MapInput {
+            flags: MAP_X11,
+            arena_va: 0x0000_1000_0000,
+            vbo_srd_va: 0x0000_4000_0000,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        apply_clear(&mut s, &input, CbSurfaceGates::default(), false);
+        // The desc table wrote slot 84 = arena + 0x2b00 = 0x10002b00, then the
+        // VBO SRD overrode it.
+        assert_eq!(s.slots[SLOT_DESC_C_LO], 0x4000_0000);
+        assert_eq!(s.slots[SLOT_DESC_C_LO + 1], 0x0000_0000);
+
+        // A zero vbo_srd_va leaves the desc-table C offset in place.
+        let mut s2 = DrawState::default();
+        let input2 = MapInput {
+            flags: MAP_X11,
+            arena_va: 0x0000_1000_0000,
+            vbo_srd_va: 0,
+            ..MapInput::default()
+        };
+        apply_clear(&mut s2, &input2, CbSurfaceGates::default(), false);
+        assert_eq!(s2.slots[SLOT_DESC_C_LO], 0x1000_2b00);
+    }
+
+    /// The `clear_ia_bit22` gate threads to `set_initiator`, but with the shipped
+    /// `INITIATOR_2ATTR` (0x01010000, bits 24 and 16, no bit 22) clearing bit 22
+    /// is a no-op, so the gate does not change the initiator and both arms
+    /// agree. The C inline comment "0x41400400 -> 0x41000400" at
+    /// `lg1xx_state.c:95` is stale. C: `lg1xx_state.c:85`
+    /// `lg1xx_draw_state_set_initiator`.
+    #[test]
+    fn apply_clear_clear_ia_bit22_is_a_noop_on_the_shipped_constants() {
+        let input = MapInput {
+            num_attrs: 2,
+            ..MapInput::default()
+        };
+        let mut s_off = DrawState::default();
+        apply_clear(&mut s_off, &input, CbSurfaceGates::default(), false);
+        let mut s_on = DrawState::default();
+        apply_clear(&mut s_on, &input, CbSurfaceGates::default(), true);
+        // prim 0 becomes TRIANGLES (4), two attributes set INITIATOR_2ATTR,
+        // and bit 22 is not set in it, so the gate changes nothing.
+        assert_eq!(s_off.slots[SLOT_INITIATOR], 0x4101_0400);
+        assert_eq!(s_on.slots[SLOT_INITIATOR], 0x4101_0400);
+    }
+
+    /// With the X11 flag set but a zero cbuf `base_va`, the bound surface block
+    /// is skipped: no x11 patches, no `cb_surface`, the CB SRD slots stay zero and
+    /// slot 20 keeps the init headless base. C: `lg1xx_state_map.c:2259` the
+    /// `in->cbuf->base_va` term of the gate.
+    #[test]
+    fn apply_clear_x11_zero_base_va_skips_the_surface_block() {
+        let input = MapInput {
+            flags: MAP_X11,
+            cbuf: Some(PipeFbCbuf::default()),
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        apply_clear(&mut s, &input, CbSurfaceGates::default(), false);
+        // The surface block is skipped, the CB SRD slots stay zero.
+        assert_eq!(s.slots[SLOT_CB_SRD_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI], 0x0000_0000);
+        // Slot 20 keeps the init headless base.
+        assert_eq!(s.slots[SLOT_CB_BASE_LO], CB_BASE_VA);
+        // Slot 23 and 39 keep the init values.
+        assert_eq!(s.slots[SLOT_VIEWPORT], CB_PITCH_FORMAT);
+        assert_eq!(s.slots[SLOT_CB_SIZE], CB_SIZE);
+    }
+
+    /// With a zero `arena_va` the descriptor table is skipped and the descriptor
+    /// slots stay at zero. C: `lg1xx_state_map.c:2254` the `if (in->arena_va)`
+    /// guard.
+    #[test]
+    fn apply_clear_zero_arena_va_skips_the_desc_table() {
+        let input = MapInput {
+            arena_va: 0,
+            ..MapInput::default()
+        };
+        let mut s = DrawState::default();
+        apply_clear(&mut s, &input, CbSurfaceGates::default(), false);
+        // The descriptor slots stay zero, apply_desc_table did not run.
+        assert_eq!(s.slots[SLOT_DESC_BASE_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_A_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_B_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_C_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_D_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_E_LO], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_DESC_F_LO], 0x0000_0000);
     }
 }

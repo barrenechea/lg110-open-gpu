@@ -398,6 +398,10 @@ pub const FACE_BACK: u32 = 2;
 /// Cull both faces, `LG1XX_FACE_FRONT_AND_BACK`. C: `lg1xx_state_map.h:98`.
 pub const FACE_FRONT_AND_BACK: u32 = 3;
 
+/// The `LG1XX_PRIM_TRIANGLES` primitive, the gallium `PIPE_PRIM_TRIANGLES`
+/// value, the clear-path initiator default. C: `lg1xx_state_map.h:83`.
+pub const PRIM_TRIANGLES: u32 = 4;
+
 /// The blend function ADD, the only captured comb. C: `lg1xx_state_map.h:112`.
 pub const BLEND_ADD: u32 = 0;
 
@@ -425,6 +429,11 @@ pub const COLORMASK_G: u32 = 0x2;
 pub const COLORMASK_B: u32 = 0x4;
 /// `LG1XX_COLORMASK_A`. C: `lg1xx_state_map.h:148`.
 pub const COLORMASK_A: u32 = 0x8;
+
+/// The `LG1XX_MAP_X11` flag, bit 0 of `MapInput::flags`, the display-context
+/// marker that selects the X11 descriptor offsets and the custom viewport
+/// override. C: `lg1xx_state_map.h:61`.
+pub const MAP_X11: u32 = 1u32 << 0;
 
 /// The slot 20 back-face cull bit, bit 8. C: `lg1xx_state.h:180`.
 pub const SLOT20_CULL_BACK: u32 = 1u32 << 8;
@@ -750,5 +759,14 @@ mod tests {
         assert_eq!(SLOT40_COMB_ADD, 0);
         assert_eq!(DB_CTRL_Z_ENABLE, 0x1);
         assert_eq!(DB_CTRL_Z_WRITE, 0x2);
+    }
+
+    /// The map flag and the prim default must match the C macros, so a
+    /// transcription error fails here at the definition site. C:
+    /// `lg1xx_state_map.h:61` and `:83`.
+    #[test]
+    fn map_flag_and_prim_match_the_c_macros() {
+        assert_eq!(MAP_X11, 1);
+        assert_eq!(PRIM_TRIANGLES, 4);
     }
 }
