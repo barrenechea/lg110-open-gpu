@@ -5,8 +5,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::{
-    Paths, cargo, cb_surface_difftest, detile_difftest, difftest, gen_isa, parity, run_command,
-    srd_difftest, tile_difftest, uapi_layout,
+    Paths, apply_difftest, cargo, cb_surface_difftest, detile_difftest, difftest, gen_isa, parity,
+    run_command, srd_difftest, tile_difftest, uapi_layout,
 };
 
 const PROFILE_EDITION: &str = "2024";
@@ -104,6 +104,7 @@ pub(crate) fn run(paths: &Paths) -> Result<(), Box<dyn Error>> {
     tile_difftest::run(paths)?;
     detile_difftest::run(paths)?;
     cb_surface_difftest::run(paths)?;
+    apply_difftest::run(paths)?;
     parity::run(paths)
 }
 

@@ -27,15 +27,18 @@ The Rust port of the LG110 stack lives here. The C code in the rest of the repos
 Run them on the build host from this directory:
 
 ```bash
-cargo xtask ci                 # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test, SRD differential test, tile differential test, detile differential test, fuzz crate fmt clippy and build, parity corpus
-cargo xtask uapi-layout        # check the Rust uAPI against both C copies of gsgpu_drm.h
-cargo xtask encoder-difftest   # compare the Rust lg1xx-isa family encoders against the C lg1xx_encoder.c, word for word, on the host
-cargo xtask srd-difftest       # compare the Rust SRD encoders against the C lg1xx_state_map.c SRD encoders, word for word, on the host
-cargo xtask tile-difftest      # compare the Rust tiling permutation family against the C lg1xx_state_map.c tiling functions, word for word, on the host
-cargo xtask detile-difftest    # compare the Rust detile buffer functions against the C lg1xx_state_map.c detile functions, return value and dst bytes, on the host
-cargo xtask parity-corpus      # compile the Rust and C++ compilers over the same serialized NIR blobs and compare the dwords and register counts
-cargo xtask corpus-capture     # regenerate rust/corpus/ blobs and manifest.json from the seed fixtures
-cargo xtask gen-isa            # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
+cargo xtask ci                  # fmt, clippy, tests, docs, profile toolchain tests and LoongArch checks, LoongArch clippy and tests under QEMU, gen-isa regeneration check, uapi-layout, encoder differential test, SRD differential test, tile differential test, detile differential test, CB surface differential test, apply differential test, fuzz crate fmt clippy and build, parity corpus
+cargo xtask uapi-layout         # check the Rust uAPI against both C copies of gsgpu_drm.h
+cargo xtask encoder-difftest    # compare the Rust lg1xx-isa family encoders against the C lg1xx_encoder.c, word for word, on the host
+cargo xtask srd-difftest        # compare the Rust SRD encoders against the C lg1xx_state_map.c SRD encoders, word for word, on the host
+cargo xtask tile-difftest       # compare the Rust tiling permutation family against the C lg1xx_state_map.c tiling functions, word for word, on the host
+cargo xtask detile-difftest     # compare the Rust detile buffer functions against the C lg1xx_state_map.c detile functions, return value and dst bytes, on the host
+cargo xtask cb-surface-difftest # compare the Rust cb_surface slot writer against the C lg1xx_state_map.c cb_surface, slot for slot, on the host
+cargo xtask apply-difftest      # compare the Rust apply slot writer against the C lg1xx_state_map.c apply, slot for slot, on the host
+cargo xtask parity-corpus       # compile the Rust and C++ compilers over the same serialized NIR blobs and compare the dwords and register counts
+cargo xtask corpus-capture      # regenerate rust/corpus/ blobs and manifest.json from the seed fixtures
+cargo xtask gen-isa             # regenerate the lg1xx-isa tables from truth/isa/instbits.tsv. Add --check to verify without writing
+cargo xtask gen-nir             # regenerate the checked-in NIR intrinsic metadata from the Mesa build tree. Add --check to verify without writing
 ```
 
 `ci` reads `cargo metadata`. Every crate must set `rust-version`. A crate whose `rust-version` differs from the workspace one is in a profile: `ci` tests it on that toolchain on the host and type-checks it on that toolchain for LoongArch, both with rustc warnings denied (`RUSTFLAGS=-D warnings`, which does not cover cargo's own warnings). It fails if it breaks a `mesa` profile rule (see Rules).
