@@ -12,8 +12,8 @@
 //! follow the C `(uint32_t)` casts through infallible `try_from` helpers,
 //! because the workspace denies `as` casts.
 //!
-//! `cb_surface` lands here first. `state_map_apply` and the remaining fans land
-//! with it (`RUST_PORT.md` 6.3). The `LG1XX_TRACE` fprintf arm of `cb_surface`
+//! `cb_surface` and `state_map_apply` land here. The remaining fans land with
+//! 14e and 14f (`RUST_PORT.md` 6.3). The `LG1XX_TRACE` fprintf arm of `cb_surface`
 //! (C `lg1xx_state_map.c:2179`) is deferred: the crate has no stderr sink, so
 //! the trace line has nowhere to go until a sink lands.
 
@@ -21,23 +21,23 @@ use crate::pitch::{next_pow2_16, pitch_uni_el};
 use crate::slots::{
     ARENA_DESC_OFF_A, ARENA_DESC_OFF_B_HL, ARENA_DESC_OFF_B_X11, ARENA_DESC_OFF_BASE,
     ARENA_DESC_OFF_C_HL, ARENA_DESC_OFF_C_X11, ARENA_DESC_OFF_D, ARENA_DESC_OFF_E,
-    ARENA_DESC_OFF_F_HL, ARENA_DESC_OFF_F_X11, BLEND_ADD, BLENDFACTOR_INV_SRC_ALPHA,
-    BLENDFACTOR_ONE, BLENDFACTOR_SRC_ALPHA, BLENDFACTOR_ZERO, CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE,
-    COLORMASK_A, COLORMASK_B, COLORMASK_G, COLORMASK_R, DB_CTRL_Z_ENABLE, DB_CTRL_Z_WRITE,
-    FACE_BACK, FACE_FRONT, FACE_NONE, INITIATOR_1ATTR_VARYING, INITIATOR_2ATTR, INITIATOR_BIT30,
-    INITIATOR_IA_BIT22, INITIATOR_PRIM_SHIFT, MAP_X11, PRIM_TRIANGLES, SLOT_CB_BASE_HI,
-    SLOT_CB_BASE_LO, SLOT_CB_BLEND_ALT32, SLOT_CB_BLEND_CTRL, SLOT_CB_SIZE, SLOT_CB_SLICE,
-    SLOT_CB_SRD_HI, SLOT_CB_SRD_LO, SLOT_CLEAR_A, SLOT_CLEAR_B, SLOT_CLEAR_G, SLOT_CLEAR_R,
-    SLOT_DB_CONTROL, SLOT_DB_DEPTH_VA_HI, SLOT_DB_DEPTH_VA_LO, SLOT_DESC_A_LO, SLOT_DESC_B_LO,
-    SLOT_DESC_BASE_LO, SLOT_DESC_C_LO, SLOT_DESC_D_LO, SLOT_DESC_E_LO, SLOT_DESC_F_LO,
-    SLOT_EVENT1_HEAD, SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA,
-    SLOT_EVENT2_HEAD, SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND,
-    SLOT_INITIATOR, SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49,
-    SLOT_RAST_CULL_BITS, SLOT_VERTEX_COUNT, SLOT_VIEWPORT, SLOT_VIEWPORT_0, SLOT20_CULL_BACK,
-    SLOT20_CULL_FRONT, SLOT40_BLEND_ALL, SLOT40_BLEND_ENABLE, SLOT40_COMB_ADD, SLOT40_COMB_MASK,
-    SLOT40_FACTOR_MASK, SLOT40_FACTOR_ONE, SLOT40_FACTOR_ONE_MINUS_BIT, SLOT40_FACTOR_SRC_ALPHA,
-    SLOT40_FACTOR_ZERO, SLOT40_MASK_A, SLOT40_MASK_ALL, SLOT40_MASK_B, SLOT40_MASK_G,
-    SLOT40_MASK_R, STATE_SLOTS,
+    ARENA_DESC_OFF_F_HL, ARENA_DESC_OFF_F_X11, ARENA_DESC_OFF_S45, BLEND_ADD,
+    BLENDFACTOR_INV_SRC_ALPHA, BLENDFACTOR_ONE, BLENDFACTOR_SRC_ALPHA, BLENDFACTOR_ZERO,
+    CB_BASE_VA, CB_PITCH_FORMAT, CB_SIZE, COLORMASK_A, COLORMASK_B, COLORMASK_G, COLORMASK_R,
+    DB_CTRL_Z_ENABLE, DB_CTRL_Z_WRITE, FACE_BACK, FACE_FRONT, FACE_NONE, INITIATOR_1ATTR_VARYING,
+    INITIATOR_2ATTR, INITIATOR_BIT30, INITIATOR_IA_BIT22, INITIATOR_PRIM_SHIFT, MAP_X11,
+    PRIM_TRIANGLES, SLOT_CB_BASE_HI, SLOT_CB_BASE_LO, SLOT_CB_BLEND_ALT32, SLOT_CB_BLEND_CTRL,
+    SLOT_CB_SIZE, SLOT_CB_SLICE, SLOT_CB_SRD_HI, SLOT_CB_SRD_LO, SLOT_CLEAR_A, SLOT_CLEAR_B,
+    SLOT_CLEAR_G, SLOT_CLEAR_R, SLOT_DB_CONTROL, SLOT_DB_DEPTH_VA_HI, SLOT_DB_DEPTH_VA_LO,
+    SLOT_DESC_A_LO, SLOT_DESC_B_LO, SLOT_DESC_BASE_LO, SLOT_DESC_C_LO, SLOT_DESC_D_LO,
+    SLOT_DESC_E_LO, SLOT_DESC_F_LO, SLOT_DESC_S45_LO, SLOT_DRAW1_CLEAR_A, SLOT_EVENT1_HEAD,
+    SLOT_EVENT1_PARAM, SLOT_EVENT1_VA_LO, SLOT_EVENT1_VALUE, SLOT_EVENT2_EXTRA, SLOT_EVENT2_HEAD,
+    SLOT_EVENT2_PARAM, SLOT_EVENT2_VA_LO, SLOT_EVENT2_VALUE, SLOT_GUARDBAND, SLOT_INITIATOR,
+    SLOT_MISC24, SLOT_MISC25, SLOT_MISC31, SLOT_MISC38, SLOT_MISC49, SLOT_RAST_CULL_BITS,
+    SLOT_VERTEX_COUNT, SLOT_VIEWPORT, SLOT_VIEWPORT_0, SLOT20_CULL_BACK, SLOT20_CULL_FRONT,
+    SLOT40_BLEND_ALL, SLOT40_BLEND_ENABLE, SLOT40_COMB_ADD, SLOT40_COMB_MASK, SLOT40_FACTOR_MASK,
+    SLOT40_FACTOR_ONE, SLOT40_FACTOR_ONE_MINUS_BIT, SLOT40_FACTOR_SRC_ALPHA, SLOT40_FACTOR_ZERO,
+    SLOT40_MASK_A, SLOT40_MASK_ALL, SLOT40_MASK_B, SLOT40_MASK_G, SLOT40_MASK_R, STATE_SLOTS,
 };
 use crate::srd::{cb_srd, zbuf_srd};
 use crate::types::{
@@ -204,7 +204,7 @@ pub fn cb_surface(s: &mut DrawState, cb: &PipeFbCbuf, gates: CbSurfaceGates) {
     // Slot 23, the inline surface pitch word. T-S23-CONST emits the closed
     // constant 0x0400ffff instead of the derived pitch<<16 | 0xffff.
     s.slots[SLOT_VIEWPORT] = if gates.s23_const {
-        0x0400_ffff
+        CB_PITCH_FORMAT
     } else {
         (pitch << 16) | 0xffff
     };
@@ -220,7 +220,7 @@ pub fn cb_surface(s: &mut DrawState, cb: &PipeFbCbuf, gates: CbSurfaceGates) {
         s.slots[SLOT_CB_BASE_HI] = sx << 16;
         s.slots[SLOT_CB_SLICE] = sy << 16;
         s.slots[SLOT_CB_BLEND_ALT32] = recip2_slot32(width, height);
-        s.slots[SLOT_CB_SIZE] = 0x0004_0000;
+        s.slots[SLOT_CB_SIZE] = CB_SIZE;
     }
 
     // T-STRIDE-TRUTH / T-PACK-HW-WH: slot 38 stride in elements, or the legacy height.
@@ -802,7 +802,7 @@ pub fn apply_blend(s: &mut DrawState, blend: &PipeBlend) {
 /// off by default. RT0 (slot 40) is written by `apply_blend`, so this writes
 /// indices 1..n-1 only. `n` clamps to `MAX_RT`. The caller gates on
 /// `num_rts > 1` as well.
-pub fn apply_rt_blend(s: &mut DrawState, blend: &PipeBlend, rt_blend_slots: bool) {
+fn apply_rt_blend(s: &mut DrawState, blend: &PipeBlend, rt_blend_slots: bool) {
     if !rt_blend_slots {
         return;
     }
@@ -831,7 +831,7 @@ pub fn apply_rt_blend(s: &mut DrawState, blend: &PipeBlend, rt_blend_slots: bool
 /// least `MAX_RT` entries, matching the C fixed `rt_cbuf[LG1XX_MAX_RT]` array
 /// at `lg1xx_context.c:3581`, so the `n` clamp to `MAX_RT` keeps `rt[i]` in
 /// bounds.
-pub fn apply_rt_cb_srd(
+fn apply_rt_cb_srd(
     s: &mut DrawState,
     rt: &[PipeFbCbuf],
     n: u32,
@@ -850,6 +850,438 @@ pub fn apply_rt_cb_srd(
         let srd = cb_srd(&rt[i], rb_swap_fix);
         s.slots[SLOT_CB_SRD_LO + 2 * i] = srd[0];
         s.slots[SLOT_CB_SRD_HI + 2 * i] = srd[1];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The draw-state map entry. C: `lg1xx_state_map.c:978`
+// `lg1xx_state_map_apply`.
+// ---------------------------------------------------------------------------
+
+/// The environment gates `apply` reads and the gates it threads to its
+/// callees. C: the `lg1xx_test_env`, `getenv` and `debug_get_bool_option`
+/// calls across `lg1xx_state_map.c:978` to `:1469`. The `size_derive` and
+/// `slot_parity` gates are not fields here: `apply` reads them from
+/// `cb_gates: CbSurfaceGates`, the same C env reads `cb_surface` consumes, so
+/// one owner holds each, and `rb_swap_fix` stays in `CbSurfaceGates` for
+/// `apply_rt_cb_srd`. Four truthy semantics stay distinct: the eight
+/// `lg1xx_env_truthy` gates (`slot86_reset`, `test_slot68_bit11`,
+/// `spi_input_map`, `slot96_from_attrs`, `slot32_legacy`,
+/// `present_linear_cb`, `slot21_22_legacy`, `test_ia_s45_arena`) and the
+/// three inline `getenv` gates of the same predicate (`fs_head_legacy`,
+/// `fs_head_raise_only`, `fs_head_from_carriers`) and the three threaded
+/// truthy gates (`clear_ia_bit22`, `rt_blend_slots`,
+/// `rt_cb_srd_slots`) and the two `attr_table` gates are non-empty and the
+/// first char is not `0`; `cb_offscreen_surf` is on unless the value is
+/// exactly `0` (C `:1331`); `cb_display_linear` carries whether the first
+/// char is `2` (C `:1336`); and `rt_num_bits` is `debug_get_bool_option`
+/// with the default on (C `:1465`). The value gates `test_s10` and
+/// `test_slot96_val` carry the parsed `u32` the C `strtoull` and `strtoul`
+/// return after the `(uint32_t)` cast (C `:1013` and `:1185`). The five
+/// threaded gates mirror the C gates the callees read inside `apply`:
+/// `clear_ia_bit22` in `set_initiator` (C `lg1xx_state.c:96`),
+/// `rt_blend_slots` in `apply_rt_blend` (C `:1696`), `rt_cb_srd_slots` in
+/// `apply_rt_cb_srd` (C `:1764`), and `attr_table_on` and
+/// `attr_table_retired` in `attr_table` (C `:918` and `:915`).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the eighteen bools mirror eighteen independent C env and threaded gates, each read in `apply` or in the callee it threads to, so they cannot collapse into one enum without losing the independent gating"
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ApplyGates {
+    /// T-SLOT86-RESET, the fixed contract write of slot 86. C:
+    /// `lg1xx_state_map.c:1003`.
+    pub slot86_reset: bool,
+    /// T-TEST-S10, the diagnostic slot 86 value. C: `:1011`. None mirrors the
+    /// C NULL or empty `s10v` that skips the write.
+    pub test_s10: Option<u32>,
+    /// The slot 68 bit 11 proxy gate. C: `:1029`.
+    pub test_slot68_bit11: bool,
+    /// GOV-0166/B, the SPI input map owns the eight slots. C: `:1062` and
+    /// `:1068`.
+    pub spi_input_map: bool,
+    /// A/B rollback of the whole FS head block. C: `:1111`.
+    pub fs_head_legacy: bool,
+    /// CR-A-011 posture, slot 92 raise-only. C: `:1112`.
+    pub fs_head_raise_only: bool,
+    /// CONSUMER DRAFT, slot 96 low half from the ADDR carrier. C: `:1142`.
+    pub fs_head_from_carriers: bool,
+    /// CR-A-006-L, slot 96 from the element count. C: `:1172`.
+    pub slot96_from_attrs: bool,
+    /// CR-A-006-K, the slot 96 value knob. C: `:1183`. None mirrors the C
+    /// NULL or empty `s96` that skips the write.
+    pub test_slot96_val: Option<u32>,
+    /// T-SLOT32-DERIVE legacy arm, slot 32 stays 0. C: `:1294`.
+    pub slot32_legacy: bool,
+    /// T-H10-S20, the offscreen slot 20 base. C: `:1329`. On unless the value
+    /// is exactly `0`.
+    pub cb_offscreen_surf: bool,
+    /// The display linear sibling of T-PRESENT-LINEAR-CB. C: `:1334`.
+    /// Some(true) is the first char `2` (0x20801000), Some(false) any other
+    /// non-empty value (0x30801000), None unset or empty.
+    pub cb_display_linear: Option<bool>,
+    /// T-PRESENT-LINEAR-CB, the present surface linear base. C: `:1341`.
+    pub present_linear_cb: bool,
+    /// T-SLOT21-22-DERIVE legacy arm, slots 21 and 22 stay 0x01000000. C:
+    /// `:1360`.
+    pub slot21_22_legacy: bool,
+    /// D2, the S45 arena pointer knob. C: `:1405`.
+    pub test_ia_s45_arena: bool,
+    /// T-RT-NUM-BITS, the slot 20 bits 18:16, default on. C: `:1465`.
+    pub rt_num_bits: bool,
+    /// D1, the clear-path initiator bit 22 knob threaded to `set_initiator`.
+    /// C: `lg1xx_state.c:96`.
+    pub clear_ia_bit22: bool,
+    /// GOV-0363, the per-RT blend slots knob threaded to `apply_rt_blend`.
+    /// C: `lg1xx_state_map.c:1696`.
+    pub rt_blend_slots: bool,
+    /// GOV-0364, the per-RT CB SRD slots knob threaded to `apply_rt_cb_srd`.
+    /// C: `:1764`.
+    pub rt_cb_srd_slots: bool,
+    /// S5, the attribute table gate threaded to `attr_table`. C: `:918`.
+    pub attr_table_on: bool,
+    /// T-ATTR-TABLE-RETIRED, the refuted writer gate threaded to
+    /// `attr_table`. C: `:915`.
+    pub attr_table_retired: bool,
+}
+
+impl Default for ApplyGates {
+    /// The C shipped default: every `lg1xx_test_env` gate off, the two value
+    /// gates unset, `cb_offscreen_surf` on (off only when the value is exactly
+    /// `0`), `cb_display_linear` unset and `rt_num_bits` on, matching a C
+    /// binary with no environment set. C: `lg1xx_state_map.c:1003` to `:1465`.
+    fn default() -> Self {
+        Self {
+            slot86_reset: false,
+            test_s10: None,
+            test_slot68_bit11: false,
+            spi_input_map: false,
+            fs_head_legacy: false,
+            fs_head_raise_only: false,
+            fs_head_from_carriers: false,
+            slot96_from_attrs: false,
+            test_slot96_val: None,
+            slot32_legacy: false,
+            cb_offscreen_surf: true,
+            cb_display_linear: None,
+            present_linear_cb: false,
+            slot21_22_legacy: false,
+            test_ia_s45_arena: false,
+            rt_num_bits: true,
+            clear_ia_bit22: false,
+            rt_blend_slots: false,
+            rt_cb_srd_slots: false,
+            attr_table_on: false,
+            attr_table_retired: false,
+        }
+    }
+}
+
+/// Fill the draw state for one geometry draw. C: `lg1xx_state_map.c:978`
+/// `lg1xx_state_map_apply`. The C reads its gates with `getenv`, which a
+/// `no_std` crate cannot do, so `gates` carries them and `cb_gates` carries
+/// the two `cb_surface` gates `apply` also reads (`size_derive`,
+/// `slot_parity`) plus the `rb_swap_fix` it threads to `apply_rt_cb_srd`. The
+/// body mirrors the C block for block in the C order: the fixed init, the
+/// slot 69 low half, the slot 86 reset and S10 diagnostics, the slot 68 VS
+/// head, the initiator and vertex count, the attribute table and SPI map, the
+/// textured quad block, the FS head derivation, the slot 96 gates, the
+/// vertex index window, the slot 69 and 93 code-length derivations, the
+/// descriptor table, the event VAs, the bound-surface block, the custom
+/// viewport, the VBO SRD, the constant buffers, the S45 arena knob, the
+/// dsa, rast, blend and per-RT writers and the `RT_NUM_BITS` slot 20 field. The
+/// C passes the raw `in->prim`, `in->num_attrs` and `in->textured` to
+/// `set_initiator` with no fallbacks, unlike `apply_clear`, and ORs
+/// `in->textured` into the `apply_desc_table` x11 argument (C `:1254`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "faithful port of the 492-line C apply, which is one block-for-block state map; splitting would break the C order the citations follow"
+)]
+pub fn apply(s: &mut DrawState, input: &MapInput, cb_gates: CbSurfaceGates, gates: ApplyGates) {
+    let x11 = (input.flags & MAP_X11) != 0;
+
+    // Fixed defaults first (§11.4). C: `lg1xx_state_map.c:986`.
+    draw_state_init(s);
+
+    // slot69 low half, the closed VS block byte0 and byte1. C: `:997`.
+    let vs_input_vgprs = if input.vs_input_vgprs != 0 {
+        input.vs_input_vgprs
+    } else {
+        4
+    };
+    let e1_param_lo = ((vs_input_vgprs & 0xff) << 8) | 0x01;
+
+    // T-SLOT86-RESET, the fixed contract write. C: `:1003`.
+    if gates.slot86_reset {
+        s.slots[SLOT_DRAW1_CLEAR_A] = 0;
+    }
+
+    // T-TEST-S10, the diagnostic slot 86 value, runs after the reset so it
+    // wins. C: `:1011`.
+    if let Some(v) = gates.test_s10 {
+        s.slots[SLOT_DRAW1_CLEAR_A] = v;
+    }
+
+    // slot68 event1 VS head, the byte1 and byte0 declarations. C: `:1025` to
+    // `:1044`.
+    if input.vs_vgpr_decl != 0 {
+        s.slots[SLOT_EVENT1_HEAD] =
+            (s.slots[SLOT_EVENT1_HEAD] & !0x0000_ff00) | ((input.vs_vgpr_decl & 0xff) << 8);
+    } else if input.num_attrs >= 2 || gates.test_slot68_bit11 {
+        s.slots[SLOT_EVENT1_HEAD] |= 0x0000_0800;
+    }
+    if input.vs_sgpr_decl != 0 {
+        s.slots[SLOT_EVENT1_HEAD] =
+            (s.slots[SLOT_EVENT1_HEAD] & !0x0000_00ff) | (input.vs_sgpr_decl & 0xff);
+    }
+
+    // Draw control, the raw initiator and vertex count, no fallbacks. C:
+    // `:1047` and `:1048`.
+    set_initiator(
+        s,
+        input.prim,
+        input.num_attrs,
+        input.textured,
+        gates.clear_ia_bit22,
+    );
+    set_vertex_count(s, input.vertex_count);
+
+    // slot 5 vertices_per_patch, 0 keeps the init default 3. C: `:1052`.
+    if input.vertices_per_patch != 0 {
+        s.slots[5] = input.vertices_per_patch;
+    }
+
+    // S5 attribute table, then the SPI map when its gate is on so the SPI map
+    // owns the eight slots. C: `:1062` to `:1069`.
+    if !gates.spi_input_map {
+        attr_table(s, input, gates.attr_table_on, gates.attr_table_retired);
+    }
+    if gates.spi_input_map {
+        spi_inputs(s, input);
+    }
+
+    // Textured quad block, the five hardcoded slots. C: `:1084` to `:1091`.
+    if input.textured != 0 {
+        let vc = if input.vertex_count != 0 {
+            input.vertex_count
+        } else {
+            6
+        };
+        s.slots[8] = vc - 1;
+        s.slots[SLOT_EVENT1_PARAM] = (0x0064 << 16) | e1_param_lo;
+        s.slots[SLOT_EVENT2_HEAD] = 0x0000_1820;
+        s.slots[SLOT_EVENT2_PARAM] = 0x00a4_0202;
+        s.slots[SLOT_EVENT2_EXTRA] = 0x0002_0002;
+    }
+
+    // FS head derivation, skipped wholesale under FS_HEAD_LEGACY. C: `:1110`
+    // to `:1151`.
+    if !gates.fs_head_legacy {
+        let mut h = s.slots[SLOT_EVENT2_HEAD];
+        if input.fs_vgpr_decl != 0 {
+            let b1 = input.fs_vgpr_decl & 0xff;
+            if !gates.fs_head_raise_only || b1 > ((h >> 8) & 0xff) {
+                h = (h & !0x0000_ff00) | (b1 << 8);
+            }
+        } else if input.fs_vgpr_floor != 0 {
+            h = (h & !0x0000_ff00) | ((input.fs_vgpr_floor & 0xff) << 8);
+        }
+        if input.fs_sgpr_decl != 0 {
+            let b0 = input.fs_sgpr_decl & 0xff;
+            if !gates.fs_head_raise_only || b0 > (h & 0xff) {
+                h = (h & !0x0000_00ff) | b0;
+            }
+        }
+        s.slots[SLOT_EVENT2_HEAD] = h;
+
+        // slot96 from the ADDR and ENA carriers. C: `:1141` to `:1149`.
+        let addr = if gates.fs_head_from_carriers && input.fs_input_addr != 0 {
+            input.fs_input_addr & 0xffff
+        } else {
+            input.fs_input_ena & 0xffff
+        };
+        if input.fs_input_ena != 0 || addr != 0 {
+            s.slots[SLOT_EVENT2_EXTRA] = addr | ((input.fs_input_ena & 0xffff) << 16);
+        }
+    }
+
+    // CR-A-006-L, slot 96 from the element count. C: `:1172`.
+    if gates.slot96_from_attrs {
+        s.slots[SLOT_EVENT2_EXTRA] = if input.num_attrs >= 2 {
+            0x0002_0002
+        } else {
+            0x0001_0001
+        };
+    }
+
+    // CR-A-006-K, the slot 96 value knob, runs last so it wins. C: `:1182`.
+    if let Some(v) = gates.test_slot96_val {
+        s.slots[SLOT_EVENT2_EXTRA] = v;
+    }
+
+    // Vertex index window, slots 6, 7 and 8. C: `:1199` to `:1203`.
+    if input.vertex_count != 0 {
+        s.slots[6] = input.start;
+        s.slots[7] = input.start;
+        s.slots[8] = input.start.wrapping_add(input.vertex_count).wrapping_sub(1);
+    }
+
+    // slot69 code-length derivation. C: `:1211`.
+    if input.vs_code_size != 0 {
+        s.slots[SLOT_EVENT1_PARAM] = (input.vs_code_size.wrapping_add(20) << 16) | e1_param_lo;
+    }
+
+    // slot93 code-length derivation, the byte1 falls back to 0x02 under
+    // FS_HEAD_LEGACY. C: `:1230` to `:1241`.
+    {
+        let fs_b1_src = if gates.fs_head_legacy {
+            0
+        } else {
+            input.fs_input_vgprs
+        };
+        if input.fs_code_size != 0 || fs_b1_src != 0 {
+            let fs_b1 = (if fs_b1_src != 0 { fs_b1_src } else { 0x02 }) & 0xff;
+            let hi = if input.fs_code_size != 0 {
+                input.fs_code_size.wrapping_add(20) << 16
+            } else {
+                s.slots[SLOT_EVENT2_PARAM] & 0xffff_0000
+            };
+            s.slots[SLOT_EVENT2_PARAM] = hi | (fs_b1 << 8) | 0x02;
+        }
+    }
+
+    // Descriptor-table VAs, the textured draw forces the X11 offsets. C:
+    // `:1253`.
+    if input.arena_va != 0 {
+        apply_desc_table(s, input.arena_va, x11 || input.textured != 0);
+    }
+
+    // Shader program VAs. C: `:1257`.
+    set_event_va(s, input.vs_va, input.fs_va);
+
+    // CB render surface block, the bound surface patches and derivations.
+    // C: `:1273` to `:1372`.
+    if let Some(cbuf) = input.cbuf.as_ref() {
+        if cbuf.base_va != 0 {
+            set_x11_patches(s, cbuf.base_va);
+            cb_surface(s, cbuf, cb_gates);
+
+            // T-SIZE-DERIVE, the closed geometry constants. C: `:1281`.
+            if cb_gates.size_derive {
+                s.slots[SLOT_VIEWPORT] = CB_PITCH_FORMAT;
+                s.slots[SLOT_CB_SIZE] = CB_SIZE;
+            }
+
+            // T-SLOT32-DERIVE, the viewport precision pack. C: `:1292`.
+            if !cb_gates.slot_parity {
+                s.slots[SLOT_CB_BLEND_ALT32] = if gates.slot32_legacy {
+                    0
+                } else {
+                    recip2_slot32(cbuf.width, cbuf.height)
+                };
+            }
+
+            // T-FBP, the slot 20 surface base, keeping the cull bits. C:
+            // `:1316` to `:1345`.
+            {
+                let keep = s.slots[SLOT_RAST_CULL_BITS] & (SLOT20_CULL_BACK | SLOT20_CULL_FRONT);
+                let mut base = 0u32;
+                if cbuf.is_offscreen != 0 && gates.cb_offscreen_surf {
+                    base = 0x2080_1000;
+                }
+                if cbuf.is_offscreen == 0 {
+                    if let Some(linear2) = gates.cb_display_linear {
+                        base = if linear2 { 0x2080_1000 } else { 0x3080_1000 };
+                    }
+                    if gates.present_linear_cb {
+                        base = 0x3080_1000;
+                    }
+                }
+                if base != 0 {
+                    s.slots[SLOT_RAST_CULL_BITS] = base | keep;
+                }
+            }
+
+            // T-SLOT21-22-DERIVE, the scissor rectangle from the bound
+            // surface. C: `:1359` to `:1371`.
+            if input.textured != 0 && !cb_gates.slot_parity {
+                if gates.slot21_22_legacy {
+                    s.slots[SLOT_CB_BASE_HI] = 0x0100_0000;
+                    s.slots[SLOT_CB_SLICE] = 0x0100_0000;
+                } else {
+                    let mut sx = if cbuf.width != 0 { cbuf.width } else { 0x100 };
+                    let mut sy = if cbuf.height != 0 { cbuf.height } else { 0x100 };
+                    if sx > 0x4000 {
+                        sx = 0x4000;
+                    }
+                    if sy > 0x4000 {
+                        sy = 0x4000;
+                    }
+                    s.slots[SLOT_CB_BASE_HI] = sx << 16;
+                    s.slots[SLOT_CB_SLICE] = sy << 16;
+                }
+            }
+        }
+    }
+
+    // Custom viewport override, X11 only. C: `:1375` to `:1380`.
+    if let Some(vp) = input.viewport.as_ref() {
+        if x11 {
+            let floats = viewport_floats(vp);
+            s.slots[SLOT_VIEWPORT_0..(4 + SLOT_VIEWPORT_0)].copy_from_slice(&floats);
+        }
+    }
+
+    // VBO SRD pointer, slot 84. C: `:1385`.
+    if input.vbo_srd_va != 0 {
+        set_va(s, SLOT_DESC_C_LO, input.vbo_srd_va);
+    }
+
+    // Constant buffers to the user-data SGPR slots. C: `:1390` to `:1395`.
+    for c in input.consts.iter().flatten() {
+        if c.base_va != 0 {
+            set_user_data(s, c.shader, c.start_slot, c.base_va);
+        }
+    }
+
+    // D2, the S45 arena pointer, after consts so set_user_data cannot
+    // overwrite it. C: `:1405`.
+    if input.arena_va != 0 && input.num_attrs >= 2 && gates.test_ia_s45_arena {
+        set_va(
+            s,
+            SLOT_DESC_S45_LO,
+            input.arena_va.wrapping_add(u64::from(ARENA_DESC_OFF_S45)),
+        );
+    }
+
+    // depth-stencil, rasterizer and blend wiring. C: `:1420` to `:1432`.
+    if let Some(dsa) = input.dsa.as_ref() {
+        apply_dsa(s, dsa, input.zbuf.as_ref());
+    }
+    if let Some(rast) = input.rast.as_ref() {
+        apply_rast(s, rast);
+    }
+    if let Some(blend) = input.blend.as_ref() {
+        apply_blend(s, blend);
+        if blend.num_rts > 1 {
+            apply_rt_blend(s, blend, gates.rt_blend_slots);
+        }
+    }
+    if let Some(rt) = input.rt_cbufs.as_ref() {
+        if input.rt_num > 1 {
+            apply_rt_cb_srd(
+                s,
+                rt,
+                input.rt_num,
+                gates.rt_cb_srd_slots,
+                cb_gates.rb_swap_fix,
+            );
+        }
+    }
+
+    // T-RT-NUM-BITS, slot 20[18:16], written on every draw. C: `:1465`.
+    if gates.rt_num_bits && input.rt_num != 0 {
+        s.slots[SLOT_RAST_CULL_BITS] |= ((input.rt_num - 1) & 7) << 16;
     }
 }
 
@@ -946,20 +1378,12 @@ pub fn draw_segment_count(num_draws: u32, enabled: bool) -> u32 {
 mod tests {
     use super::*;
     use crate::slots::{BLENDFACTOR_DST_ALPHA, FACE_FRONT_AND_BACK};
-    use crate::types::FsInput;
+    use crate::types::{FsInput, PipeConst};
 
     /// The capture 256x256 BGRA8 cbuf, base 0x1020d0000, on-screen. The CB
     /// capture anchor is `{0x020d0000, 0x00c60001}` with `base_hi` 1.
     fn capture_cbuf() -> PipeFbCbuf {
-        PipeFbCbuf {
-            base_va: 0x0001_020d_0000,
-            width: 256,
-            height: 256,
-            pitch: 0x400,
-            srd_format: 0x00c6_0000,
-            size: 0x40000,
-            is_offscreen: 0,
-        }
+        bound_cbuf(256, 256, 0x400, 0x40000, 0)
     }
 
     /// The slot array `cb_surface` writes with the C shipped default gates on
@@ -2571,5 +2995,1091 @@ mod tests {
         assert_eq!(s.slots[SLOT_DESC_D_LO], 0x0000_0000);
         assert_eq!(s.slots[SLOT_DESC_E_LO], 0x0000_0000);
         assert_eq!(s.slots[SLOT_DESC_F_LO], 0x0000_0000);
+    }
+
+    /// A minimal geometry draw input: a non-textured 3-vertex triangle with no
+    /// bound surface, no arena, no shaders and no state pointers. Every apply
+    /// test starts from this and overrides the field it exercises.
+    fn apply_test_input() -> MapInput {
+        MapInput {
+            prim: PRIM_TRIANGLES,
+            num_attrs: 1,
+            vertex_count: 3,
+            ..MapInput::default()
+        }
+    }
+
+    /// A bound render surface with the given geometry, the capture base VA and
+    /// the BGRA8 slot51 format.
+    fn bound_cbuf(width: u32, height: u32, pitch: u32, size: u32, is_offscreen: u32) -> PipeFbCbuf {
+        PipeFbCbuf {
+            base_va: 0x0001_020d_0000,
+            width,
+            height,
+            pitch,
+            srd_format: 0x00c6_0000,
+            size,
+            is_offscreen,
+        }
+    }
+
+    /// The default path with a minimal geometry input leaves the init state
+    /// unchanged: every block that writes rewrites its slot to the value the
+    /// init already holds, and the two default-on gates `cb_offscreen_surf` and
+    /// `rt_num_bits` find no surface and no render target. C:
+    /// `lg1xx_state_map.c:978` the whole function.
+    #[test]
+    fn apply_default_path_leaves_the_init_state() {
+        let input = apply_test_input();
+        let mut got = DrawState::default();
+        apply(
+            &mut got,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        let mut want = DrawState::default();
+        draw_state_init(&mut want);
+        assert_eq!(got, want);
+    }
+
+    /// The initiator and vertex count write the raw prim and count. C:
+    /// `lg1xx_state_map.c:1047` and `:1048`.
+    #[test]
+    fn apply_writes_the_initiator_and_vertex_count() {
+        let input = apply_test_input();
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(
+            s.slots[SLOT_INITIATOR],
+            INITIATOR_BIT30 | (PRIM_TRIANGLES << INITIATOR_PRIM_SHIFT)
+        );
+        assert_eq!(s.slots[SLOT_VERTEX_COUNT], 3);
+    }
+
+    /// Apply writes the closed slot 5 `vertices_per_patch` when it is nonzero,
+    /// and a zero keeps the init default 3. C: `lg1xx_state_map.c:1052` to `:1053`.
+    #[test]
+    fn apply_writes_vertices_per_patch_when_nonzero() {
+        let input = MapInput {
+            vertices_per_patch: 6,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[5], 6);
+    }
+
+    /// Apply passes the raw prim and vertex count with no fallbacks, so prim 0
+    /// gives the bare initiator word and a zero count stays zero. C:
+    /// `lg1xx_state_map.c:1047` and `:1048`.
+    #[test]
+    fn apply_passes_the_raw_initiator_and_count_without_fallbacks() {
+        let input = MapInput {
+            prim: 0,
+            vertex_count: 0,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_INITIATOR], INITIATOR_BIT30);
+        assert_eq!(s.slots[SLOT_VERTEX_COUNT], 0);
+    }
+
+    /// The textured flag threads into the initiator varying arm. C:
+    /// `lg1xx_state_map.c:1047` passes `in->textured` as the varying argument
+    /// to `lg1xx_draw_state_set_initiator` (`lg1xx_state.c:99`), so a
+    /// `textured: 1` draw with one attribute sets `INITIATOR_1ATTR_VARYING`.
+    #[test]
+    fn apply_threads_textured_into_the_initiator_varying_arm() {
+        let input = MapInput {
+            textured: 1,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(
+            s.slots[SLOT_INITIATOR],
+            INITIATOR_BIT30 | INITIATOR_1ATTR_VARYING | (PRIM_TRIANGLES << INITIATOR_PRIM_SHIFT)
+        );
+    }
+
+    /// Two attributes set the 2attr field, and the clear bit 22 gate is a
+    /// no-op on the shipped 2attr constant, so both arms give the same word.
+    /// C: `lg1xx_state_map.c:1047` and `lg1xx_state.c:96`.
+    #[test]
+    fn apply_two_attributes_set_the_2attr_field() {
+        let input = MapInput {
+            num_attrs: 2,
+            ..apply_test_input()
+        };
+        let want = INITIATOR_BIT30 | (PRIM_TRIANGLES << INITIATOR_PRIM_SHIFT) | INITIATOR_2ATTR;
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_INITIATOR], want);
+
+        let gates = ApplyGates {
+            clear_ia_bit22: true,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_INITIATOR], want);
+    }
+
+    /// The slot 86 reset is a no-op on the zeroed init, and the S10 diagnostic
+    /// runs after it so it wins. C: `lg1xx_state_map.c:1003` and `:1011`.
+    #[test]
+    fn apply_slot86_reset_is_a_noop_and_test_s10_wins() {
+        let input = apply_test_input();
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_DRAW1_CLEAR_A], 0x0000_0000);
+
+        let gates = ApplyGates {
+            slot86_reset: true,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_DRAW1_CLEAR_A], 0x0000_0000);
+
+        let gates = ApplyGates {
+            slot86_reset: true,
+            test_s10: Some(0x3f80_0000),
+            ..ApplyGates::default()
+        };
+        let mut s3 = DrawState::default();
+        apply(&mut s3, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s3.slots[SLOT_DRAW1_CLEAR_A], 0x3f80_0000);
+    }
+
+    /// The slot 68 VS head tracks the declarations: the vgpr decl writes byte
+    /// 1, the sgpr decl writes byte 0, and the bit 11 proxy raises bit 11 for
+    /// two or more attributes or the gate. C: `lg1xx_state_map.c:1025` to
+    /// `:1044`.
+    #[test]
+    fn apply_slot68_tracks_the_vs_declarations() {
+        let input = MapInput {
+            vs_vgpr_decl: 9,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_EVENT1_HEAD], 0x0000_0910);
+
+        let input = MapInput {
+            num_attrs: 2,
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s2.slots[SLOT_EVENT1_HEAD], 0x0000_0c10);
+
+        let gates = ApplyGates {
+            test_slot68_bit11: true,
+            ..ApplyGates::default()
+        };
+        let mut s3 = DrawState::default();
+        apply(
+            &mut s3,
+            &apply_test_input(),
+            CbSurfaceGates::default(),
+            gates,
+        );
+        assert_eq!(s3.slots[SLOT_EVENT1_HEAD], 0x0000_0c10);
+
+        let input = MapInput {
+            vs_sgpr_decl: 20,
+            ..apply_test_input()
+        };
+        let mut s4 = DrawState::default();
+        apply(
+            &mut s4,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s4.slots[SLOT_EVENT1_HEAD], 0x0000_0414);
+    }
+
+    /// The textured quad block writes the five hardcoded slots. C:
+    /// `lg1xx_state_map.c:1084` to `:1091`. With `vertex_count` zero the block
+    /// falls back to 6 and the vertex window below skips its slot 8 write, so
+    /// the slot 8 assertion sees the block's own value.
+    #[test]
+    fn apply_textured_block_writes_the_quad_slots() {
+        let input = MapInput {
+            textured: 1,
+            vertex_count: 0,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[8], 5);
+        assert_eq!(s.slots[SLOT_EVENT1_PARAM], 0x0064_0401);
+        assert_eq!(s.slots[SLOT_EVENT2_HEAD], 0x0000_1820);
+        assert_eq!(s.slots[SLOT_EVENT2_PARAM], 0x00a4_0202);
+        assert_eq!(s.slots[SLOT_EVENT2_EXTRA], 0x0002_0002);
+    }
+
+    /// The FS head derivation writes the decl bytes into slot 92. C:
+    /// `lg1xx_state_map.c:1118` to `:1134`.
+    #[test]
+    fn apply_fs_head_derivation_writes_the_decl_bytes() {
+        let input = MapInput {
+            fs_vgpr_decl: 5,
+            fs_sgpr_decl: 20,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // init 0x1810, the vgpr write zeroes bits 8 to 15 so byte1 5 gives
+        // 0x0510, then the sgpr write gives byte0 20 and 0x0514.
+        assert_eq!(s.slots[SLOT_EVENT2_HEAD], 0x0000_0514);
+    }
+
+    /// With `fs_vgpr_decl` zero and `fs_vgpr_floor` set, the GOV-0154 floor arm
+    /// writes the ceiling into slot 92 byte 1, the oracle and FS BIN path. C:
+    /// `lg1xx_state_map.c:1122` to `:1127`.
+    #[test]
+    fn apply_writes_the_vgpr_floor_ceiling() {
+        let input = MapInput {
+            fs_vgpr_floor: 0x40,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // init 0x1810, the floor arm zeroes bits 8 to 15 so byte1 0x40 gives
+        // 0x4010.
+        assert_eq!(s.slots[SLOT_EVENT2_HEAD], 0x0000_4010);
+    }
+
+    /// The raise-only gate writes a decl byte only when it exceeds the current
+    /// byte. C: `lg1xx_state_map.c:1120` and `:1131`.
+    #[test]
+    fn apply_fs_head_raise_only_raises_only() {
+        let input = MapInput {
+            fs_vgpr_decl: 5,
+            fs_sgpr_decl: 20,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            fs_head_raise_only: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        // byte1 5 is not above the init 0x18 so it stays, byte0 20 is above
+        // the init 0x10 so it writes: 0x1810 becomes 0x1814.
+        assert_eq!(s.slots[SLOT_EVENT2_HEAD], 0x0000_1814);
+    }
+
+    /// The legacy gate bypasses the whole FS head block, so slot 92 and the
+    /// carrier slot 96 keep their init values. C: `lg1xx_state_map.c:1114`.
+    #[test]
+    fn apply_fs_head_legacy_bypasses_the_block() {
+        let input = MapInput {
+            fs_vgpr_decl: 5,
+            fs_sgpr_decl: 20,
+            fs_input_ena: 0x1234,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            fs_head_legacy: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_EVENT2_HEAD], 0x0000_1810);
+        assert_eq!(s.slots[SLOT_EVENT2_EXTRA], 0x0001_0001);
+    }
+
+    /// The carrier gate takes the slot 96 low half from the ADDR field, and
+    /// without it the low half comes from ENA. C: `lg1xx_state_map.c:1143`.
+    #[test]
+    fn apply_slot96_carriers_use_addr_when_the_gate_is_on() {
+        let input = MapInput {
+            fs_input_ena: 0x0001,
+            fs_input_addr: 0x0002,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            fs_head_from_carriers: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_EVENT2_EXTRA], 0x0001_0002);
+
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s2.slots[SLOT_EVENT2_EXTRA], 0x0001_0001);
+    }
+
+    /// The element-count gate writes slot 96 from the attribute count, and the
+    /// value knob runs after it so it wins. C: `lg1xx_state_map.c:1172` and
+    /// `:1182`.
+    #[test]
+    fn apply_slot96_from_attrs_and_test_slot96_val() {
+        let input = MapInput {
+            num_attrs: 2,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            slot96_from_attrs: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_EVENT2_EXTRA], 0x0002_0002);
+
+        let input = MapInput {
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_EVENT2_EXTRA], 0x0001_0001);
+
+        let gates = ApplyGates {
+            slot96_from_attrs: true,
+            test_slot96_val: Some(0x0003_0003),
+            ..ApplyGates::default()
+        };
+        let mut s3 = DrawState::default();
+        apply(&mut s3, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s3.slots[SLOT_EVENT2_EXTRA], 0x0003_0003);
+    }
+
+    /// The vertex index window writes start to slots 6 and 7 and start plus
+    /// count minus one to slot 8. C: `lg1xx_state_map.c:1199` to `:1203`.
+    #[test]
+    fn apply_vertex_index_window_derives_slots_6_7_8() {
+        let input = MapInput {
+            vertex_count: 6,
+            start: 3,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[6], 3);
+        assert_eq!(s.slots[7], 3);
+        assert_eq!(s.slots[8], 8);
+    }
+
+    /// The code-length derivations write the plus-20 field into slots 69 and
+    /// 93. C: `lg1xx_state_map.c:1211` and `:1230`.
+    #[test]
+    fn apply_code_length_derivations_write_slots_69_and_93() {
+        let input = MapInput {
+            vs_code_size: 80,
+            fs_code_size: 160,
+            fs_input_vgprs: 4,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // (80 + 20) << 16 | 0x401.
+        assert_eq!(s.slots[SLOT_EVENT1_PARAM], 0x0064_0401);
+        // (160 + 20) << 16 | 4 << 8 | 2.
+        assert_eq!(s.slots[SLOT_EVENT2_PARAM], 0x00b4_0402);
+    }
+
+    /// Under the legacy gate the slot 93 byte1 source is zero, so with no code
+    /// size the block does not run and slot 93 keeps its init value. C:
+    /// `lg1xx_state_map.c:1232`.
+    #[test]
+    fn apply_slot93_legacy_falls_back_to_the_constant() {
+        let input = MapInput {
+            fs_input_vgprs: 4,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            fs_head_legacy: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_EVENT2_PARAM], 0x003c_0202);
+    }
+
+    /// Without a code size but with the FS input vgpr count, the slot 93 block
+    /// runs and writes byte 1 over the init high half. C:
+    /// `lg1xx_state_map.c:1234`.
+    #[test]
+    fn apply_slot93_fs_input_vgprs_writes_byte1() {
+        let input = MapInput {
+            fs_input_vgprs: 4,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // The init high half 0x003c0000, byte1 4, byte0 2.
+        assert_eq!(s.slots[SLOT_EVENT2_PARAM], 0x003c_0402);
+    }
+
+    /// The size derive overwrite writes the closed geometry constants to slots
+    /// 23 and 39, overriding the surface-derived values. C:
+    /// `lg1xx_state_map.c:1281`.
+    #[test]
+    fn apply_size_derive_overwrites_slot23_and_39() {
+        let input = MapInput {
+            cbuf: Some(bound_cbuf(512, 256, 0x800, 0x80000, 0)),
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_VIEWPORT], 0x0400_ffff);
+        assert_eq!(s.slots[SLOT_CB_SIZE], 0x0004_0000);
+
+        let cb_gates = CbSurfaceGates {
+            size_derive: false,
+            ..CbSurfaceGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, cb_gates, ApplyGates::default());
+        // The surface pitch and size stay.
+        assert_eq!(s2.slots[SLOT_VIEWPORT], 0x0800_ffff);
+        assert_eq!(s2.slots[SLOT_CB_SIZE], 0x0008_0000);
+    }
+
+    /// The slot 32 derive writes the viewport precision pack, and the legacy
+    /// gate keeps it zero. C: `lg1xx_state_map.c:1292`.
+    #[test]
+    fn apply_slot32_derive_and_legacy() {
+        let input = MapInput {
+            cbuf: Some(bound_cbuf(800, 600, 0x800, 0x80000, 0)),
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_CB_BLEND_ALT32], 0x029d_07ae);
+
+        let gates = ApplyGates {
+            slot32_legacy: true,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_CB_BLEND_ALT32], 0x0000_0000);
+    }
+
+    /// The T-FBP block replaces the slot 20 base for an offscreen surface and
+    /// for the display linear gates, keeping the cull bits. C:
+    /// `lg1xx_state_map.c:1316` to `:1345`.
+    #[test]
+    fn apply_t_fbp_sets_the_surface_bases() {
+        let offscreen = MapInput {
+            cbuf: Some(bound_cbuf(256, 256, 0x400, 0x40000, 1)),
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &offscreen,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_RAST_CULL_BITS], 0x2080_1000);
+
+        let gates = ApplyGates {
+            cb_offscreen_surf: false,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &offscreen, CbSurfaceGates::default(), gates);
+        // The gate off keeps the X11 base.
+        assert_eq!(s2.slots[SLOT_RAST_CULL_BITS], 0x3080_0000);
+
+        let onscreen = MapInput {
+            cbuf: Some(bound_cbuf(256, 256, 0x400, 0x40000, 0)),
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            cb_display_linear: Some(false),
+            ..ApplyGates::default()
+        };
+        let mut s3 = DrawState::default();
+        apply(&mut s3, &onscreen, CbSurfaceGates::default(), gates);
+        assert_eq!(s3.slots[SLOT_RAST_CULL_BITS], 0x3080_1000);
+
+        let gates = ApplyGates {
+            cb_display_linear: Some(true),
+            ..ApplyGates::default()
+        };
+        let mut s4 = DrawState::default();
+        apply(&mut s4, &onscreen, CbSurfaceGates::default(), gates);
+        assert_eq!(s4.slots[SLOT_RAST_CULL_BITS], 0x2080_1000);
+
+        let gates = ApplyGates {
+            present_linear_cb: true,
+            ..ApplyGates::default()
+        };
+        let mut s5 = DrawState::default();
+        apply(&mut s5, &onscreen, CbSurfaceGates::default(), gates);
+        assert_eq!(s5.slots[SLOT_RAST_CULL_BITS], 0x3080_1000);
+    }
+
+    /// The slot 21 and 22 derive writes the scissor rectangle from the bound
+    /// surface for a textured draw, clamped to 0x4000, and the legacy gate
+    /// keeps the old constant. C: `lg1xx_state_map.c:1359` to `:1371`.
+    #[test]
+    fn apply_slot21_22_derive_and_legacy() {
+        let input = MapInput {
+            textured: 1,
+            cbuf: Some(bound_cbuf(512, 256, 0x800, 0x80000, 0)),
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_CB_BASE_HI], 0x0200_0000);
+        assert_eq!(s.slots[SLOT_CB_SLICE], 0x0100_0000);
+
+        let gates = ApplyGates {
+            slot21_22_legacy: true,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_CB_BASE_HI], 0x0100_0000);
+        assert_eq!(s2.slots[SLOT_CB_SLICE], 0x0100_0000);
+
+        let clamp = MapInput {
+            textured: 1,
+            cbuf: Some(bound_cbuf(0x8000, 0x8000, 0x800, 0x80000, 0)),
+            ..apply_test_input()
+        };
+        let mut s3 = DrawState::default();
+        apply(
+            &mut s3,
+            &clamp,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s3.slots[SLOT_CB_BASE_HI], 0x4000_0000);
+        assert_eq!(s3.slots[SLOT_CB_SLICE], 0x4000_0000);
+    }
+
+    /// The custom viewport override writes the four transform floats to slots
+    /// 116 to 119, only in X11. C: `lg1xx_state_map.c:1375` to `:1380`.
+    #[test]
+    fn apply_custom_viewport_writes_slots_116_to_119_in_x11() {
+        let vp = PipeViewport {
+            translate: [4.0, 5.0, 0.0],
+            scale: [2.0, 3.0, 1.0],
+        };
+        let input = MapInput {
+            viewport: Some(vp),
+            flags: MAP_X11,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_VIEWPORT_0], f32_bits(4.0));
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 1], f32_bits(6.0));
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 2], f32_bits(4.0));
+        assert_eq!(s.slots[SLOT_VIEWPORT_0 + 3], f32_bits(5.0));
+
+        let input = MapInput {
+            viewport: Some(vp),
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // Without the X11 flag the override is skipped and the slots stay zero.
+        assert_eq!(s2.slots[SLOT_VIEWPORT_0], 0x0000_0000);
+        assert_eq!(s2.slots[SLOT_VIEWPORT_0 + 3], 0x0000_0000);
+    }
+
+    /// The VBO SRD pointer writes slot 84, the constant buffers write the
+    /// user-data SGPR slots, and the S45 arena knob writes slot 80 after the
+    /// constants so it wins. C: `lg1xx_state_map.c:1385`, `:1390` and `:1405`.
+    #[test]
+    fn apply_vbo_srd_consts_and_ia_s45() {
+        let input = MapInput {
+            vbo_srd_va: 0xabc0_0000,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_DESC_C_LO], 0xabc0_0000);
+        assert_eq!(s.slots[SLOT_DESC_C_LO + 1], 0x0000_0000);
+
+        let input = MapInput {
+            consts: [
+                Some(PipeConst {
+                    base_va: 0x1110_0000,
+                    shader: 0,
+                    start_slot: 4,
+                    ..PipeConst::default()
+                }),
+                Some(PipeConst {
+                    base_va: 0x2220_0000,
+                    shader: 1,
+                    start_slot: 2,
+                    ..PipeConst::default()
+                }),
+            ],
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // VS user data at slot 76 + 4 = 80.
+        assert_eq!(s2.slots[SLOT_DESC_BASE_LO + 4], 0x1110_0000);
+        assert_eq!(s2.slots[SLOT_DESC_BASE_LO + 5], 0x0000_0000);
+        // FS user data at slot 100 + 2 = 102.
+        assert_eq!(s2.slots[SLOT_DESC_D_LO + 2], 0x2220_0000);
+        assert_eq!(s2.slots[SLOT_DESC_D_LO + 3], 0x0000_0000);
+
+        let input = MapInput {
+            arena_va: 0x1000_0000,
+            num_attrs: 2,
+            consts: [
+                Some(PipeConst {
+                    base_va: 0x1110_0000,
+                    shader: 0,
+                    start_slot: 4,
+                    ..PipeConst::default()
+                }),
+                None,
+            ],
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            test_ia_s45_arena: true,
+            ..ApplyGates::default()
+        };
+        let mut s3 = DrawState::default();
+        apply(&mut s3, &input, CbSurfaceGates::default(), gates);
+        // arena 0x10000000 + 0x2880 overwrites the constant slot.
+        assert_eq!(s3.slots[SLOT_DESC_S45_LO], 0x1000_2880);
+        assert_eq!(s3.slots[SLOT_DESC_S45_LO + 1], 0x0000_0000);
+    }
+
+    /// The `RT_NUM_BITS` gate writes the three-bit field to slot 20 on every
+    /// draw with a nonzero render-target count. C: `lg1xx_state_map.c:1465`.
+    #[test]
+    fn apply_rt_num_bits_writes_slot20_field() {
+        let input = MapInput {
+            rt_num: 3,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // (3 - 1) & 7 = 2, so slot 20 gains 2 << 16 over the init base.
+        assert_eq!(s.slots[SLOT_RAST_CULL_BITS], CB_BASE_VA | (2 << 16));
+
+        let gates = ApplyGates {
+            rt_num_bits: false,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[SLOT_RAST_CULL_BITS], CB_BASE_VA);
+
+        let zero = MapInput {
+            ..apply_test_input()
+        };
+        let mut s3 = DrawState::default();
+        apply(
+            &mut s3,
+            &zero,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s3.slots[SLOT_RAST_CULL_BITS], CB_BASE_VA);
+    }
+
+    /// The dsa, rast and blend writers run only when their pointer is present.
+    /// C: `lg1xx_state_map.c:1420` to `:1425`.
+    #[test]
+    fn apply_wires_dsa_rast_and_blend_only_when_present() {
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &apply_test_input(),
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_DB_CONTROL], 0x0000_0000);
+        assert_eq!(s.slots[SLOT_CB_BASE_LO], CB_BASE_VA);
+
+        let input = MapInput {
+            dsa: Some(PipeDepthStencil {
+                depth_enabled: 1,
+                depth_writemask: 1,
+                ..PipeDepthStencil::default()
+            }),
+            rast: Some(PipeRasterizer {
+                cull_face: FACE_BACK,
+                ..PipeRasterizer::default()
+            }),
+            blend: Some(PipeBlend {
+                colormask: 0xf,
+                ..PipeBlend::default()
+            }),
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(
+            s2.slots[SLOT_DB_CONTROL],
+            DB_CTRL_Z_ENABLE | DB_CTRL_Z_WRITE
+        );
+        assert_eq!(s2.slots[SLOT_CB_BASE_LO], CB_BASE_VA | SLOT20_CULL_BACK);
+        assert_eq!(s2.slots[SLOT_CB_BLEND_CTRL], colormask_bits(0xf));
+    }
+
+    /// Apply threads `rt_blend_slots` to `apply_rt_blend` when `num_rts > 1`,
+    /// so the per-RT control word reaches slot 41. C: `lg1xx_state_map.c:1428`
+    /// to `:1429`.
+    #[test]
+    fn apply_threads_rt_blend_slots_to_apply_rt_blend() {
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            colormask: 0xf,
+        };
+        let input = MapInput {
+            blend: Some(blend),
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            rt_blend_slots: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL + 1], 0x7c46_2231);
+    }
+
+    /// Apply threads `rt_blend_slots` to `apply_rt_blend`, so with the gate off
+    /// the per-RT control word does not reach slot 41. C:
+    /// `lg1xx_state_map.c:1428` to `:1429`.
+    #[test]
+    fn apply_threads_rt_blend_slots_off_writes_nothing() {
+        let mut blend = PipeBlend {
+            num_rts: 2,
+            ..PipeBlend::default()
+        };
+        blend.rt[1] = PipeRtBlend {
+            blend_enable: 1,
+            rgb_func: BLEND_ADD,
+            rgb_src_factor: BLENDFACTOR_SRC_ALPHA,
+            rgb_dst_factor: BLENDFACTOR_ZERO,
+            alpha_func: BLEND_ADD,
+            alpha_src_factor: BLENDFACTOR_SRC_ALPHA,
+            alpha_dst_factor: BLENDFACTOR_ZERO,
+            colormask: 0xf,
+        };
+        let input = MapInput {
+            blend: Some(blend),
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            rt_blend_slots: false,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[SLOT_CB_BLEND_CTRL + 1], 0);
+    }
+
+    /// Apply threads `rt_cb_srd_slots` to `apply_rt_cb_srd` when `rt_num > 1`,
+    /// so the RT1 CB SRD reaches slots 52/53. C: `lg1xx_state_map.c:1431` to
+    /// `:1432`.
+    #[test]
+    fn apply_threads_rt_cb_srd_slots_to_apply_rt_cb_srd() {
+        let mut rt = [PipeFbCbuf::default(); MAX_RT];
+        rt[1] = capture_cbuf();
+        let input = MapInput {
+            rt_cbufs: Some(rt),
+            rt_num: 2,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            rt_cb_srd_slots: true,
+            ..ApplyGates::default()
+        };
+        let cb_gates = CbSurfaceGates {
+            rb_swap_fix: 1,
+            ..CbSurfaceGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, cb_gates, gates);
+        assert_eq!(s.slots[SLOT_CB_SRD_LO + 2], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI + 2], 0x00c6_0001);
+    }
+
+    /// Apply threads `rt_cb_srd_slots` to `apply_rt_cb_srd`, so with the gate
+    /// off the per-RT CB SRD does not reach slots 52/53. C:
+    /// `lg1xx_state_map.c:1431` to `:1432`.
+    #[test]
+    fn apply_threads_rt_cb_srd_slots_off_writes_nothing() {
+        let mut rt = [PipeFbCbuf::default(); MAX_RT];
+        rt[1] = capture_cbuf();
+        let input = MapInput {
+            rt_cbufs: Some(rt),
+            rt_num: 2,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            rt_cb_srd_slots: false,
+            ..ApplyGates::default()
+        };
+        let cb_gates = CbSurfaceGates {
+            rb_swap_fix: 1,
+            ..CbSurfaceGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, cb_gates, gates);
+        assert_eq!(s.slots[SLOT_CB_SRD_LO + 2], 0);
+        assert_eq!(s.slots[SLOT_CB_SRD_HI + 2], 0);
+    }
+
+    /// Apply threads `attr_table_retired` to `attr_table`, so the retired gate
+    /// skips the attribute table write and slot 10 stays zero. C:
+    /// `lg1xx_state_map.c:1062` to `:1063`.
+    #[test]
+    fn apply_threads_attr_table_retired_to_attr_table() {
+        let input = MapInput {
+            num_attrs: 2,
+            ..apply_test_input()
+        };
+        let gates = ApplyGates {
+            attr_table_on: true,
+            attr_table_retired: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[10], 0);
+    }
+
+    /// Apply threads `zbuf` to `apply_dsa`, so the Z SRD reaches slots 66/67.
+    /// C: `lg1xx_state_map.c:1420` to `:1421`.
+    #[test]
+    fn apply_threads_zbuf_to_apply_dsa() {
+        let input = MapInput {
+            dsa: Some(PipeDepthStencil {
+                depth_enabled: 0,
+                ..PipeDepthStencil::default()
+            }),
+            zbuf: Some(PipeFbZbuf {
+                base_va: 0x0001_020d_0000,
+                srd_format: 0x2500_0000,
+                ..PipeFbZbuf::default()
+            }),
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &input,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_LO], 0x020d_0000);
+        assert_eq!(s.slots[SLOT_DB_DEPTH_VA_HI], 0x2500_0001);
+    }
+
+    /// The SPI input map gate selects the attribute table or the SPI map for
+    /// the eight slots. C: `lg1xx_state_map.c:1062` to `:1069`.
+    #[test]
+    fn apply_spi_input_map_gate_selects_the_writer() {
+        let input = MapInput {
+            num_attrs: 2,
+            ..apply_test_input()
+        };
+        // SPI map off, attr table on: the identity writer runs, slot 10 byte1
+        // carries attribute index 1.
+        let gates = ApplyGates {
+            attr_table_on: true,
+            ..ApplyGates::default()
+        };
+        let mut s = DrawState::default();
+        apply(&mut s, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s.slots[10], 0x0000_0100);
+
+        // SPI map on: the identity writer is skipped, and the SPI map with no
+        // inputs writes nothing, so slot 10 stays zero.
+        let gates = ApplyGates {
+            spi_input_map: true,
+            attr_table_on: true,
+            ..ApplyGates::default()
+        };
+        let mut s2 = DrawState::default();
+        apply(&mut s2, &input, CbSurfaceGates::default(), gates);
+        assert_eq!(s2.slots[10], 0x0000_0000);
+    }
+
+    /// A textured draw forces the X11 descriptor offsets even without the X11
+    /// flag. C: `lg1xx_state_map.c:1254`.
+    #[test]
+    fn apply_textured_forces_the_x11_desc_offsets() {
+        let arena = 0x1000_0000;
+        let plain = MapInput {
+            arena_va: arena,
+            ..apply_test_input()
+        };
+        let mut s = DrawState::default();
+        apply(
+            &mut s,
+            &plain,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // Headless B offset, truncated to u32 like set_va.
+        assert_eq!(
+            s.slots[SLOT_DESC_B_LO],
+            u32::try_from(arena.wrapping_add(u64::from(ARENA_DESC_OFF_B_HL))).unwrap_or(u32::MAX)
+        );
+
+        let textured = MapInput {
+            arena_va: arena,
+            textured: 1,
+            ..apply_test_input()
+        };
+        let mut s2 = DrawState::default();
+        apply(
+            &mut s2,
+            &textured,
+            CbSurfaceGates::default(),
+            ApplyGates::default(),
+        );
+        // X11 B offset, truncated to u32 like set_va.
+        assert_eq!(
+            s2.slots[SLOT_DESC_B_LO],
+            u32::try_from(arena.wrapping_add(u64::from(ARENA_DESC_OFF_B_X11))).unwrap_or(u32::MAX)
+        );
     }
 }
